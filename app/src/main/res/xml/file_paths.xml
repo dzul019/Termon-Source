@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <external-files-path name="backups" path="Termon_Backups/"/>
+    <files-path name="ai_sandbox" path="ai_sandbox/"/>
+    <cache-path name="cache" path="."/>
+</paths>

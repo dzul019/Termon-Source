@@ -1,0 +1,1343 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/bg"
+    tools:ignore="Overdraw">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="vertical">
+
+        <LinearLayout
+            android:id="@+id/card_agent_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="10dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp">
+
+            <ImageButton
+                android:id="@+id/btnOpenDrawer"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nav_menu"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Buka menu"/>
+
+            <LinearLayout
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:paddingHorizontal="6dp">
+
+                <TextView
+                    android:id="@+id/btnModelPicker"
+                    android:layout_width="wrap_content"
+                    android:layout_height="44dp"
+                    android:gravity="center_vertical"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="8dp"
+                    android:drawableEnd="@drawable/ic_chevron_down"
+                    android:drawablePadding="4dp"
+                    android:text="Atur API Key"
+                    android:textSize="15sp"
+                    android:letterSpacing="-0.01"
+                    android:fontFamily="sans-serif-medium"
+                    android:textColor="@color/text"
+                    android:maxLines="1"
+                    android:ellipsize="end"
+                    android:background="@drawable/model_selector_bg"/>
+
+                <LinearLayout
+                    android:id="@+id/aiStatusRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginTop="3dp"
+                    android:visibility="gone">
+
+                    <View
+                        android:id="@+id/aiStatusDot"
+                        android:layout_width="6dp"
+                        android:layout_height="6dp"
+                        android:background="@drawable/send_btn_bg"/>
+
+                    <TextView
+                        android:id="@+id/txtAiStatus"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_marginStart="5dp"
+                        android:text="Siap"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:ellipsize="end"/>
+                </LinearLayout>
+            </LinearLayout>
+
+            <ImageButton
+                android:id="@+id/btnTaskProgress"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:padding="8dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_task_progress"
+                app:tint="@color/text"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Progres tugas"
+                android:visibility="gone"/>
+
+            <ImageButton
+                android:id="@+id/btnNewChat"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:padding="9dp"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_nav_new_chat"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:contentDescription="Obrolan baru"/>
+        </LinearLayout>
+
+        <View
+            android:id="@+id/headerDivider"
+            android:layout_width="match_parent"
+            android:layout_height="0.5dp"
+            android:alpha="0.45"
+            android:background="@color/stroke"/>
+
+        <FrameLayout
+            android:id="@+id/tabContent"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1">
+
+            <LinearLayout
+                android:id="@+id/tabChat"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:orientation="vertical">
+
+                <FrameLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="0dp"
+                    android:layout_weight="1">
+
+                    <LinearLayout
+                        android:id="@+id/welcomeContainer"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:orientation="vertical"
+                        android:gravity="center"
+                        android:paddingHorizontal="28dp"
+                        android:paddingVertical="24dp">
+
+                        <com.ilmi.termon.ui.widget.AnimatedTermonLogoView
+                            android:id="@+id/welcomeLogo3d"
+                            android:layout_width="92dp"
+                            android:layout_height="92dp"/>
+
+                        <TextView
+                            android:id="@+id/tvWelcomeGreeting"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:gravity="center"
+                            android:text="Mau mulai apa hari ini?"
+                            android:textColor="@color/text"
+                            android:textSize="20sp"
+                            android:fontFamily="sans-serif-medium"
+                            android:letterSpacing="-0.02"/>
+
+                        <TextView
+                            android:id="@+id/tvWelcomeSubtitle"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="4dp"
+                            android:paddingHorizontal="12dp"
+                            android:gravity="center"
+                            android:text="Audit kode, riset cepat, atau kontrol perangkat."
+                            android:textColor="@color/text_secondary"
+                            android:textSize="12sp"
+                            android:lineSpacingExtra="2sp"/>
+
+                        <LinearLayout
+                            android:id="@+id/llPromptLabGrid"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="18dp"
+                            android:orientation="vertical">
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:minHeight="88dp"
+                                android:orientation="horizontal"
+                                android:baselineAligned="false">
+
+                                <LinearLayout
+                                    android:id="@+id/cardPromptDebug"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:layout_marginEnd="8dp"
+                                    android:orientation="vertical"
+                                    android:background="@drawable/badge_bg"
+                                    android:padding="12dp"
+                                    android:clickable="true"
+                                    android:focusable="true">
+
+                                    <ImageView
+                                        android:layout_width="17dp"
+                                        android:layout_height="17dp"
+                                        android:src="@drawable/ic_lab_debug"
+                                        app:tint="@color/text"
+                                        android:contentDescription="Debug"/>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="6dp"
+                                        android:maxLines="1"
+                                        android:ellipsize="end"
+                                        android:text="Audit &amp; Debug"
+                                        android:textColor="@color/text"
+                                        android:textSize="13sp"
+                                        android:fontFamily="sans-serif-medium"/>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:text="Buru akar bug &amp; edge case"
+                                        android:textColor="@color/text_secondary"
+                                        android:textSize="11sp"
+                                        android:maxLines="2"
+                                        android:ellipsize="end"/>
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:id="@+id/cardPromptGithub"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical"
+                                    android:background="@drawable/badge_bg"
+                                    android:padding="12dp"
+                                    android:clickable="true"
+                                    android:focusable="true">
+
+                                    <ImageView
+                                        android:layout_width="17dp"
+                                        android:layout_height="17dp"
+                                        android:src="@drawable/ic_brand_github"
+                                        app:tint="@color/text"
+                                        android:contentDescription="GitHub"/>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="6dp"
+                                        android:maxLines="1"
+                                        android:ellipsize="end"
+                                        android:text="Riset GitHub"
+                                        android:textColor="@color/text"
+                                        android:textSize="13sp"
+                                        android:fontFamily="sans-serif-medium"/>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:text="Cari repo populer &amp; pola OSS"
+                                        android:textColor="@color/text_secondary"
+                                        android:textSize="11sp"
+                                        android:maxLines="2"
+                                        android:ellipsize="end"/>
+                                </LinearLayout>
+                            </LinearLayout>
+
+                            <LinearLayout
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:minHeight="88dp"
+                                android:layout_marginTop="8dp"
+                                android:orientation="horizontal"
+                                android:baselineAligned="false">
+
+                                <LinearLayout
+                                    android:id="@+id/cardPromptUi"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:layout_marginEnd="8dp"
+                                    android:orientation="vertical"
+                                    android:background="@drawable/badge_bg"
+                                    android:padding="12dp"
+                                    android:clickable="true"
+                                    android:focusable="true">
+
+                                    <ImageView
+                                        android:layout_width="17dp"
+                                        android:layout_height="17dp"
+                                        android:src="@drawable/ic_lab_ui"
+                                        app:tint="@color/text"
+                                        android:contentDescription="Desain UI"/>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="6dp"
+                                        android:maxLines="1"
+                                        android:ellipsize="end"
+                                        android:text="Desain UI"
+                                        android:textColor="@color/text"
+                                        android:textSize="13sp"
+                                        android:fontFamily="sans-serif-medium"/>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:text="Layout bersih &amp; rapi"
+                                        android:textColor="@color/text_secondary"
+                                        android:textSize="11sp"
+                                        android:maxLines="2"
+                                        android:ellipsize="end"/>
+                                </LinearLayout>
+
+                                <LinearLayout
+                                    android:id="@+id/cardPromptThermal"
+                                    android:layout_width="0dp"
+                                    android:layout_height="match_parent"
+                                    android:layout_weight="1"
+                                    android:orientation="vertical"
+                                    android:background="@drawable/badge_bg"
+                                    android:padding="12dp"
+                                    android:clickable="true"
+                                    android:focusable="true">
+
+                                    <ImageView
+                                        android:layout_width="17dp"
+                                        android:layout_height="17dp"
+                                        android:src="@drawable/ic_lab_thermal"
+                                        app:tint="@color/text"
+                                        android:contentDescription="Performa"/>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="6dp"
+                                        android:maxLines="1"
+                                        android:ellipsize="end"
+                                        android:text="Suhu &amp; Performa"
+                                        android:textColor="@color/text"
+                                        android:textSize="13sp"
+                                        android:fontFamily="sans-serif-medium"/>
+
+                                    <TextView
+                                        android:layout_width="match_parent"
+                                        android:layout_height="wrap_content"
+                                        android:layout_marginTop="2dp"
+                                        android:text="Optimalisasi thermal perangkat"
+                                        android:textColor="@color/text_secondary"
+                                        android:textSize="11sp"
+                                        android:maxLines="2"
+                                        android:ellipsize="end"/>
+                                </LinearLayout>
+                            </LinearLayout>
+                        </LinearLayout>
+                    </LinearLayout>
+
+                    <androidx.recyclerview.widget.RecyclerView
+                        android:id="@+id/chatList"
+                        android:visibility="gone"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:clipToPadding="false"
+                        android:paddingTop="10dp"
+                        android:paddingBottom="14dp"/>
+
+                    <TextView
+                        android:id="@+id/btnScrollBottom"
+                        android:layout_width="44dp"
+                        android:layout_height="44dp"
+                        android:layout_gravity="bottom|end"
+                        android:layout_marginEnd="14dp"
+                        android:layout_marginBottom="10dp"
+                        android:gravity="center"
+                        android:text="↓"
+                        android:textColor="@color/text"
+                        android:textSize="16sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="@drawable/header_circle_bg"
+                        android:elevation="4dp"
+                        android:visibility="gone"/>
+                </FrameLayout>
+
+
+
+                <LinearLayout
+                    android:id="@+id/vnRecordBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="12dp"
+                    android:layout_marginBottom="6dp"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:background="@drawable/user_file_card_bg"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="9dp"
+                    android:visibility="gone">
+
+                    <View
+                        android:id="@+id/vnRecordDot"
+                        android:layout_width="8dp"
+                        android:layout_height="8dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/vn_rec_dot"/>
+
+                    <TextView
+                        android:id="@+id/tvVnRecordTimer"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:text="Merekam VN · 00:00"
+                        android:textColor="@color/text"
+                        android:textSize="13sp"
+                        android:fontFamily="sans-serif-medium"
+                            android:fontFeatureSettings="tnum"/>
+
+                    <TextView
+                        android:id="@+id/btnVnCancel"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:gravity="center"
+                        android:paddingHorizontal="10dp"
+                        android:text="Batal"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="?attr/selectableItemBackground"
+                        android:clickable="true"
+                        android:focusable="true"/>
+
+                    <TextView
+                        android:id="@+id/btnVnSend"
+                        android:layout_width="wrap_content"
+                        android:layout_height="40dp"
+                        android:layout_marginStart="6dp"
+                        android:gravity="center"
+                        android:paddingHorizontal="12dp"
+                        android:text="Kirim VN"
+                        android:textColor="@color/bg"
+                        android:textSize="12sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="@drawable/sidebar_btn_primary_bg"
+                        android:clickable="true"
+                        android:focusable="true"/>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/skillMentionPopup"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="12dp"
+                    android:layout_marginBottom="6dp"
+                    android:orientation="vertical"
+                    android:background="@drawable/bg_card"
+                    android:paddingVertical="6dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:paddingHorizontal="14dp"
+                        android:paddingTop="4dp"
+                        android:paddingBottom="6dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="MODE SKILL (@)"
+                            android:textColor="@color/text_tertiary"
+                            android:textSize="10sp"
+                            android:letterSpacing="0.06"
+                            android:fontFamily="sans-serif-medium"/>
+
+                        <TextView
+                            android:id="@+id/btnCreateCustomSkill"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:paddingHorizontal="8dp"
+                            android:paddingVertical="3dp"
+                            android:text="+ Buat Skill"
+                            android:textColor="@color/accent"
+                            android:textSize="11sp"
+                            android:fontFamily="sans-serif-medium"
+                            android:background="?attr/selectableItemBackground"
+                            android:clickable="true"
+                            android:focusable="true"/>
+                    </LinearLayout>
+
+                    <ScrollView
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:overScrollMode="never">
+
+                        <LinearLayout
+                            android:id="@+id/skillMentionList"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:orientation="vertical"/>
+                    </ScrollView>
+                </LinearLayout>
+
+
+
+                <LinearLayout
+                    android:id="@+id/modeSwitchBar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/input_field_bg"
+                    android:orientation="horizontal"
+                    android:padding="3dp">
+
+                    <TextView
+                        android:id="@+id/btnModeObrolan"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:background="@drawable/active_pill_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:paddingHorizontal="16dp"
+                        android:text="Obrolan"
+                        android:textColor="@color/bg"
+                        android:textSize="12sp"/>
+
+                    <TextView
+                        android:id="@+id/btnModeTugas"
+                        android:layout_width="wrap_content"
+                        android:layout_height="36dp"
+                        android:background="@android:color/transparent"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFamily="sans-serif-medium"
+                        android:gravity="center"
+                        android:paddingHorizontal="16dp"
+                        android:text="Tugas"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"/>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/taskDepthBar"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="6dp"
+                    android:background="@drawable/badge_bg"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:padding="3dp"
+                    android:visibility="gone">
+
+                    <TextView
+                        android:id="@+id/btnDepthClean"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:background="@drawable/active_pill_bg"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingHorizontal="12dp"
+                        android:text="Standar"
+                        android:textColor="@color/on_accent"
+                        android:textSize="11sp"
+                        android:textStyle="bold"/>
+
+                    <TextView
+                        android:id="@+id/btnDepthDeep"
+                        android:layout_width="wrap_content"
+                        android:layout_height="28dp"
+                        android:background="@android:color/transparent"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:gravity="center"
+                        android:paddingHorizontal="12dp"
+                        android:text="Deep"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11sp"
+                        android:textStyle="bold"/>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/studioModeBanner"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginHorizontal="16dp"
+                    android:layout_marginBottom="6dp"
+                    android:background="@drawable/badge_bg"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingHorizontal="12dp"
+                    android:paddingVertical="6dp"
+                    android:visibility="gone">
+
+                    <View
+                        android:id="@+id/studioModeDot"
+                        android:layout_width="7dp"
+                        android:layout_height="7dp"
+                        android:layout_marginEnd="8dp"
+                        android:background="@drawable/bg_emerald_dot"/>
+
+                    <TextView
+                        android:id="@+id/tvStudioModeLabel"
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:ellipsize="end"
+                        android:fontFamily="sans-serif-medium"
+                        android:maxLines="1"
+                        android:text="Mode Fokus"
+                        android:textColor="@color/text"
+                        android:textSize="12sp"/>
+
+                    <TextView
+                        android:id="@+id/btnExitStudioMode"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:background="?attr/selectableItemBackgroundBorderless"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:paddingHorizontal="8dp"
+                        android:paddingVertical="2dp"
+                        android:text="Keluar ✕"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="11.5sp"
+                        android:fontFamily="sans-serif-medium"/>
+                </LinearLayout>
+
+<LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:background="@drawable/composer_card_bg"
+                    android:layout_marginHorizontal="12dp"
+                    android:layout_marginBottom="10dp"
+                    android:paddingHorizontal="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingBottom="8dp">
+
+                <LinearLayout
+                    android:id="@+id/attachmentBar"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:paddingHorizontal="14dp"
+                    android:paddingBottom="6dp"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:background="@drawable/user_file_card_bg"
+                        android:paddingStart="10dp"
+                        android:paddingEnd="6dp"
+                        android:paddingVertical="6dp">
+
+                        <ImageView
+                            android:id="@+id/imgAttachmentThumb"
+                            android:layout_width="32dp"
+                            android:layout_height="32dp"
+                            android:layout_marginEnd="8dp"
+                            android:scaleType="centerCrop"
+                            android:src="@drawable/ic_attach_file_doc"
+                            android:contentDescription="File terlampir"/>
+
+                        <TextView
+                            android:id="@+id/txtAttachmentName"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:maxWidth="210dp"
+                            android:textColor="@color/text"
+                            android:textSize="12sp"
+                            android:fontFamily="sans-serif-medium"
+                            android:maxLines="1"
+                            android:ellipsize="middle"/>
+
+                        <ImageButton
+                            android:id="@+id/btnRemoveAttachment"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:layout_marginStart="6dp"
+                            android:padding="12dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/ic_close_small"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:contentDescription="Hapus lampiran"/>
+                    </LinearLayout>
+                </LinearLayout>
+
+                    <EditText
+                        android:id="@+id/chatInput"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:background="@android:color/transparent"
+                        android:hint="Tulis pesan..."
+                        android:textColorHint="@color/text_tertiary"
+                        android:textColor="@color/text"
+                        android:textSize="15sp"
+                        android:fontFamily="sans-serif"
+                        android:lineSpacingExtra="2sp"
+                        android:paddingHorizontal="4dp"
+                        android:paddingVertical="5dp"
+                        android:maxLines="5"
+                        android:inputType="textMultiLine|textCapSentences"/>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:layout_marginTop="4dp">
+
+                        <HorizontalScrollView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:scrollbars="none"
+                            android:overScrollMode="never"
+                            android:fadingEdgeLength="14dp"
+                            android:requiresFadingEdge="horizontal">
+
+                            <LinearLayout
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:orientation="horizontal"
+                                android:gravity="center_vertical">
+
+                                <ImageButton
+                                    android:id="@+id/btnAttach"
+                                    android:layout_width="44dp"
+                                    android:layout_height="44dp"
+                                    android:background="?attr/selectableItemBackgroundBorderless"
+                                    android:src="@drawable/ic_attach"
+                                    android:contentDescription="Lampirkan file"
+                                    android:padding="11dp"/>
+
+                                <TextView
+                                    android:id="@+id/btnSkillTrigger"
+                                    android:layout_width="44dp"
+                                    android:layout_height="44dp"
+                                    android:layout_marginStart="1dp"
+                                    android:gravity="center"
+                                    android:text="@"
+                                    android:textSize="16sp"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:textColor="@color/text_secondary"
+                                    android:background="?attr/selectableItemBackgroundBorderless"
+                                    android:clickable="true"
+                                    android:focusable="true"/>
+
+                                <ImageButton
+                                    android:id="@+id/btnAiTools"
+                                    android:layout_width="44dp"
+                                    android:layout_height="44dp"
+                                    android:layout_marginStart="1dp"
+                                    android:padding="11dp"
+                                    android:scaleType="fitCenter"
+                                    android:background="?attr/selectableItemBackgroundBorderless"
+                                    android:src="@drawable/ic_ai_tune"
+                                    android:contentDescription="Alat dan Gaya AI"/>
+
+                                <ImageButton
+                                    android:id="@+id/btnEnhancePrompt"
+                                    android:layout_width="44dp"
+                                    android:layout_height="44dp"
+                                    android:layout_marginStart="1dp"
+                                    android:padding="11dp"
+                                    android:scaleType="fitCenter"
+                                    android:background="?attr/selectableItemBackgroundBorderless"
+                                    android:src="@drawable/ic_magic_wand"
+                                    app:tint="@color/text_secondary"
+                                    android:contentDescription="Rapikan prompt"/>
+
+                                <TextView
+                                    android:id="@+id/chipActiveMode"
+                                    android:layout_width="wrap_content"
+                                    android:layout_height="28dp"
+                                    android:layout_marginStart="4dp"
+                                    android:layout_marginEnd="6dp"
+                                    android:gravity="center"
+                                    android:paddingHorizontal="9dp"
+                                    android:background="@drawable/badge_bg"
+                                    android:textColor="@color/text"
+                                    android:textSize="11sp"
+                                    android:fontFamily="sans-serif-medium"
+                                    android:visibility="gone"
+                                    android:clickable="true"
+                                    android:focusable="true"/>
+                            </LinearLayout>
+                        </HorizontalScrollView>
+
+                        <ImageButton
+                            android:id="@+id/btnMic"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:layout_marginEnd="6dp"
+                            android:background="?attr/selectableItemBackgroundBorderless"
+                            android:src="@drawable/ic_mic"
+                            android:contentDescription="Input suara"
+            android:padding="11dp" />
+
+                        <ImageButton
+                            android:id="@+id/btnSend"
+                            android:layout_width="44dp"
+                            android:layout_height="44dp"
+                            android:background="@drawable/send_btn_bg"
+                            android:src="@drawable/ic_send"
+                            android:contentDescription="Kirim pesan"
+            android:padding="11dp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </LinearLayout>
+
+            <androidx.core.widget.NestedScrollView
+                android:id="@+id/tabSense"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone"
+                android:clipToPadding="false"
+                android:padding="16dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:gravity="center_vertical"
+                        android:layout_marginBottom="14dp">
+
+                        <TextView
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_weight="1"
+                            android:text="Sensor Perangkat"
+                            android:textColor="@color/text"
+                            android:textSize="18sp"
+                            android:textStyle="bold"/>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnBackFromSense"
+                            style="@style/Thermald.Button.Outlined"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
+                            android:layout_marginEnd="6dp"
+                            android:text="Kembali"
+                            android:textSize="12sp"/>
+
+                        <com.google.android.material.button.MaterialButton
+                            android:id="@+id/btnScanAllSense"
+                            style="@style/Thermald.Button.Filled"
+                            android:layout_width="wrap_content"
+                            android:layout_height="44dp"
+                            android:text="Pindai Semua"
+                            android:textSize="12sp"/>
+                    </LinearLayout>
+
+                    <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" style="@style/CardStyle">
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="8dp">
+                                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="KONTEKS PERANGKAT" android:textColor="@color/text_secondary" android:textSize="11sp" android:textStyle="bold"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnRefreshContext" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Segarkan" android:textSize="11sp"/>
+                            </LinearLayout>
+                            <TextView android:id="@+id/txtContext" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="Ketuk Pindai Semua atau Segarkan" android:textColor="@color/text" android:textSize="12sp"/>
+                        </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" style="@style/CardStyle">
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="8dp">
+                                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="STATUS JARINGAN" android:textColor="@color/text_secondary" android:textSize="11sp" android:textStyle="bold"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnRefreshNetwork" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Segarkan" android:textSize="11sp"/>
+                            </LinearLayout>
+                            <TextView android:id="@+id/txtNetwork" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="Ketuk Pindai Semua atau Segarkan" android:textColor="@color/text" android:textSize="12sp"/>
+                        </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginBottom="12dp" style="@style/CardStyle">
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="8dp">
+                                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="AUDIO ROUTING" android:textColor="@color/text_secondary" android:textSize="11sp" android:textStyle="bold"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnRefreshAudio" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Segarkan" android:textSize="11sp"/>
+                            </LinearLayout>
+                            <TextView android:id="@+id/txtAudio" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="Ketuk Pindai Semua atau Segarkan" android:textColor="@color/text" android:textSize="12sp"/>
+                        </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
+
+                    <com.google.android.material.card.MaterialCardView android:layout_width="match_parent" android:layout_height="wrap_content" style="@style/CardStyle">
+                        <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
+                            <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="8dp">
+                                <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="HARDWARE SENSORS" android:textColor="@color/text_secondary" android:textSize="11sp" android:textStyle="bold"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnStartSensors" style="@style/Thermald.Button.Filled" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Start" android:textSize="11sp" android:layout_marginEnd="6dp"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnStopSensors" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Stop" android:textSize="11sp"/>
+                            </LinearLayout>
+                            <TextView android:id="@+id/txtSensors" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="Sensors idle" android:textColor="@color/text" android:textSize="12sp"/>
+                        </LinearLayout>
+                    </com.google.android.material.card.MaterialCardView>
+                </LinearLayout>
+            </androidx.core.widget.NestedScrollView>
+        </FrameLayout>
+    </LinearLayout>
+
+    <View
+        android:id="@+id/sidebarScrim"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/scrim_dark"
+        android:visibility="gone"
+        android:clickable="true"
+        android:focusable="true"/>
+
+    <LinearLayout
+        android:id="@+id/chatSidebar"
+        android:layout_width="304dp"
+        android:layout_height="match_parent"
+        android:layout_gravity="start"
+        android:orientation="horizontal"
+        android:visibility="gone"
+        android:elevation="12dp"
+        android:clickable="true"
+        android:focusable="true">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1"
+            android:orientation="vertical"
+            android:background="@drawable/sidebar_bg">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:baselineAligned="false"
+                android:gravity="center_vertical"
+                android:paddingStart="16dp"
+                android:paddingEnd="10dp"
+                android:paddingTop="14dp"
+                android:paddingBottom="10dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="Termon"
+                    android:textColor="@color/text"
+                    android:textSize="17sp"
+                    android:letterSpacing="-0.02"
+                    android:fontFamily="sans-serif-medium"/>
+
+                <ImageButton
+                    android:id="@+id/btnCloseSidebar"
+                    android:layout_width="44dp"
+                    android:layout_height="44dp"
+                    android:padding="9dp"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_close_small"
+                    android:background="?attr/selectableItemBackgroundBorderless"
+                    android:contentDescription="Tutup sidebar"/>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="14dp"
+                android:paddingBottom="10dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:baselineAligned="false">
+
+                    <TextView
+                        android:id="@+id/btnSidebarNewChat"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="6dp"
+                        android:gravity="center"
+                        android:text="+ Obrolan Baru"
+                        android:textColor="@color/bg"
+                        android:textSize="13sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="@drawable/sidebar_btn_primary_bg"/>
+
+                    <TextView
+                        android:id="@+id/btnSidebarIncognito"
+                        android:layout_width="wrap_content"
+                        android:layout_height="44dp"
+                        android:paddingHorizontal="11dp"
+                        android:gravity="center"
+                        android:text="Incognito"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="@drawable/sidebar_btn_subtle_bg"/>
+                </LinearLayout>
+
+                <EditText
+                    android:id="@+id/sidebarSearchInput"
+                    android:layout_width="match_parent"
+                    android:layout_height="44dp"
+                    android:layout_marginTop="10dp"
+                    android:background="@drawable/input_field_bg"
+                    android:drawableStart="@drawable/ic_search_small"
+                    android:drawablePadding="8dp"
+                    android:hint="Cari riwayat..."
+                    android:textColor="@color/text"
+                    android:textColorHint="@color/text_tertiary"
+                    android:textSize="13sp"
+                    android:paddingHorizontal="11dp"
+                    android:singleLine="true"
+                    android:imeOptions="actionSearch"/>
+            </LinearLayout>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:paddingHorizontal="14dp"
+                android:paddingBottom="10dp">
+
+                <TextView
+                    android:id="@+id/chipSidebarA11y"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1"
+                    android:layout_marginEnd="6dp"
+                    android:background="@drawable/badge_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:paddingHorizontal="8dp"
+                    android:text="○ Aksesibilitas"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp"
+                    android:fontFamily="sans-serif-medium"/>
+
+                <TextView
+                    android:id="@+id/chipSidebarNotif"
+                    android:layout_width="0dp"
+                    android:layout_height="40dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/badge_bg"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:ellipsize="end"
+                    android:gravity="center"
+                    android:maxLines="1"
+                    android:paddingHorizontal="8dp"
+                    android:text="○ Notifikasi"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="11sp"
+                    android:fontFamily="sans-serif-medium"/>
+            </LinearLayout>
+
+            <HorizontalScrollView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:scrollbars="none"
+                android:paddingHorizontal="14dp"
+                android:paddingBottom="8dp"
+                android:clipToPadding="false">
+
+                <LinearLayout
+                    android:id="@+id/sidebarProjectRow"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"/>
+            </HorizontalScrollView>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"
+                android:paddingHorizontal="16dp"
+                android:paddingTop="2dp"
+                android:paddingBottom="6dp">
+
+                <TextView
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="RIWAYAT"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="10sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:letterSpacing="0.08"/>
+
+                <TextView
+                    android:id="@+id/tvSidebarTokenUsage"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="0 tok"
+                    android:textColor="@color/text_tertiary"
+                    android:textSize="10sp"
+                    android:fontFamily="sans-serif-medium"/>
+            </LinearLayout>
+
+            <FrameLayout
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="1"
+                android:paddingHorizontal="10dp">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/sidebarSessionList"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clipToPadding="false"
+                    android:paddingBottom="8dp"/>
+
+                <TextView
+                    android:id="@+id/txtSidebarEmpty"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:gravity="center"
+                    android:padding="20dp"
+                    android:text="Belum ada obrolan"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="12sp"
+                    android:visibility="gone"/>
+            </FrameLayout>
+
+            <View
+                android:layout_width="match_parent"
+                android:layout_height="0.5dp"
+                android:background="@color/stroke"/>
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingHorizontal="8dp"
+                android:paddingVertical="6dp">
+
+                <LinearLayout
+                    android:id="@+id/btnSidebarManageSkills"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="9dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_skill_spark"
+                        android:contentDescription="Skill Custom"/>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="10dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Skill Custom (@)"
+                            android:textColor="@color/text"
+                            android:textSize="13sp"
+                            android:fontFamily="sans-serif-medium"/>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Tambah &amp; kelola perintah skill"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"/>
+                    </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_chevron_right"
+                        android:contentDescription="Buka"/>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/btnSidebarOpenApi"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="9dp"
+                    android:layout_marginBottom="2dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_nav_settings"
+                        app:tint="@color/text"
+                        android:contentDescription="API Key"/>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="10dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="API Key &amp; Setelan AI"
+                            android:textColor="@color/text"
+                            android:textSize="13sp"
+                            android:fontFamily="sans-serif-medium"/>
+
+                        <TextView
+                            android:id="@+id/tvSidebarApiStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Belum diatur"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"
+                            android:maxLines="1"
+                            android:ellipsize="end"/>
+                    </LinearLayout>
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_chevron_right"
+                        android:contentDescription="Buka"/>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/btnSidebarGuide"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingHorizontal="10dp"
+                    android:paddingVertical="8dp"
+                    android:layout_marginBottom="4dp"
+                    android:clickable="true"
+                    android:focusable="true">
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_info"
+                        app:tint="@color/text_secondary"
+                        android:contentDescription="Panduan"/>
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="10dp"
+                        android:text="Panduan Singkat"
+                        android:textColor="@color/text"
+                        android:textSize="13sp"
+                        android:fontFamily="sans-serif-medium"/>
+
+                    <ImageView
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
+                        android:src="@drawable/ic_chevron_right"
+                        android:contentDescription="Buka"/>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:baselineAligned="false">
+
+                    <TextView
+                        android:id="@+id/btnSidebarExport"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="6dp"
+                        android:gravity="center"
+                        android:text="Ekspor"
+                        android:textColor="@color/text"
+                        android:textSize="12sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="@drawable/badge_bg"
+                        android:maxLines="1"/>
+
+                    <TextView
+                        android:id="@+id/btnSidebarClearAll"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="Hapus Semua"
+                        android:textColor="@color/red"
+                        android:textSize="12sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="@drawable/badge_bg"
+                        android:maxLines="1"/>
+                </LinearLayout>
+            </LinearLayout>
+        </LinearLayout>
+
+        <View
+            android:layout_width="1dp"
+            android:layout_height="match_parent"
+            android:background="@color/stroke"/>
+    </LinearLayout>
+</FrameLayout>

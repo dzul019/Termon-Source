@@ -1,0 +1,280 @@
+package com.ilmi.termon.ui;
+
+import android.app.ActivityManager;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.ViewGroup;
+import android.widget.TextView;
+import android.widget.Toast;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import com.google.android.material.button.MaterialButton;
+import com.ilmi.termon.NativeBridge;
+import com.ilmi.termon.R;
+import com.ilmi.termon.config.ProfileState;
+import com.ilmi.termon.core.RootHandler;
+import com.ilmi.termon.core.SystemInstaller;
+import com.ilmi.termon.core.ThermalMap;
+import com.ilmi.termon.ui.adapter.StatsAdapter;
+import com.ilmi.termon.utils.HapticFeedback;
+import java.io.BufferedReader;
+import java.io.FileReader;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+
+public class StatsActivity extends AppCompatActivity {
+    private RecyclerView statsList;
+    private StatsAdapter statsAdapter;
+    private TextView tvDeviceModelTitle, tvDeviceKernelDetail;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setContentView(R.layout.activity_stats);
+        androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
+        android.view.View decorContent = findViewById(android.R.id.content);
+        if (decorContent != null) {
+            androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(decorContent, (v, insets) -> {
+                androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+                v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+                return androidx.core.view.WindowInsetsCompat.CONSUMED;
+            });
+        }
+
+        overridePendingTransition(R.anim.fade_scale_in, R.anim.fade_scale_out);
+        ViewGroup root = findViewById(R.id.statsRootContainer);
+        if (root != null) AnimationHelper.welcomePage(root);
+        AnimationHelper.attachInteractiveTree(root);
+
+        android.view.View backBtn = findViewById(R.id.btnBack);
+        if (backBtn != null) {
+            AnimationHelper.attachPressScale(backBtn);
+            backBtn.setOnClickListener(v -> finish());
+        }
+
+        tvDeviceModelTitle = findViewById(R.id.tvDeviceModelTitle);
+        tvDeviceKernelDetail = findViewById(R.id.tvDeviceKernelDetail);
+        MaterialButton btnSense = findViewById(R.id.btnOpenHardwareSense);
+        MaterialButton btnDaemon = findViewById(R.id.btnInstallDaemon);
+
+        if (btnSense != null) {
+            AnimationHelper.attachPressScale(btnSense);
+            btnSense.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                android.hardware.SensorManager sm = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
+                StringBuilder sb = new StringBuilder();
+                if (sm != null) {
+                    int[] types = {
+                        android.hardware.Sensor.TYPE_ACCELEROMETER,
+                        android.hardware.Sensor.TYPE_GYROSCOPE,
+                        android.hardware.Sensor.TYPE_LIGHT,
+                        android.hardware.Sensor.TYPE_PROXIMITY,
+                        android.hardware.Sensor.TYPE_MAGNETIC_FIELD
+                    };
+                    String[] names = {"Akselerometer", "Giroskop", "Sensor Cahaya", "Sensor Jarak", "Kompas Magnetik"};
+                    for (int idx = 0; idx < types.length; idx++) {
+                        android.hardware.Sensor s = sm.getDefaultSensor(types[idx]);
+                        sb.append(names[idx]).append(": ").append(s != null ? "Tersedia" : "Tidak ada").append("\n");
+                    }
+                    sb.append("\nTotal sensor terdeteksi: ").append(sm.getSensorList(android.hardware.Sensor.TYPE_ALL).size());
+                } else {
+                    sb.append("Layanan sensor tidak tersedia.");
+                }
+                com.google.android.material.bottomsheet.BottomSheetDialog bsd = new com.google.android.material.bottomsheet.BottomSheetDialog(this);
+                android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+                box.setOrientation(android.widget.LinearLayout.VERTICAL);
+                float d = getResources().getDisplayMetrics().density;
+                int p = Math.round(20 * d);
+                box.setPadding(p, Math.round(16 * d), p, p);
+                box.setBackgroundColor(androidx.core.content.ContextCompat.getColor(this, R.color.card));
+
+                android.widget.TextView titleTv = new android.widget.TextView(this);
+                titleTv.setText("Hasil Cek Sensor");
+                titleTv.setTextColor(androidx.core.content.ContextCompat.getColor(this, R.color.text));
+                titleTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f);
+                titleTv.setTypeface(null, android.graphics.Typeface.BOLD);
+                box.addView(titleTv);
+
+                android.widget.TextView bodyTv = new android.widget.TextView(this);
+                bodyTv.setText(sb.toString().trim());
+                bodyTv.setTextColor(androidx.core.content.ContextCompat.getColor(this, R.color.text_secondary));
+                bodyTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13.5f);
+                bodyTv.setLineSpacing(Math.round(4 * d), 1f);
+                android.widget.LinearLayout.LayoutParams blp = new android.widget.LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                blp.topMargin = Math.round(12 * d);
+                blp.bottomMargin = Math.round(18 * d);
+                bodyTv.setLayoutParams(blp);
+                box.addView(bodyTv);
+
+                com.google.android.material.button.MaterialButton closeBtn = new com.google.android.material.button.MaterialButton(this);
+                closeBtn.setText("Tutup");
+                closeBtn.setAllCaps(false);
+                closeBtn.setCornerRadius(Math.round(12 * d));
+                closeBtn.setOnClickListener(v2 -> bsd.dismiss());
+                box.addView(closeBtn);
+
+                bsd.setContentView(box);
+                bsd.show();
+            });
+        }
+
+        if (btnDaemon != null) {
+            AnimationHelper.attachPressScale(btnDaemon);
+            btnDaemon.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                startActivity(new Intent(this, ModuleManagerActivity.class));
+            });
+        }
+
+        loadDeviceAndRootInfo();
+
+        statsList = findViewById(R.id.statsList);
+        statsAdapter = new StatsAdapter();
+        statsList.setLayoutManager(new LinearLayoutManager(this));
+        statsList.setAdapter(statsAdapter);
+
+        loadInitialStats();
+        handler.post(updateLoop);
+    }
+
+    private void loadDeviceAndRootInfo() {
+        if (tvDeviceModelTitle != null) {
+            String mfr = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
+            String mdl = Build.MODEL != null ? Build.MODEL.trim() : "";
+            String title = mdl.toLowerCase(Locale.US).startsWith(mfr.toLowerCase(Locale.US))
+                ? mdl
+                : (mfr + " " + mdl).trim();
+            tvDeviceModelTitle.setText(title);
+        }
+        new Thread(() -> {
+            boolean rooted = false;
+            boolean modReady = false;
+            try {
+                rooted = RootHandler.isRooted();
+                modReady = SystemInstaller.isDaemonInstalled();
+            } catch (Throwable ignored) {}
+            String abi = Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "-";
+            final String detail = "Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ") · " + abi
+                + "\nHardware: " + Build.HARDWARE + " / " + Build.BOARD
+                + "\nKernel: " + System.getProperty("os.version", "-")
+                + "\nAkses Root: " + (rooted ? "Aktif" : "Standar")
+                + (rooted ? (" · Modul: " + (modReady ? "Aktif" : "Belum Terpasang")) : "");
+            runOnUiThread(() -> {
+                if (tvDeviceKernelDetail != null) tvDeviceKernelDetail.setText(detail);
+            });
+        }).start();
+    }
+
+    private void loadInitialStats() {
+        List<StatsAdapter.StatItem> items = new ArrayList<>();
+        items.add(new StatsAdapter.StatItem("Suhu CPU", "--°C", R.drawable.ic_tel_cpu));
+        items.add(new StatsAdapter.StatItem("Suhu GPU", "--°C", R.drawable.ic_tel_gpu));
+        items.add(new StatsAdapter.StatItem("Suhu Baterai", "--°C", R.drawable.ic_tel_battery));
+        items.add(new StatsAdapter.StatItem("Frekuensi CPU", "--", R.drawable.ic_hud_cpu));
+        items.add(new StatsAdapter.StatItem("Baterai", "--%", R.drawable.ic_tel_battery));
+        items.add(new StatsAdapter.StatItem("Penggunaan RAM", "--", R.drawable.ic_gs_ram));
+        items.add(new StatsAdapter.StatItem("Profil Aktif", ProfileState.getModeLabel(ProfileState.getMode(this)), R.drawable.ic_gs_hz));
+        items.add(new StatsAdapter.StatItem("Optimasi Jaringan", ProfileState.isTcpBbrEnabled(this) ? "Aktif" : "Nonaktif", R.drawable.ic_sec_port));
+        items.add(new StatsAdapter.StatItem("Bypass Charging", ProfileState.isBypassEnabled(this) ? "Aktif" : "Nonaktif", R.drawable.ic_gs_bypass));
+        items.add(new StatsAdapter.StatItem("Mode Smart", ProfileState.isSmartModeEnabled(this) ? "Aktif" : "Manual", R.drawable.ic_tile_smart));
+        items.add(new StatsAdapter.StatItem("Batas Suhu Termal", ProfileState.getThermalAlertLimit(this) + "°C", R.drawable.ic_nav_thermal));
+        statsAdapter.setStats(items);
+    }
+
+    private String readCpuFreq() {
+        try (BufferedReader br = new BufferedReader(new FileReader("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"))) {
+            String line = br.readLine();
+            if (line != null && !line.trim().isEmpty()) {
+                long mhz = Long.parseLong(line.trim()) / 1000L;
+                return mhz + " MHz";
+            }
+        } catch (Exception ignored) {}
+        return "Butuh Root";
+    }
+
+    private String readRamUsage() {
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) {
+                ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
+                am.getMemoryInfo(mi);
+                double totalGb = mi.totalMem / (1024.0 * 1024.0 * 1024.0);
+                double usedGb = (mi.totalMem - mi.availMem) / (1024.0 * 1024.0 * 1024.0);
+                return String.format(Locale.US, "%.1f / %.1f GB", usedGb, totalGb);
+            }
+        } catch (Exception ignored) {}
+        return "--";
+    }
+
+    private final java.util.concurrent.ExecutorService statsExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile boolean statsStopped = false;
+
+    private final Runnable updateLoop = new Runnable() {
+        @Override
+        public void run() {
+            if (statsStopped || isFinishing() || isDestroyed()) return;
+            try {
+                statsExec.execute(() -> {
+                    if (statsStopped) return;
+                    final int cpuTemp = ThermalMap.cpuTemp();
+                    final int nativeGpu = NativeBridge.readGPUTemp();
+                    final int gpuTemp = nativeGpu > 0 ? nativeGpu : Math.max(0, cpuTemp - 2);
+                    int bTemp = NativeBridge.readBatteryTemp();
+                    int bPct = -1;
+                    try {
+                        Intent bi = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                        if (bi != null) {
+                            int tenth = bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+                            if (bTemp <= 0 && tenth > 0) bTemp = tenth / 10;
+                            int lvl = bi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                            int scl = bi.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                            if (lvl >= 0 && scl > 0) bPct = (lvl * 100) / scl;
+                        }
+                    } catch (Throwable ignored) {}
+                    if (bTemp <= 0) bTemp = Math.max(0, cpuTemp - 3);
+                    final int batTemp = bTemp;
+                    final int batPct = bPct;
+                    final String freqStr = readCpuFreq();
+                    final String ramStr = readRamUsage();
+                    runOnUiThread(() -> {
+                        if (statsStopped || isFinishing() || isDestroyed()) return;
+                        statsAdapter.updateStat(0, cpuTemp + "°C");
+                        statsAdapter.updateStat(1, gpuTemp + "°C");
+                        statsAdapter.updateStat(2, batTemp + "°C");
+                        statsAdapter.updateStat(3, freqStr);
+                        statsAdapter.updateStat(4, batPct >= 0 ? (batPct + "%") : "--");
+                        statsAdapter.updateStat(5, ramStr);
+                        statsAdapter.updateStat(6, ProfileState.getModeLabel(ProfileState.getMode(StatsActivity.this)));
+                        statsAdapter.updateStat(7, ProfileState.isTcpBbrEnabled(StatsActivity.this) ? "Aktif" : "Nonaktif");
+                        statsAdapter.updateStat(8, ProfileState.isBypassEnabled(StatsActivity.this) ? "Aktif" : "Nonaktif");
+                        statsAdapter.updateStat(9, ProfileState.isSmartModeEnabled(StatsActivity.this) ? "Aktif" : "Manual");
+                        statsAdapter.updateStat(10, ProfileState.getThermalAlertLimit(StatsActivity.this) + "°C");
+                        handler.postDelayed(updateLoop, 2000);
+                    });
+                });
+            } catch (java.util.concurrent.RejectedExecutionException ignored) {}
+        }
+    };
+
+    @Override
+    protected void onDestroy() {
+        statsStopped = true;
+        handler.removeCallbacks(updateLoop);
+        statsExec.shutdownNow();
+        super.onDestroy();
+    }
+
+    @Override
+    public void finish() {
+        super.finish();
+        overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right);
+    }
+}

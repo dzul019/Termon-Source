@@ -1,0 +1,211 @@
+{
+  "ordinals": [
+    "Pertama",
+    "Kedua",
+    "Ketiga",
+    "Keempat",
+    "Kelima",
+    "Keenam",
+    "Ketujuh",
+    "Kedelapan"
+  ],
+  "initiatives": {
+    "error_intro": "Oke, ini masalah yang ketemu.",
+    "steps_outro": "Itu langkahnya, tinggal dicoba ya.",
+    "code_note": "Kodenya sudah saya tulis di layar, tinggal kamu salin.",
+    "terminal_intro": "Untuk perintah terminalnya:"
+  },
+  "bash": [
+    {
+      "match": "rm -rf",
+      "say": "hapus paksa folder"
+    },
+    {
+      "match": "rm -f",
+      "say": "hapus paksa file"
+    },
+    {
+      "match": "rm ",
+      "say": "hapus file"
+    },
+    {
+      "match": "rm",
+      "say": "hapus"
+    },
+    {
+      "match": "cd ",
+      "say": "masuk ke folder"
+    },
+    {
+      "match": "cd",
+      "say": "masuk ke folder"
+    },
+    {
+      "match": "ls ",
+      "say": "cek isi folder"
+    },
+    {
+      "match": "ls",
+      "say": "cek isi folder"
+    },
+    {
+      "match": "pwd",
+      "say": "lihat lokasi folder"
+    },
+    {
+      "match": "cat ",
+      "say": "baca isi file"
+    },
+    {
+      "match": "head ",
+      "say": "lihat bagian awal file"
+    },
+    {
+      "match": "tail ",
+      "say": "lihat bagian akhir file"
+    },
+    {
+      "match": "grep ",
+      "say": "cari teks di file"
+    },
+    {
+      "match": "find ",
+      "say": "mencari file"
+    },
+    {
+      "match": "mkdir ",
+      "say": "buat folder baru"
+    },
+    {
+      "match": "touch ",
+      "say": "buat file kosong"
+    },
+    {
+      "match": "cp ",
+      "say": "salin file"
+    },
+    {
+      "match": "mv ",
+      "say": "pindahkan file"
+    },
+    {
+      "match": "chmod ",
+      "say": "atur izin file"
+    },
+    {
+      "match": "unzip ",
+      "say": "ekstrak file"
+    },
+    {
+      "match": "zip ",
+      "say": "bungkus jadi arsip"
+    },
+    {
+      "match": "git push",
+      "say": "kirim perubahan ke GitHub"
+    },
+    {
+      "match": "git pull",
+      "say": "tarik update dari GitHub"
+    },
+    {
+      "match": "git commit",
+      "say": "simpan catatan perubahan"
+    },
+    {
+      "match": "git add",
+      "say": "siapkan file untuk commit"
+    },
+    {
+      "match": "git status",
+      "say": "cek status perubahan"
+    },
+    {
+      "match": "gh run watch",
+      "say": "pantau proses build"
+    },
+    {
+      "match": "gh run download",
+      "say": "unduh hasil build"
+    },
+    {
+      "match": "gh run",
+      "say": "cek status build GitHub"
+    },
+    {
+      "match": "pkg install",
+      "say": "pasang paket"
+    },
+    {
+      "match": "apt install",
+      "say": "pasang paket"
+    },
+    {
+      "match": "pip install",
+      "say": "pasang pustaka"
+    },
+    {
+      "match": "npm install",
+      "say": "pasang modul"
+    },
+    {
+      "match": "curl ",
+      "say": "ambil data dari jaringan"
+    },
+    {
+      "match": "wget ",
+      "say": "unduh file"
+    },
+    {
+      "match": "sed ",
+      "say": "ubah isi teks"
+    },
+    {
+      "match": "awk ",
+      "say": "olah teks"
+    },
+    {
+      "match": "echo ",
+      "say": "tampilkan teks"
+    },
+    {
+      "match": "sleep ",
+      "say": "tunggu beberapa detik"
+    },
+    {
+      "match": "kill ",
+      "say": "hentikan proses"
+    },
+    {
+      "match": "ps ",
+      "say": "cek proses aktif"
+    },
+    {
+      "match": "du ",
+      "say": "cek ukuran folder"
+    },
+    {
+      "match": "df ",
+      "say": "cek ruang penyimpanan"
+    }
+  ],
+  "abbreviations": {
+    "API": "A P I",
+    "APK": "A P K",
+    "URL": "U R L",
+    "JSON": "jison",
+    "HTML": "H T M L",
+    "CSS": "C S S",
+    "UI": "tampilan",
+    "UX": "pengalaman pakai",
+    "CLI": "terminal",
+    "TTS": "suara",
+    "VN": "pesan suara",
+    "CPU": "prosesor",
+    "RAM": "memori",
+    "GPU": "grafis",
+    "SDK": "S D K",
+    "HTTP": "H T T P",
+    "HTTPS": "H T T P S"
+  }
+}

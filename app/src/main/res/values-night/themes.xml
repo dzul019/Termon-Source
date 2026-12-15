@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools">
+
+    <style name="Theme.Thermald" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/accent</item>
+        <item name="colorOnPrimary">@color/on_accent</item>
+        <item name="colorPrimaryContainer">@color/accent_glow</item>
+        <item name="colorOnPrimaryContainer">@color/accent</item>
+        <item name="colorSecondary">@color/blue</item>
+        <item name="colorOnSecondary">@color/bg</item>
+        <item name="colorTertiary">@color/orange</item>
+        <item name="colorError">@color/red</item>
+        <item name="colorOnError">@color/white</item>
+        <item name="colorSurface">@color/bg</item>
+        <item name="colorOnSurface">@color/text</item>
+        <item name="colorOnSurfaceVariant">@color/text_secondary</item>
+        <item name="colorOutline">@color/outline</item>
+        <item name="colorSurfaceContainerLow">@color/card</item>
+        <item name="colorSurfaceContainer">@color/card2</item>
+        <item name="android:windowBackground">@color/bg</item>
+        <item name="android:colorBackground">@color/bg</item>
+        <item name="android:windowShowWallpaper">false</item>
+
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar" tools:targetApi="27">false</item>
+
+        <item name="materialCardViewStyle">@style/CardStyle</item>
+        <item name="chipStyle">@style/Thermald.Chip</item>
+        <item name="bottomNavigationStyle">@style/Thermald.BottomNavigation</item>
+        <item name="materialButtonStyle">@style/Thermald.Button.Filled</item>
+        <item name="materialButtonOutlinedStyle">@style/Thermald.Button.Outlined</item>
+        <item name="borderlessButtonStyle">@style/Thermald.Button.Ghost</item>
+        <item name="switchStyle">@style/Thermald.Switch</item>
+        <item name="android:switchStyle">@style/Thermald.Switch</item>
+    </style>
+
+</resources>

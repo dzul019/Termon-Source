@@ -1,0 +1,3688 @@
+package com.ilmi.termon.ui.fragment;
+
+import android.animation.ObjectAnimator;
+import android.animation.ValueAnimator;
+import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
+import android.app.Activity;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Typeface;
+import android.os.Environment;
+import android.speech.RecognizerIntent;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
+import android.speech.tts.Voice;
+import java.util.Set;
+import java.util.Locale;
+import android.text.Editable;
+import android.text.TextWatcher;
+import android.util.Base64;
+import androidx.core.content.FileProvider;
+import androidx.dynamicanimation.animation.DynamicAnimation;
+import androidx.dynamicanimation.animation.SpringAnimation;
+import androidx.dynamicanimation.animation.SpringForce;
+import com.ilmi.termon.ui.widget.AnimatedTermonLogoView;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.util.ArrayList;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.util.TypedValue;
+import android.view.LayoutInflater;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.animation.PathInterpolator;
+import android.widget.EditText;
+import android.widget.ImageButton;
+import android.widget.FrameLayout;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.Toast;
+import java.util.Collections;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.graphics.Insets;
+import android.widget.SeekBar;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.fragment.app.Fragment;
+import androidx.recyclerview.widget.LinearLayoutManager;
+import androidx.recyclerview.widget.RecyclerView;
+import com.google.android.material.bottomsheet.BottomSheetDialog;
+import com.google.android.material.button.MaterialButton;
+import com.ilmi.termon.R;
+import com.ilmi.termon.agent.AISandboxTerminal;
+import com.ilmi.termon.agent.AgentBrain;
+import com.ilmi.termon.agent.ChatSessionStore;
+import com.ilmi.termon.agent.TokenUsageTracker;
+import com.ilmi.termon.ai.CloudTtsPlayer;
+import com.ilmi.termon.ai.SpokenNarrator;
+import com.ilmi.termon.config.AIConfig;
+import com.ilmi.termon.perception.AudioCapture;
+import com.ilmi.termon.perception.ContextProbe;
+import com.ilmi.termon.perception.NetworkMonitor;
+import com.ilmi.termon.perception.SensorFusion;
+import com.ilmi.termon.ui.AISettingsActivity;
+import com.ilmi.termon.ui.AnimationHelper;
+import com.ilmi.termon.ui.adapter.ChatAdapter;
+import android.view.inputmethod.InputMethodManager;
+import androidx.activity.OnBackPressedCallback;
+import com.ilmi.termon.ai.WorkerAI;
+import com.ilmi.termon.ui.adapter.ModelListAdapter;
+import com.ilmi.termon.ui.adapter.SessionAdapter;
+import com.ilmi.termon.utils.HapticFeedback;
+import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.util.List;
+
+public class AgentFragment extends Fragment {
+    private View btnOpenDrawer, btnNewChat, skillMentionPopup;
+    private LinearLayout skillMentionList;
+    private TextView btnModelPicker, tvWelcomeGreeting, btnSkillTrigger;
+    private View tabChat, tabSense, welcomeContainer, attachmentBar, aiStatusDot, aiStatusRow, headerDivider;
+    private View sidebarScrim, chatSidebar, btnSidebarOpenApi, btnSidebarGuide;
+    private TextView txtAiStatus, txtAttachmentName, btnScrollBottom;
+    private android.widget.ImageView imgAttachmentThumb;
+    private AnimatedTermonLogoView welcomeLogo3d;
+    private boolean autoSpeakReplies = false;
+    private View btnRemoveAttachment, btnCloseSidebar, btnSidebarManageSkills, btnCreateCustomSkill;
+    private View vnRecordBar, vnRecordDot, btnVnCancel, btnVnSend;
+    private TextView tvVnRecordTimer;
+    private android.media.MediaRecorder vnRecorder = null;
+    private java.io.File activeVnFile = null;
+    private long vnStartMs = 0L;
+    private boolean vnRecording = false;
+    private android.speech.SpeechRecognizer vnSpeechRecognizer = null;
+    private final StringBuilder vnTranscriptBuf = new StringBuilder();
+    private String activeTtsEnginePkg = "";
+    private TextView btnSidebarNewChat, txtSidebarEmpty, tvSidebarApiStatus, btnSidebarExport, btnSidebarClearAll, btnSidebarIncognito, tvSidebarTokenUsage;
+    private LinearLayout sidebarProjectRow;
+    private boolean incognitoMode = false;
+    private String selectedProjectTag = "Semua";
+    private volatile boolean userFollowingBottom = true;
+    private EditText sidebarSearchInput;
+    private RecyclerView chatList, sidebarSessionList;
+    private SessionAdapter sidebarAdapter;
+    private boolean sidebarOpen = false;
+    private EditText chatInput;
+    private View btnAiTools;
+    private TextView chipActiveMode, tvStudioModeLabel, btnExitStudioMode, chipSidebarA11y, chipSidebarNotif;
+    private View studioModeBanner;
+    private String activeStudioKey = "";
+    private View headerCardRef;
+    private ImageButton btnAttach, btnMic, btnSend;
+    private MaterialButton btnScanAllSense, btnRefreshContext, btnRefreshNetwork, btnRefreshAudio, btnStartSensors, btnStopSensors, btnBackFromSense;
+    private TextView txtContext, txtNetwork, txtAudio, txtSensors;
+
+    private ChatAdapter chatAdapter;
+    private ChatSessionStore sessionStore;
+    private AISandboxTerminal sandboxTerminal;
+    private String currentSessionId;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
+    private ObjectAnimator statusPulse;
+    private final List<Uri> attachedUris = new ArrayList<>();
+    private final List<String> attachedNames = new ArrayList<>();
+    private Uri attachedUri = null;
+    private String attachedName = null;
+    private ActivityResultLauncher<String> filePickerLauncher;
+    private TextView btnModeObrolan, btnModeTugas, btnDepthClean, btnDepthDeep;
+    private View taskDepthBar;
+    private View modeSwitchBar, btnTaskProgress;
+    private final List<String> liveTaskSteps = new ArrayList<>();
+    private int taskStepCounter = 0;
+    private ActivityResultLauncher<Intent> voiceLauncher;
+    private volatile boolean isBusy = false;
+    private volatile boolean streamCancelled = false;
+    private final java.util.concurrent.atomic.AtomicLong activeRequestSeq = new java.util.concurrent.atomic.AtomicLong(0L);
+    private String lastUserPrompt = "";
+    private TextToSpeech tts;
+    private boolean ttsReady = false;
+    private int speakingPosition = -1;
+
+    @Override
+    public void onCreate(@Nullable Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        voiceLauncher = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), res -> {
+            if (res.getResultCode() == Activity.RESULT_OK && res.getData() != null && isAdded()) {
+                ArrayList<String> matches = res.getData().getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS);
+                if (matches != null && !matches.isEmpty() && chatInput != null) {
+                    String spoken = matches.get(0);
+                    String cur = chatInput.getText().toString();
+                    chatInput.setText(cur.isEmpty() ? spoken : cur + " " + spoken);
+                    chatInput.setSelection(chatInput.getText().length());
+                }
+            }
+        });
+        filePickerLauncher = registerForActivityResult(new ActivityResultContracts.GetMultipleContents(), uris -> {
+            if (uris != null && !uris.isEmpty() && isAdded()) {
+                for (Uri u : uris) {
+                    if (u != null && !attachedUris.contains(u)) {
+                        attachedUris.add(u);
+                        attachedNames.add(resolveFileName(u));
+                    }
+                }
+                if (!attachedUris.isEmpty()) {
+                    attachedUri = attachedUris.get(0);
+                    attachedName = attachedNames.get(0);
+                    if (txtAttachmentName != null) {
+                        txtAttachmentName.setText(attachedUris.size() == 1
+                            ? attachedName
+                            : (attachedUris.size() + " file: " + String.join(", ", attachedNames)));
+                    }
+                    updateAttachmentThumb(attachedUri);
+                    if (attachmentBar != null) attachmentBar.setVisibility(View.VISIBLE);
+                }
+            }
+        });
+    }
+
+    @Nullable
+    @Override
+    public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container, @Nullable Bundle savedInstanceState) {
+        return inflater.inflate(R.layout.fragment_agent, container, false);
+    }
+
+    @Override
+    public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
+        super.onViewCreated(view, savedInstanceState);
+
+        ViewCompat.setOnApplyWindowInsetsListener(view, (v, insets) -> {
+            Insets sys = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+            Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+            int bottom = Math.max(sys.bottom, ime.bottom);
+            v.setPadding(sys.left, sys.top, sys.right, bottom);
+            if (ime.bottom > 0 && chatList != null && chatAdapter != null && chatAdapter.getItemCount() > 0) {
+                chatList.post(() -> chatList.scrollToPosition(chatAdapter.getItemCount() - 1));
+            }
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(view);
+
+        headerCardRef = view.findViewById(R.id.card_agent_header);
+        btnOpenDrawer = view.findViewById(R.id.btnOpenDrawer);
+        btnModelPicker = view.findViewById(R.id.btnModelPicker);
+        btnAiTools = view.findViewById(R.id.btnAiTools);
+        chipActiveMode = view.findViewById(R.id.chipActiveMode);
+        studioModeBanner = view.findViewById(R.id.studioModeBanner);
+        tvStudioModeLabel = view.findViewById(R.id.tvStudioModeLabel);
+        btnExitStudioMode = view.findViewById(R.id.btnExitStudioMode);
+        chipSidebarA11y = view.findViewById(R.id.chipSidebarA11y);
+        chipSidebarNotif = view.findViewById(R.id.chipSidebarNotif);
+        modeSwitchBar = view.findViewById(R.id.modeSwitchBar);
+        btnModeObrolan = view.findViewById(R.id.btnModeObrolan);
+        btnModeTugas = view.findViewById(R.id.btnModeTugas);
+        taskDepthBar = view.findViewById(R.id.taskDepthBar);
+        btnDepthClean = view.findViewById(R.id.btnDepthClean);
+        btnDepthDeep = view.findViewById(R.id.btnDepthDeep);
+        btnTaskProgress = view.findViewById(R.id.btnTaskProgress);
+        if (btnTaskProgress != null) {
+            AnimationHelper.attachPressScale(btnTaskProgress);
+            btnTaskProgress.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                showTaskProgressSheet();
+            });
+        }
+        Runnable refreshModeToggle = () -> {
+            Context c = getContext();
+            if (c == null) return;
+            boolean isTask = AgentBrain.TASK_MODE;
+            boolean isDeep = AgentBrain.DEEP_MODE;
+            if (btnModeObrolan != null) {
+                btnModeObrolan.setBackgroundResource(!isTask ? R.drawable.active_pill_bg : android.R.color.transparent);
+                btnModeObrolan.setTextColor(ContextCompat.getColor(c, !isTask ? R.color.bg : R.color.text_secondary));
+            }
+            if (btnModeTugas != null) {
+                btnModeTugas.setBackgroundResource(isTask ? R.drawable.active_pill_bg : android.R.color.transparent);
+                btnModeTugas.setTextColor(ContextCompat.getColor(c, isTask ? R.color.bg : R.color.text_secondary));
+            }
+            if (taskDepthBar != null) {
+                taskDepthBar.setVisibility(isTask ? View.VISIBLE : View.GONE);
+            }
+            if (btnDepthClean != null) {
+                btnDepthClean.setBackgroundResource(!isDeep ? R.drawable.active_pill_bg : android.R.color.transparent);
+                btnDepthClean.setTextColor(ContextCompat.getColor(c, !isDeep ? R.color.on_accent : R.color.text_secondary));
+            }
+            if (btnDepthDeep != null) {
+                btnDepthDeep.setBackgroundResource(isDeep ? R.drawable.active_pill_bg : android.R.color.transparent);
+                btnDepthDeep.setTextColor(ContextCompat.getColor(c, isDeep ? R.color.on_accent : R.color.text_secondary));
+            }
+            if (chatInput != null && (activeStudioKey == null || activeStudioKey.isEmpty())) {
+                chatInput.setHint(isTask
+                    ? (isDeep ? "Mode Deep aktif: inspeksi APK, binary, web, sistem..." : "Jelaskan tugas proyek (Study -> Build -> Check)...")
+                    : "Tulis pesan atau perintah HP...");
+            }
+        };
+        refreshModeToggle.run();
+        if (btnDepthClean != null) {
+            AnimationHelper.attachPressScale(btnDepthClean);
+            btnDepthClean.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                AgentBrain.DEEP_MODE = false;
+                refreshModeToggle.run();
+                AnimationHelper.popView(btnDepthClean);
+            });
+        }
+        if (btnDepthDeep != null) {
+            AnimationHelper.attachPressScale(btnDepthDeep);
+            btnDepthDeep.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                AgentBrain.DEEP_MODE = true;
+                refreshModeToggle.run();
+                AnimationHelper.popView(btnDepthDeep);
+            });
+        }
+        if (btnModeObrolan != null) {
+            AnimationHelper.attachPressScale(btnModeObrolan);
+            btnModeObrolan.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                AgentBrain.TASK_MODE = false;
+                refreshModeToggle.run();
+            });
+        }
+        if (btnModeTugas != null) {
+            AnimationHelper.attachPressScale(btnModeTugas);
+            btnModeTugas.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                AgentBrain.TASK_MODE = true;
+                refreshModeToggle.run();
+            });
+        }
+        if (btnExitStudioMode != null) {
+            AnimationHelper.attachPressScale(btnExitStudioMode);
+            btnExitStudioMode.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                exitStudioMode();
+            });
+        }
+        if (chipSidebarA11y != null) {
+            AnimationHelper.attachPressScale(chipSidebarA11y);
+            chipSidebarA11y.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                if (getContext() != null) com.ilmi.termon.service.TermonAccessibilityService.openAccessibilitySettings(getContext());
+            });
+        }
+        if (chipSidebarNotif != null) {
+            AnimationHelper.attachPressScale(chipSidebarNotif);
+            chipSidebarNotif.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                if (getContext() != null) com.ilmi.termon.service.TermonNotificationListener.openNotificationSettings(getContext());
+            });
+        }
+        setupQuickFeatureChips();
+        btnNewChat = view.findViewById(R.id.btnNewChat);
+
+        tabChat = view.findViewById(R.id.tabChat);
+        tabSense = view.findViewById(R.id.tabSense);
+        welcomeContainer = view.findViewById(R.id.welcomeContainer);
+        welcomeLogo3d = view.findViewById(R.id.welcomeLogo3d);
+        imgAttachmentThumb = view.findViewById(R.id.imgAttachmentThumb);
+        if (getContext() != null) {
+            autoSpeakReplies = getContext().getSharedPreferences("termon_ai_ui", Context.MODE_PRIVATE).getBoolean("auto_tts", false);
+        }
+        if (welcomeLogo3d != null) {
+            welcomeLogo3d.post(() -> welcomeLogo3d.startLogoAnimation(1150L));
+        }
+
+        bindStudioTopicCard(view.findViewById(R.id.cardPromptDebug), "DEBUG", "Lab Debug", "Tempel error atau kode yang ingin diperiksa...", 0xFFFEF3C7, 0xFFB45309);
+        bindStudioTopicCard(view.findViewById(R.id.cardPromptGithub), "RESEARCH", "Riset GitHub", "Cari repo GitHub berbintang, dataset, atau berita...", 0xFFECFDF5, 0xFF047857);
+        bindStudioTopicCard(view.findViewById(R.id.cardPromptUi), "WEB_STUDIO", "Studio Web & UI", "Jelaskan web, landing page, atau komponen UI yang ingin dibuat...", 0xFFEEF2FF, 0xFF4338CA);
+        bindStudioTopicCard(view.findViewById(R.id.cardPromptThermal), "DEVICE", "Kontrol HP", "Perintahkan AI buka aplikasi, kirim chat, atau cek perangkat...", 0xFFFFF1F2, 0xFFBE123C);
+        View btnEnhance = view.findViewById(R.id.btnEnhancePrompt);
+        if (btnEnhance != null) {
+            AnimationHelper.attachPressScale(btnEnhance);
+            btnEnhance.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                if (chatInput == null || isBusy) return;
+                String raw = chatInput.getText() != null ? chatInput.getText().toString().trim() : "";
+                if (raw.isEmpty()) {
+                    Toast.makeText(getContext(), "Tulis dulu ide prompt singkatmu", Toast.LENGTH_SHORT).show();
+                    return;
+                }
+                btnEnhance.setEnabled(false);
+                btnEnhance.animate().alpha(0.4f).rotation(24f).setDuration(220L).start();
+                Context ctx = getContext();
+                new Thread(() -> {
+                    String aiOut = "";
+                    try {
+                        if (ctx != null) {
+                            AIConfig.load(ctx);
+                            com.ilmi.termon.ai.WorkerAI w = new com.ilmi.termon.ai.WorkerAI(ctx);
+                            String sys = AgentBrain.TASK_MODE
+                                ? "Rapikan ide pengguna menjadi 1 prompt tugas singkat, padat, dan jelas (maks 3 kalimat). WAJIB arahkan untuk langsung mengedit file di sandbox tanpa komentar kode dan membungkus hasil ke file/.zip. DILARANG menulis 'berikan kode lengkap di chat' atau 'diberi komentar'. Langsung tulis teks promptnya saja."
+                                : "Rapikan ide pengguna menjadi 1 prompt singkat dan jelas sesuai maksud aslinya (maks 2 kalimat). DILARANG menambah instruksi 'berikan kode lengkap' atau 'beri komentar'. Langsung tulis teks promptnya saja.";
+                            aiOut = w.complete(sys + "\nIde pengguna: " + raw, 220);
+                        }
+                    } catch (Throwable ignored) {}
+                    String finalOut = (aiOut != null && !aiOut.trim().isEmpty() && !aiOut.startsWith("Gagal") && !aiOut.startsWith("API Key"))
+                        ? aiOut.trim()
+                        : enhancePromptQuick(raw);
+                    mainHandler.post(() -> {
+                        if (!isAdded()) return;
+                        btnEnhance.setEnabled(true);
+                        btnEnhance.animate().alpha(1f).rotation(0f).setDuration(180L).start();
+                        if (chatInput != null) {
+                            chatInput.setText(finalOut);
+                            chatInput.setSelection(finalOut.length());
+                        }
+                    });
+                }).start();
+            });
+        }
+        tvWelcomeGreeting = view.findViewById(R.id.tvWelcomeGreeting);
+        skillMentionPopup = view.findViewById(R.id.skillMentionPopup);
+        skillMentionList = view.findViewById(R.id.skillMentionList);
+        btnSkillTrigger = view.findViewById(R.id.btnSkillTrigger);
+        btnCreateCustomSkill = view.findViewById(R.id.btnCreateCustomSkill);
+        btnSidebarManageSkills = view.findViewById(R.id.btnSidebarManageSkills);
+        if (btnCreateCustomSkill != null) {
+            btnCreateCustomSkill.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                if (skillMentionPopup != null) skillMentionPopup.setVisibility(View.GONE);
+                showCustomSkillManagerSheet();
+            });
+        }
+        if (btnSidebarManageSkills != null) {
+            AnimationHelper.attachPressScale(btnSidebarManageSkills);
+            btnSidebarManageSkills.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                closeSidebar();
+                showCustomSkillManagerSheet();
+            });
+        }
+        updateTimeGreeting();
+        attachmentBar = view.findViewById(R.id.attachmentBar);
+        aiStatusDot = view.findViewById(R.id.aiStatusDot);
+        aiStatusRow = view.findViewById(R.id.aiStatusRow);
+        headerDivider = view.findViewById(R.id.headerDivider);
+        txtAiStatus = view.findViewById(R.id.txtAiStatus);
+        sidebarScrim = view.findViewById(R.id.sidebarScrim);
+        chatSidebar = view.findViewById(R.id.chatSidebar);
+        btnCloseSidebar = view.findViewById(R.id.btnCloseSidebar);
+        btnSidebarNewChat = view.findViewById(R.id.btnSidebarNewChat);
+        sidebarSearchInput = view.findViewById(R.id.sidebarSearchInput);
+        sidebarSessionList = view.findViewById(R.id.sidebarSessionList);
+        txtSidebarEmpty = view.findViewById(R.id.txtSidebarEmpty);
+        btnSidebarOpenApi = view.findViewById(R.id.btnSidebarOpenApi);
+        tvSidebarApiStatus = view.findViewById(R.id.tvSidebarApiStatus);
+        btnSidebarGuide = view.findViewById(R.id.btnSidebarGuide);
+        btnSidebarExport = view.findViewById(R.id.btnSidebarExport);
+        btnSidebarClearAll = view.findViewById(R.id.btnSidebarClearAll);
+        btnSidebarIncognito = view.findViewById(R.id.btnSidebarIncognito);
+        tvSidebarTokenUsage = view.findViewById(R.id.tvSidebarTokenUsage);
+        sidebarProjectRow = view.findViewById(R.id.sidebarProjectRow);
+        txtAttachmentName = view.findViewById(R.id.txtAttachmentName);
+        btnRemoveAttachment = view.findViewById(R.id.btnRemoveAttachment);
+        btnScrollBottom = view.findViewById(R.id.btnScrollBottom);
+
+        chatList = view.findViewById(R.id.chatList);
+        chatInput = view.findViewById(R.id.chatInput);
+        setupSkillMentionTrigger();
+        btnAttach = view.findViewById(R.id.btnAttach);
+        btnMic = view.findViewById(R.id.btnMic);
+        vnRecordBar = view.findViewById(R.id.vnRecordBar);
+        vnRecordDot = view.findViewById(R.id.vnRecordDot);
+        tvVnRecordTimer = view.findViewById(R.id.tvVnRecordTimer);
+        btnVnCancel = view.findViewById(R.id.btnVnCancel);
+        btnVnSend = view.findViewById(R.id.btnVnSend);
+        btnSend = view.findViewById(R.id.btnSend);
+
+        btnScanAllSense = view.findViewById(R.id.btnScanAllSense);
+        btnRefreshContext = view.findViewById(R.id.btnRefreshContext);
+        btnRefreshNetwork = view.findViewById(R.id.btnRefreshNetwork);
+        btnRefreshAudio = view.findViewById(R.id.btnRefreshAudio);
+        btnStartSensors = view.findViewById(R.id.btnStartSensors);
+        btnStopSensors = view.findViewById(R.id.btnStopSensors);
+        btnBackFromSense = view.findViewById(R.id.btnBackFromSense);
+
+        txtContext = view.findViewById(R.id.txtContext);
+        txtNetwork = view.findViewById(R.id.txtNetwork);
+        txtAudio = view.findViewById(R.id.txtAudio);
+        txtSensors = view.findViewById(R.id.txtSensors);
+
+        if (getContext() != null) {
+            AIConfig.load(getContext());
+            sessionStore = new ChatSessionStore(getContext());
+            sandboxTerminal = AgentBrain.getSandbox(getContext());
+        }
+
+        AnimationHelper.attachPressScale(btnSend);
+        AnimationHelper.attachPressScale(btnAttach);
+        AnimationHelper.attachPressScale(btnNewChat);
+        AnimationHelper.attachPressScale(btnModelPicker);
+        AnimationHelper.attachPressScale(btnOpenDrawer);
+
+        if (view instanceof ViewGroup) {
+            AnimationHelper.welcomePage((ViewGroup) view);
+        }
+        setupHeader();
+        setupSidebar();
+        setupChat();
+        setupSense();
+        refreshModelPill();
+        refreshSidebarApiBadge();
+        setAiStatus("Siap", false);
+        requireActivity().getOnBackPressedDispatcher().addCallback(getViewLifecycleOwner(), new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                if (sidebarOpen) {
+                    closeSidebar();
+                } else {
+                    setEnabled(false);
+                    requireActivity().getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                }
+            }
+        });
+    }
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        if (getContext() != null) AIConfig.load(getContext());
+        refreshModelPill();
+        refreshSidebarApiBadge();
+        reloadSidebarSessions();
+    }
+
+    private void refreshModelPill() {
+        if (btnModelPicker != null) {
+            String prefix = incognitoMode ? "Incognito · " : "";
+            btnModelPicker.setText(prefix + AIConfig.getActiveModelLabel());
+        }
+        refreshFeatureChipBar();
+    }
+
+    private void setupQuickFeatureChips() {
+        if (btnAiTools != null) {
+            AnimationHelper.attachPressScale(btnAiTools);
+            btnAiTools.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                showAiToolsSheet();
+            });
+        }
+        if (chipActiveMode != null) {
+            AnimationHelper.attachPressScale(chipActiveMode);
+            chipActiveMode.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                showAiToolsSheet();
+            });
+        }
+        refreshFeatureChipBar();
+    }
+
+    private void showAiToolsSheet() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        float d = ctx.getResources().getDisplayMetrics().density;
+        int colText = ContextCompat.getColor(ctx, R.color.text);
+        int colSec = ContextCompat.getColor(ctx, R.color.text_secondary);
+        int colCard = ContextCompat.getColor(ctx, R.color.card2);
+        int colStroke = ContextCompat.getColor(ctx, R.color.stroke);
+        int colAccent = ContextCompat.getColor(ctx, R.color.accent);
+        int colBg = ContextCompat.getColor(ctx, R.color.bg);
+
+        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.sheet_bg);
+        root.setPadding(Math.round(20 * d), Math.round(12 * d), Math.round(20 * d), Math.round(24 * d));
+
+        View handle = new View(ctx);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(Math.round(38 * d), Math.round(4 * d));
+        hlp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = Math.round(16 * d);
+        handle.setLayoutParams(hlp);
+        android.graphics.drawable.GradientDrawable hbg = new android.graphics.drawable.GradientDrawable();
+        hbg.setCornerRadius(4 * d);
+        hbg.setColor(colStroke);
+        handle.setBackground(hbg);
+        root.addView(handle);
+
+        TextView tvTitle = new TextView(ctx);
+        tvTitle.setText("Alat & Gaya AI");
+        tvTitle.setTextColor(colText);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        root.addView(tvTitle);
+
+        TextView tvSub = new TextView(ctx);
+        tvSub.setText("Pilih langsung tanpa perlu keluar masuk menu.");
+        tvSub.setTextColor(colSec);
+        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Math.round(3 * d);
+        slp.bottomMargin = Math.round(16 * d);
+        tvSub.setLayoutParams(slp);
+        root.addView(tvSub);
+
+        boolean supportsThink = AIConfig.modelSupportsThinking(AIConfig.USER_MODEL);
+        if (supportsThink) {
+            final String[] tLabels = {"Mati", "Ringan", "Sedang", "Mendalam"};
+            final String[] tVals = {"off", "low", "medium", "high"};
+            final String[] tDescs = {
+                "Langsung jawab cepat dan hemat token.",
+                "Penalaran singkat untuk pertanyaan harian.",
+                "Seimbang antara kecepatan dan ketelitian.",
+                "Analisis panjang untuk kode atau masalah kompleks."
+            };
+            int initT = "off".equals(AIConfig.THINKING_LEVEL) ? 0
+                : ("low".equals(AIConfig.THINKING_LEVEL) ? 1
+                : ("high".equals(AIConfig.THINKING_LEVEL) ? 3 : 2));
+            addSegmentedSection(ctx, root, "Tingkat Berpikir", tLabels, tDescs, initT, colText, colSec, colCard, colStroke, colAccent, colBg, d, idx -> {
+                AIConfig.THINKING_LEVEL = tVals[idx];
+                refreshFeatureChipBar();
+            });
+        }
+
+        final String[] sLabels = {"Presisi", "Seimbang", "Kreatif"};
+        final float[] sVals = {0.2f, 0.7f, 1.0f};
+        final String[] sDescs = {
+            "Fokus fakta, struktur rapi, cocok untuk coding.",
+            "Natural dan luwes untuk obrolan sehari-hari.",
+            "Lebih ekspresif untuk ide, tulisan, dan eksplorasi."
+        };
+        int initS = AIConfig.STYLE_TEMPERATURE < 0.4f ? 0 : (AIConfig.STYLE_TEMPERATURE > 0.85f ? 2 : 1);
+        addSegmentedSection(ctx, root, "Gaya Jawaban", sLabels, sDescs, initS, colText, colSec, colCard, colStroke, colAccent, colBg, d, idx -> {
+            AIConfig.STYLE_TEMPERATURE = sVals[idx];
+            refreshFeatureChipBar();
+        });
+
+        LinearLayout imgRow = new LinearLayout(ctx);
+        imgRow.setOrientation(LinearLayout.HORIZONTAL);
+        imgRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        imgRow.setPadding(Math.round(14 * d), Math.round(13 * d), Math.round(14 * d), Math.round(13 * d));
+        android.graphics.drawable.GradientDrawable imgBg = new android.graphics.drawable.GradientDrawable();
+        imgBg.setCornerRadius(16 * d);
+        imgBg.setColor(colCard);
+        imgBg.setStroke(Math.round(1 * d), colStroke);
+        imgRow.setBackground(imgBg);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ilp.topMargin = Math.round(4 * d);
+        imgRow.setLayoutParams(ilp);
+
+        LinearLayout imgTxt = new LinearLayout(ctx);
+        imgTxt.setOrientation(LinearLayout.VERTICAL);
+        imgTxt.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView imgTitle = new TextView(ctx);
+        imgTitle.setText("Mode Buat Gambar");
+        imgTitle.setTextColor(colText);
+        imgTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        imgTitle.setTypeface(null, Typeface.BOLD);
+        imgTxt.addView(imgTitle);
+
+        TextView imgSub = new TextView(ctx);
+        imgSub.setText("Pesan berikutnya menghasilkan gambar, lalu otomatis kembali normal.");
+        imgSub.setTextColor(colSec);
+        imgSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        imgSub.setPadding(0, Math.round(2 * d), Math.round(10 * d), 0);
+        imgTxt.addView(imgSub);
+        imgRow.addView(imgTxt);
+
+        FrameLayout swTrack = new FrameLayout(ctx);
+        LinearLayout.LayoutParams swLp = new LinearLayout.LayoutParams(Math.round(46 * d), Math.round(26 * d));
+        swTrack.setLayoutParams(swLp);
+        swTrack.setPadding(Math.round(3 * d), Math.round(3 * d), Math.round(3 * d), Math.round(3 * d));
+        android.graphics.drawable.GradientDrawable swTrackBg = new android.graphics.drawable.GradientDrawable();
+        swTrackBg.setCornerRadius(13 * d);
+        swTrack.setBackground(swTrackBg);
+
+        View swThumb = new View(ctx);
+        swThumb.setLayoutParams(new FrameLayout.LayoutParams(Math.round(20 * d), Math.round(20 * d)));
+        android.graphics.drawable.GradientDrawable swThumbBg = new android.graphics.drawable.GradientDrawable();
+        swThumbBg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+        swThumbBg.setColor(colBg);
+        swThumb.setBackground(swThumbBg);
+        swTrack.addView(swThumb);
+        imgRow.addView(swTrack);
+
+        Runnable renderImgSwitch = () -> {
+            boolean on = AIConfig.IMAGE_GEN_MODE;
+            swTrackBg.setColor(on ? colAccent : colStroke);
+            swThumb.animate().translationX(on ? (20 * d) : 0f).setDuration(180L).start();
+            if (chatInput != null) {
+                chatInput.setHint(on ? "Deskripsikan gambar yang ingin dibuat..." : "Tulis pesan...");
+            }
+            refreshFeatureChipBar();
+        };
+        renderImgSwitch.run();
+
+        AnimationHelper.attachPressScale(imgRow);
+        imgRow.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            AIConfig.IMAGE_GEN_MODE = !AIConfig.IMAGE_GEN_MODE;
+            renderImgSwitch.run();
+        });
+        root.addView(imgRow);
+
+        LinearLayout ttsRow = new LinearLayout(ctx);
+        ttsRow.setOrientation(LinearLayout.HORIZONTAL);
+        ttsRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        android.graphics.drawable.GradientDrawable ttsBg = new android.graphics.drawable.GradientDrawable();
+        ttsBg.setColor(colCard);
+        ttsBg.setCornerRadius(14 * d);
+        ttsBg.setStroke(Math.round(1 * d), colStroke);
+        ttsRow.setBackground(ttsBg);
+        ttsRow.setPadding(Math.round(14 * d), Math.round(12 * d), Math.round(14 * d), Math.round(12 * d));
+        LinearLayout.LayoutParams tlp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        tlp.topMargin = Math.round(8 * d);
+        ttsRow.setLayoutParams(tlp);
+
+        LinearLayout ttsTextCol = new LinearLayout(ctx);
+        ttsTextCol.setOrientation(LinearLayout.VERTICAL);
+        ttsTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        TextView ttsTitle = new TextView(ctx);
+        ttsTitle.setText("Auto-Baca Jawaban (TTS)");
+        ttsTitle.setTextColor(colText);
+        ttsTitle.setTextSize(14f);
+        ttsTitle.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
+        ttsTextCol.addView(ttsTitle);
+        TextView ttsSub = new TextView(ctx);
+        ttsSub.setText("Otomatis bacakan jawaban AI setelah selesai");
+        ttsSub.setTextColor(colSec);
+        ttsSub.setTextSize(11.5f);
+        ttsTextCol.addView(ttsSub);
+        ttsRow.addView(ttsTextCol);
+
+        TextView ttsState = new TextView(ctx);
+        ttsState.setText(autoSpeakReplies ? "AKTIF" : "MATI");
+        ttsState.setTextColor(autoSpeakReplies ? colAccent : colSec);
+        ttsState.setTextSize(11.5f);
+        ttsState.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
+        ttsRow.addView(ttsState);
+
+        AnimationHelper.attachPressScale(ttsRow);
+        ttsRow.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            autoSpeakReplies = !autoSpeakReplies;
+            ctx.getSharedPreferences("termon_ai_ui", Context.MODE_PRIVATE).edit().putBoolean("auto_tts", autoSpeakReplies).apply();
+            ttsState.setText(autoSpeakReplies ? "AKTIF" : "MATI");
+            ttsState.setTextColor(autoSpeakReplies ? colAccent : colSec);
+        });
+        root.addView(ttsRow);
+
+        sheet.setContentView(root);
+        sheet.setOnShowListener(dlg -> {
+            FrameLayout bs = sheet.findViewById(com.google.android.material.R.id.design_bottom_sheet);
+            if (bs != null) bs.setBackgroundColor(android.graphics.Color.TRANSPARENT);
+        });
+        sheet.show();
+    }
+
+    private void addSegmentedSection(
+        Context ctx, LinearLayout parent, String label, String[] items, String[] descs, int initialIdx,
+        int colText, int colSec, int colCard, int colStroke, int colAccent, int colBg, float d,
+        com.ilmi.termon.ui.BottomSheetHelper.OnOptionSelected onPick
+    ) {
+        TextView tvLbl = new TextView(ctx);
+        tvLbl.setText(label);
+        tvLbl.setTextColor(colText);
+        tvLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        tvLbl.setTypeface(null, Typeface.BOLD);
+        LinearLayout.LayoutParams llp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        llp.bottomMargin = Math.round(7 * d);
+        tvLbl.setLayoutParams(llp);
+        parent.addView(tvLbl);
+
+        FrameLayout track = new FrameLayout(ctx);
+        track.setPadding(Math.round(3 * d), Math.round(3 * d), Math.round(3 * d), Math.round(3 * d));
+        android.graphics.drawable.GradientDrawable trackBg = new android.graphics.drawable.GradientDrawable();
+        trackBg.setCornerRadius(14 * d);
+        trackBg.setColor(colCard);
+        trackBg.setStroke(Math.round(1 * d), colStroke);
+        track.setBackground(trackBg);
+        track.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.round(40 * d)));
+
+        View indicator = new View(ctx);
+        android.graphics.drawable.GradientDrawable indBg = new android.graphics.drawable.GradientDrawable();
+        indBg.setCornerRadius(11 * d);
+        indBg.setColor(colAccent);
+        indicator.setBackground(indBg);
+        indicator.setLayoutParams(new FrameLayout.LayoutParams(0, FrameLayout.LayoutParams.MATCH_PARENT));
+        track.addView(indicator);
+
+        LinearLayout segRow = new LinearLayout(ctx);
+        segRow.setOrientation(LinearLayout.HORIZONTAL);
+        segRow.setLayoutParams(new FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        final TextView[] segViews = new TextView[items.length];
+        final int[] activeIdx = {initialIdx};
+
+        TextView tvDesc = new TextView(ctx);
+        tvDesc.setText(descs[initialIdx]);
+        tvDesc.setTextColor(colSec);
+        tvDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        dlp.topMargin = Math.round(6 * d);
+        dlp.bottomMargin = Math.round(14 * d);
+        tvDesc.setLayoutParams(dlp);
+
+        Runnable moveIndicator = () -> {
+            int tw = track.getWidth() - track.getPaddingLeft() - track.getPaddingRight();
+            if (tw <= 0) return;
+            int sw = tw / items.length;
+            ViewGroup.LayoutParams ilp = indicator.getLayoutParams();
+            if (ilp.width != sw) {
+                ilp.width = sw;
+                indicator.setLayoutParams(ilp);
+            }
+            indicator.animate().translationX(activeIdx[0] * sw).setDuration(200L).start();
+        };
+
+        for (int i = 0; i < items.length; i++) {
+            final int idx = i;
+            TextView seg = new TextView(ctx);
+            seg.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 1f));
+            seg.setGravity(android.view.Gravity.CENTER);
+            seg.setText(items[i]);
+            seg.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            seg.setTypeface(null, i == initialIdx ? Typeface.BOLD : Typeface.NORMAL);
+            seg.setTextColor(i == initialIdx ? colBg : colSec);
+            seg.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                activeIdx[0] = idx;
+                for (int j = 0; j < segViews.length; j++) {
+                    segViews[j].setTextColor(j == idx ? colBg : colSec);
+                    segViews[j].setTypeface(null, j == idx ? Typeface.BOLD : Typeface.NORMAL);
+                }
+                tvDesc.setText(descs[idx]);
+                moveIndicator.run();
+                if (onPick != null) onPick.onSelect(idx);
+            });
+            segViews[i] = seg;
+            segRow.addView(seg);
+        }
+
+        track.addView(segRow);
+        parent.addView(track);
+        parent.addView(tvDesc);
+        track.post(() -> {
+            int tw = track.getWidth() - track.getPaddingLeft() - track.getPaddingRight();
+            if (tw > 0) {
+                int sw = tw / items.length;
+                ViewGroup.LayoutParams ilp = indicator.getLayoutParams();
+                ilp.width = sw;
+                indicator.setLayoutParams(ilp);
+                indicator.setTranslationX(activeIdx[0] * sw);
+            }
+        });
+    }
+
+    private void refreshFeatureChipBar() {
+        Context ctx = getContext();
+        if (ctx == null || chipActiveMode == null) return;
+        boolean supportsThink = AIConfig.modelSupportsThinking(AIConfig.USER_MODEL);
+        String badge = "";
+        if (AIConfig.IMAGE_GEN_MODE) {
+            badge = "Gambar";
+        } else if (supportsThink && "high".equals(AIConfig.THINKING_LEVEL)) {
+            badge = "Mendalam";
+        } else if (supportsThink && "off".equals(AIConfig.THINKING_LEVEL)) {
+            badge = "Cepat";
+        } else if (AIConfig.STYLE_TEMPERATURE < 0.4f) {
+            badge = "Presisi";
+        } else if (AIConfig.STYLE_TEMPERATURE > 0.85f) {
+            badge = "Kreatif";
+        }
+        if (badge.isEmpty()) {
+            chipActiveMode.setVisibility(View.GONE);
+        } else {
+            chipActiveMode.setText(badge);
+            chipActiveMode.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void setAiStatus(String label, boolean busy) {
+        if (txtAiStatus != null) txtAiStatus.setText(label);
+        if (aiStatusRow != null) {
+            aiStatusRow.setVisibility(View.GONE);
+        }
+        if (aiStatusDot == null) return;
+        if (statusPulse != null) {
+            statusPulse.cancel();
+            statusPulse = null;
+        }
+        if (busy) {
+            statusPulse = ObjectAnimator.ofFloat(aiStatusDot, "alpha", 0.25f, 1f);
+            statusPulse.setDuration(550L);
+            statusPulse.setRepeatMode(ValueAnimator.REVERSE);
+            statusPulse.setRepeatCount(ValueAnimator.INFINITE);
+            statusPulse.start();
+        } else {
+            aiStatusDot.setAlpha(1f);
+        }
+    }
+
+    private void setupHeader() {
+        btnOpenDrawer.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            openSidebar();
+        });
+        btnModelPicker.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            showModelPickerSheet();
+        });
+        btnNewChat.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            stopTtsPlayback();
+            startNewSession();
+            tabSense.setVisibility(View.GONE);
+            tabChat.setVisibility(View.VISIBLE);
+        });
+        boolean openSenseMode = getActivity() != null && getActivity().getIntent() != null
+            && getActivity().getIntent().getBooleanExtra("open_sense", false);
+        if (openSenseMode) {
+            View hdr = getView() != null ? getView().findViewById(R.id.card_agent_header) : null;
+            if (hdr != null) hdr.setVisibility(View.GONE);
+            if (headerDivider != null) headerDivider.setVisibility(View.GONE);
+            tabChat.setVisibility(View.GONE);
+            tabSense.setVisibility(View.VISIBLE);
+        }
+        if (btnBackFromSense != null) {
+            btnBackFromSense.setOnClickListener(v -> {
+                if (openSenseMode && getActivity() != null) {
+                    getActivity().finish();
+                } else {
+                    tabSense.setVisibility(View.GONE);
+                    tabChat.setVisibility(View.VISIBLE);
+                }
+            });
+        }
+    }
+
+    private void hideSoftKeyboard() {
+        Context ctx = getContext();
+        if (ctx == null || chatInput == null) return;
+        try {
+            InputMethodManager imm = (InputMethodManager) ctx.getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) imm.hideSoftInputFromWindow(chatInput.getWindowToken(), 0);
+        } catch (Exception ignored) {}
+    }
+
+    private void showModelPickerSheet() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        AIConfig.load(ctx);
+        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        View content = LayoutInflater.from(ctx).inflate(R.layout.sheet_model_picker, null);
+        sheet.setContentView(content);
+
+        TextView badge = content.findViewById(R.id.sheetProviderBadge);
+        View provScroll = content.findViewById(R.id.sheetProviderScroll);
+        LinearLayout provBar = content.findViewById(R.id.sheetProviderBar);
+        View searchRow = content.findViewById(R.id.sheetSearchRow);
+        EditText searchInput = content.findViewById(R.id.sheetModelSearch);
+        TextView btnFree = content.findViewById(R.id.btnSheetFilterFree);
+        TextView btnRefresh = content.findViewById(R.id.btnSheetRefreshModels);
+        TextView tvCount = content.findViewById(R.id.tvSheetModelCount);
+        TextView tvEmpty = content.findViewById(R.id.tvSheetModelEmpty);
+        RecyclerView rv = content.findViewById(R.id.sheetModelRecycler);
+        MaterialButton manageBtn = content.findViewById(R.id.btnSheetManageApi);
+        float d = getResources().getDisplayMetrics().density;
+
+        final List<String> configured = AIConfig.getConfiguredProviders(ctx);
+        if (configured.isEmpty()) {
+            badge.setText("API");
+            if (tvEmpty != null) {
+                tvEmpty.setVisibility(View.VISIBLE);
+                tvEmpty.setText("Belum ada API key yang tersimpan. Tempel API key gratis pribadimu (Gemini, Groq, atau OpenRouter) di pengaturan biar semua model langsung muncul.");
+            }
+            if (manageBtn != null) manageBtn.setText("Atur API Key");
+        } else {
+            String curProv = AIConfig.getEffectiveProvider();
+            if (curProv.isEmpty() || !configured.contains(curProv)) curProv = configured.get(0);
+            final String[] viewingProv = {curProv};
+            final boolean[] freeOnly = {false};
+            final List<String> activePool = new ArrayList<>();
+
+            ModelListAdapter adapter = new ModelListAdapter();
+            rv.setLayoutManager(new LinearLayoutManager(ctx));
+            rv.setAdapter(adapter);
+            rv.setVisibility(View.VISIBLE);
+            if (searchRow != null) searchRow.setVisibility(View.VISIBLE);
+            if (tvCount != null) tvCount.setVisibility(View.VISIBLE);
+
+            adapter.setOnModelSelectedListener(m -> {
+                String prov = viewingProv[0];
+                AIConfig.setModelForProvider(ctx, prov, m);
+                AIConfig.selectProvider(ctx, prov);
+                refreshModelPill();
+                refreshSidebarApiBadge();
+                sheet.dismiss();
+            });
+
+            final Runnable[] applyFilter = new Runnable[1];
+            applyFilter[0] = () -> {
+                String prov = viewingProv[0];
+                String q = searchInput != null ? searchInput.getText().toString().trim().toLowerCase() : "";
+                List<String> filtered = new ArrayList<>();
+                for (String m : activePool) {
+                    String low = m.toLowerCase();
+                    if (!q.isEmpty() && !low.contains(q)) continue;
+                    boolean looksFree = low.endsWith(":free") || low.equals("openrouter/free") || AIConfig.PROVIDER_GROQ.equals(prov);
+                    if (freeOnly[0] && !looksFree) continue;
+                    filtered.add(m);
+                }
+                String curEffective = AIConfig.getEffectiveProvider();
+                String curSel = prov.equals(curEffective) ? AIConfig.USER_MODEL : AIConfig.getModelForProvider(ctx, prov);
+                adapter.submitList(filtered, curSel);
+                if (tvCount != null) {
+                    tvCount.setText("Menampilkan " + filtered.size() + " dari " + activePool.size() + (freeOnly[0] ? " model gratis" : " model"));
+                }
+                if (tvEmpty != null) {
+                    boolean empty = filtered.isEmpty();
+                    tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
+                    if (empty) tvEmpty.setText("Tidak ada model yang cocok dengan pencarian.");
+                    rv.setVisibility(empty ? View.GONE : View.VISIBLE);
+                }
+            };
+
+            final Runnable[] loadPoolForProv = new Runnable[1];
+            final Runnable[] fetchLive = new Runnable[1];
+
+            fetchLive[0] = () -> {
+                final String prov = viewingProv[0];
+                if (AIConfig.PROVIDER_CLAUDE.equals(prov)) return;
+                final String key = AIConfig.getKeyForProvider(ctx, prov);
+                final String base = AIConfig.getBaseUrlForProvider(ctx, prov);
+                if (key.isEmpty() && !AIConfig.PROVIDER_OPENROUTER.equals(prov)) return;
+                if (btnRefresh != null) btnRefresh.setText("...");
+                if (tvCount != null) tvCount.setText("Memuat daftar model...");
+                new Thread(() -> {
+                    List<String> fetched = new WorkerAI(ctx).fetchAvailableModels(prov, key, base);
+                    postUi(() -> {
+                            if (btnRefresh != null) btnRefresh.setText("Muat");
+                            if (!prov.equals(viewingProv[0])) return;
+                            if (fetched != null && !fetched.isEmpty()) {
+                                AIConfig.saveCachedModels(ctx, prov, fetched);
+                                activePool.clear();
+                                activePool.addAll(fetched);
+                            }
+                            applyFilter[0].run();
+                    });
+                }).start();
+            };
+
+            loadPoolForProv[0] = () -> {
+                String prov = viewingProv[0];
+                badge.setText(prov.toUpperCase());
+                activePool.clear();
+                List<String> cached = AIConfig.getCachedModels(ctx, prov);
+                if (!cached.isEmpty()) {
+                    activePool.addAll(cached);
+                } else {
+                    String savedModel = AIConfig.getModelForProvider(ctx, prov);
+                    if (savedModel != null && !savedModel.isEmpty()) activePool.add(savedModel);
+                    for (String m : AIConfig.getModelsForProvider(prov)) {
+                        if (!activePool.contains(m)) activePool.add(m);
+                    }
+                }
+                applyFilter[0].run();
+                if (cached.isEmpty()) {
+                    fetchLive[0].run();
+                }
+            };
+
+            if (configured.size() > 1 && provScroll != null && provBar != null) {
+                provScroll.setVisibility(View.VISIBLE);
+                final Runnable[] renderProvs = new Runnable[1];
+                renderProvs[0] = () -> {
+                    provBar.removeAllViews();
+                    for (String cp : configured) {
+                        boolean activeP = cp.equals(viewingProv[0]);
+                        TextView pill = new TextView(ctx);
+                        pill.setText(cp.toUpperCase());
+                        pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+                        pill.setTypeface(null, Typeface.BOLD);
+                        pill.setPadding(Math.round(12 * d), Math.round(7 * d), Math.round(12 * d), Math.round(7 * d));
+                        pill.setBackgroundResource(activeP ? R.drawable.active_pill_bg : R.drawable.badge_bg);
+                        pill.setTextColor(ContextCompat.getColor(ctx, activeP ? R.color.bg : R.color.text_secondary));
+                        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                        plp.setMarginEnd(Math.round(6 * d));
+                        pill.setLayoutParams(plp);
+                        pill.setOnClickListener(v -> {
+                            HapticFeedback.tap(v);
+                            viewingProv[0] = cp;
+                            renderProvs[0].run();
+                            loadPoolForProv[0].run();
+                        });
+                        provBar.addView(pill);
+                    }
+                };
+                renderProvs[0].run();
+            }
+
+            if (searchInput != null) {
+                searchInput.addTextChangedListener(new TextWatcher() {
+                    @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                    @Override public void onTextChanged(CharSequence s, int a, int b, int c) { applyFilter[0].run(); }
+                    @Override public void afterTextChanged(Editable s) {}
+                });
+            }
+            if (btnFree != null) {
+                btnFree.setOnClickListener(v -> {
+                    HapticFeedback.tap(v);
+                    freeOnly[0] = !freeOnly[0];
+                    btnFree.setBackgroundResource(freeOnly[0] ? R.drawable.active_pill_bg : R.drawable.badge_bg);
+                    btnFree.setTextColor(ContextCompat.getColor(ctx, freeOnly[0] ? R.color.bg : R.color.text_secondary));
+                    applyFilter[0].run();
+                });
+            }
+            if (btnRefresh != null) {
+                btnRefresh.setOnClickListener(v -> {
+                    HapticFeedback.tap(v);
+                    fetchLive[0].run();
+                });
+            }
+
+            loadPoolForProv[0].run();
+            if (manageBtn != null) manageBtn.setText("Kelola API Key & Ganti Provider");
+        }
+
+        if (manageBtn != null) {
+            manageBtn.setOnClickListener(v -> {
+                sheet.dismiss();
+                startActivity(new Intent(ctx, AISettingsActivity.class));
+            });
+        }
+        sheet.getBehavior().setState(com.google.android.material.bottomsheet.BottomSheetBehavior.STATE_EXPANDED);
+        sheet.getBehavior().setSkipCollapsed(true);
+        sheet.show();
+    }
+
+    private void setupSidebar() {
+        Context ctx = getContext();
+        if (ctx == null || chatSidebar == null || sidebarSessionList == null) return;
+        sidebarAdapter = new SessionAdapter();
+        sidebarSessionList.setLayoutManager(new LinearLayoutManager(ctx));
+        sidebarSessionList.setAdapter(sidebarAdapter);
+
+        sidebarAdapter.setOnSessionClickListener(s -> {
+            closeSidebar();
+            openSession(s);
+        });
+        sidebarAdapter.setOnSessionLongClickListener(s -> {
+            com.ilmi.termon.ui.BottomSheetHelper.showInputWithValue(
+                ctx,
+                "Ganti Judul Obrolan",
+                "Kasih nama baru biar lebih gampang dicari nanti.",
+                "Judul obrolan",
+                s.title != null ? s.title : "",
+                "Simpan",
+                newTitle -> {
+                    sessionStore.renameSession(s.id, newTitle);
+                    reloadSidebarSessions();
+                }
+            );
+        });
+        sidebarAdapter.setOnSessionDeleteListener(s -> {
+            sessionStore.deleteSession(s.id);
+            if (getContext() != null) {
+                com.ilmi.termon.agent.AISandboxTerminal.deleteSessionSandbox(getContext(), s.id);
+                android.content.SharedPreferences sp = getContext().getApplicationContext().getSharedPreferences("termon_task_sessions", Context.MODE_PRIVATE);
+                java.util.Set<String> cur = sp.getStringSet("ids", null);
+                if (cur != null && cur.contains(s.id)) {
+                    java.util.Set<String> next = new java.util.HashSet<>(cur);
+                    next.remove(s.id);
+                    sp.edit().putStringSet("ids", next).apply();
+                }
+            }
+            if (s.id.equals(currentSessionId)) startNewSession();
+            reloadSidebarSessions();
+        });
+
+        if (sidebarSearchInput != null) {
+            sidebarSearchInput.addTextChangedListener(new TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+                @Override public void onTextChanged(CharSequence s, int a, int b, int c) { reloadSidebarSessions(); }
+                @Override public void afterTextChanged(Editable s) {}
+            });
+        }
+        if (sidebarScrim != null) {
+            sidebarScrim.setOnClickListener(v -> closeSidebar());
+        }
+        if (btnCloseSidebar != null) {
+            AnimationHelper.attachPressScale(btnCloseSidebar);
+            btnCloseSidebar.setOnClickListener(v -> closeSidebar());
+        }
+        if (btnSidebarNewChat != null) {
+            AnimationHelper.attachPressScale(btnSidebarNewChat);
+            btnSidebarNewChat.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                closeSidebar();
+                stopTtsPlayback();
+                startNewSession();
+                tabSense.setVisibility(View.GONE);
+                tabChat.setVisibility(View.VISIBLE);
+            });
+        }
+        if (btnSidebarOpenApi != null) {
+            AnimationHelper.attachPressScale(btnSidebarOpenApi);
+            btnSidebarOpenApi.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                closeSidebar();
+                startActivity(new Intent(ctx, AISettingsActivity.class));
+            });
+        }
+        if (btnSidebarGuide != null) {
+            AnimationHelper.attachPressScale(btnSidebarGuide);
+            btnSidebarGuide.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                closeSidebar();
+                showInteractiveChatGuide(ctx.getApplicationContext().getSharedPreferences("termon_guides", Context.MODE_PRIVATE));
+            });
+        }
+        if (btnSidebarExport != null) {
+            AnimationHelper.attachPressScale(btnSidebarExport);
+            btnSidebarExport.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                closeSidebar();
+                String exp = sessionStore != null ? sessionStore.exportSessionText(currentSessionId) : "";
+                if (exp.isEmpty()) Toast.makeText(ctx, "Belum ada isi obrolan untuk diekspor", Toast.LENGTH_SHORT).show();
+                else {
+                    Intent sh = new Intent(Intent.ACTION_SEND);
+                    sh.setType("text/plain");
+                    sh.putExtra(Intent.EXTRA_TEXT, exp);
+                    startActivity(Intent.createChooser(sh, "Ekspor Obrolan Termon"));
+                }
+            });
+        }
+        if (btnSidebarIncognito != null) {
+            AnimationHelper.attachPressScale(btnSidebarIncognito);
+            btnSidebarIncognito.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                incognitoMode = !incognitoMode;
+                btnSidebarIncognito.setText(incognitoMode ? "Incognito · ON" : "Incognito");
+                btnSidebarIncognito.setBackgroundResource(incognitoMode ? R.drawable.sidebar_btn_primary_bg : R.drawable.sidebar_btn_subtle_bg);
+                btnSidebarIncognito.setTextColor(ContextCompat.getColor(ctx, incognitoMode ? R.color.bg : R.color.text_secondary));
+                refreshModelPill();
+                Toast.makeText(ctx, incognitoMode ? "Mode Incognito aktif (obrolan tidak disimpan)" : "Mode Incognito mati", Toast.LENGTH_SHORT).show();
+            });
+        }
+        renderSidebarProjectTags();
+        if (btnSidebarClearAll != null) {
+            AnimationHelper.attachPressScale(btnSidebarClearAll);
+            btnSidebarClearAll.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                com.ilmi.termon.ui.BottomSheetHelper.showConfirm(
+                    ctx,
+                    "Hapus Semua Riwayat?",
+                    "Semua sesi obrolan bakal dihapus permanen dari perangkat ini.",
+                    "Hapus Semua",
+                    true,
+                    () -> {
+                        if (sessionStore != null) sessionStore.clearAll();
+                        com.ilmi.termon.agent.AISandboxTerminal.clearAllSessionSandboxes(ctx);
+                        ctx.getApplicationContext().getSharedPreferences("termon_task_sessions", Context.MODE_PRIVATE).edit().clear().apply();
+                        stopTtsPlayback();
+                        if (chatAdapter != null) chatAdapter.stopVoiceNotePlayback();
+                        startNewSession();
+                        reloadSidebarSessions();
+                    }
+                );
+            });
+        }
+    }
+
+    private void renderSidebarProjectTags() {
+        Context ctx = getContext();
+        if (ctx == null || sidebarProjectRow == null) return;
+        sidebarProjectRow.setVisibility(View.VISIBLE);
+        sidebarProjectRow.removeAllViews();
+        if (!"Obrolan".equals(selectedProjectTag) && !"Tugas".equals(selectedProjectTag)) selectedProjectTag = "Obrolan";
+        String[] tags = {"Obrolan", "Tugas"};
+        float d = getResources().getDisplayMetrics().density;
+        for (String tag : tags) {
+            boolean sel = tag.equals(selectedProjectTag);
+            TextView chip = new TextView(ctx);
+            chip.setText(tag);
+            chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            chip.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
+            chip.setPadding(Math.round(12 * d), Math.round(6 * d), Math.round(12 * d), Math.round(6 * d));
+            chip.setBackgroundResource(sel ? R.drawable.active_pill_bg : R.drawable.input_field_bg);
+            chip.setTextColor(ContextCompat.getColor(ctx, sel ? R.color.bg : R.color.text_secondary));
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.setMarginEnd(Math.round(6 * d));
+            chip.setLayoutParams(lp);
+            AnimationHelper.attachPressScale(chip);
+            chip.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                selectedProjectTag = tag;
+                renderSidebarProjectTags();
+                reloadSidebarSessions();
+            });
+            sidebarProjectRow.addView(chip);
+        }
+    }
+
+    private void markSessionAsTask(String sessionId) {
+        Context ctx = getContext();
+        if (ctx == null || sessionId == null || sessionId.isEmpty()) return;
+        android.content.SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences("termon_task_sessions", Context.MODE_PRIVATE);
+        java.util.Set<String> cur = new java.util.HashSet<>(sp.getStringSet("ids", new java.util.HashSet<>()));
+        cur.add(sessionId);
+        sp.edit().putStringSet("ids", cur).apply();
+    }
+
+    private boolean isStoredTaskSession(String sessionId) {
+        Context ctx = getContext();
+        if (ctx == null || sessionId == null || sessionId.isEmpty()) return false;
+        android.content.SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences("termon_task_sessions", Context.MODE_PRIVATE);
+        java.util.Set<String> cur = sp.getStringSet("ids", null);
+        return cur != null && cur.contains(sessionId);
+    }
+
+    private boolean matchesProjectTag(ChatSessionStore.Session s, String tag) {
+        boolean isTaskSession = isStoredTaskSession(s.id);
+        if (!isTaskSession) {
+            String t = s.title != null ? s.title.toLowerCase() : "";
+            isTaskSession = t.contains("[tugas]") || t.contains(".zip") || t.contains(".js") || t.contains(".py")
+                || t.contains(".java") || t.contains(".html");
+        }
+        if ("Tugas".equals(tag)) return isTaskSession;
+        return !isTaskSession;
+    }
+
+    private void reloadSidebarSessions() {
+        if (tvSidebarTokenUsage != null && getContext() != null) {
+            String rawTok = TokenUsageTracker.getCompactSummary(getContext());
+            int dotRp = rawTok != null ? rawTok.indexOf("·") : -1;
+            tvSidebarTokenUsage.setText(dotRp > 0 ? rawTok.substring(0, dotRp).trim() : (rawTok != null ? rawTok : "0 tok"));
+        }
+        if (sessionStore == null || sidebarAdapter == null) return;
+        String q = sidebarSearchInput != null ? sidebarSearchInput.getText().toString().trim().toLowerCase() : "";
+        List<ChatSessionStore.Session> all = sessionStore.listSessions();
+        List<ChatSessionStore.Session> filtered = new ArrayList<>();
+        for (ChatSessionStore.Session s : all) {
+            if (!matchesProjectTag(s, selectedProjectTag)) continue;
+            if (q.isEmpty() || (s.title != null && s.title.toLowerCase().contains(q))) filtered.add(s);
+        }
+        sidebarAdapter.setActiveSessionId(currentSessionId);
+        sidebarAdapter.setSessions(filtered);
+        if (txtSidebarEmpty != null) txtSidebarEmpty.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
+        if (sidebarSessionList != null) sidebarSessionList.setVisibility(filtered.isEmpty() ? View.GONE : View.VISIBLE);
+    }
+
+    private void refreshSidebarApiBadge() {
+        Context ctx = getContext();
+        if (chipSidebarA11y != null && ctx != null) {
+            boolean a11yOn = com.ilmi.termon.service.TermonAccessibilityService.isReady();
+            chipSidebarA11y.setText(a11yOn ? "● Aksesibilitas" : "○ Aksesibilitas");
+            chipSidebarA11y.setTextColor(a11yOn ? 0xFF059669 : ContextCompat.getColor(ctx, R.color.text_secondary));
+        }
+        if (chipSidebarNotif != null && ctx != null) {
+            boolean notifOn = com.ilmi.termon.service.TermonNotificationListener.isReady();
+            chipSidebarNotif.setText(notifOn ? "● Notifikasi" : "○ Notifikasi");
+            chipSidebarNotif.setTextColor(notifOn ? 0xFF059669 : ContextCompat.getColor(ctx, R.color.text_secondary));
+        }
+        if (tvSidebarApiStatus == null) return;
+        String prov = AIConfig.getEffectiveProvider();
+        boolean hasComp = ctx != null && com.ilmi.termon.config.ScreenApiConfig.isConfigured(ctx);
+        int totalChats = sessionStore != null ? sessionStore.listSessions().size() : 0;
+        if (prov.isEmpty()) {
+            tvSidebarApiStatus.setText((hasComp ? "Pendamping Aktif · " : "API Key belum diatur · ") + totalChats + " obrolan");
+        } else {
+            tvSidebarApiStatus.setText(prov.toUpperCase() + (hasComp ? " + Pendamping" : "") + " · " + totalChats + " obrolan");
+        }
+    }
+
+    private void openSidebar() {
+        if (chatSidebar == null || sidebarScrim == null || sidebarOpen) return;
+        hideSoftKeyboard();
+        sidebarOpen = true;
+        reloadSidebarSessions();
+        refreshSidebarApiBadge();
+        float d = getResources().getDisplayMetrics().density;
+        float widthPx = chatSidebar.getWidth() > 0 ? chatSidebar.getWidth() : (304f * d);
+        sidebarScrim.setAlpha(0f);
+        sidebarScrim.setVisibility(View.VISIBLE);
+        sidebarScrim.animate().alpha(1f).setDuration(220L).start();
+        chatSidebar.setTranslationX(-widthPx);
+        chatSidebar.setVisibility(View.VISIBLE);
+        chatSidebar.animate()
+            .translationX(0f)
+            .setDuration(280L)
+            .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f))
+            .start();
+        if (sidebarSessionList != null && AnimationHelper.animationsEnabled()) {
+            sidebarSessionList.setAlpha(0.55f);
+            sidebarSessionList.setTranslationX(-10f * d);
+            sidebarSessionList.animate()
+                .alpha(1f)
+                .translationX(0f)
+                .setDuration(240L)
+                .setStartDelay(50L)
+                .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                .start();
+        }
+    }
+
+    private void closeSidebar() {
+        if (chatSidebar == null || sidebarScrim == null || !sidebarOpen) return;
+        sidebarOpen = false;
+        float d = getResources().getDisplayMetrics().density;
+        float widthPx = chatSidebar.getWidth() > 0 ? chatSidebar.getWidth() : (304f * d);
+        sidebarScrim.animate()
+            .alpha(0f)
+            .setDuration(190L)
+            .withEndAction(() -> {
+                if (!sidebarOpen && sidebarScrim != null) sidebarScrim.setVisibility(View.GONE);
+            }).start();
+        chatSidebar.animate()
+            .translationX(-widthPx)
+            .setDuration(180L)
+            .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
+            .withEndAction(() -> {
+                if (!sidebarOpen && chatSidebar != null) chatSidebar.setVisibility(View.GONE);
+            }).start();
+    }
+
+    private void startNewSession() {
+        activeRequestSeq.incrementAndGet();
+        streamCancelled = true;
+        AgentBrain.cancelActiveRequest();
+        setBusyMode(false);
+        currentSessionId = "s_" + System.currentTimeMillis();
+        com.ilmi.termon.agent.AISandboxTerminal.setActiveSessionId(getContext(), currentSessionId);
+        AgentBrain.clearChatHistory();
+        if (chatAdapter != null) {
+            chatAdapter.stopVoiceNotePlayback();
+            chatAdapter.clearMessages();
+        }
+        if (chatList != null) chatList.setVisibility(View.GONE);
+        if (welcomeContainer != null) welcomeContainer.setVisibility(View.VISIBLE);
+        if (modeSwitchBar != null) modeSwitchBar.setVisibility(View.VISIBLE);
+        liveTaskSteps.clear();
+        if (btnTaskProgress != null) btnTaskProgress.setVisibility(View.GONE);
+        setAiStatus("Siap", false);
+    }
+
+    private void openSession(ChatSessionStore.Session s) {
+        if (s == null || chatAdapter == null) return;
+        activeRequestSeq.incrementAndGet();
+        streamCancelled = true;
+        AgentBrain.cancelActiveRequest();
+        setBusyMode(false);
+        currentSessionId = s.id;
+        AgentBrain.TASK_MODE = isStoredTaskSession(s.id);
+        com.ilmi.termon.agent.AISandboxTerminal.setActiveSessionId(getContext(), currentSessionId);
+        AgentBrain.loadHistoryFromSession(s);
+        chatAdapter.stopVoiceNotePlayback();
+        chatAdapter.clearMessages();
+        lastUserPrompt = "";
+        for (ChatSessionStore.MessageItem m : s.messages) {
+            if ("user".equals(m.role)) lastUserPrompt = m.content;
+            chatAdapter.addMessage(m.content, "user".equals(m.role), m.trace, m.fileOut);
+        }
+        boolean hasMsgs = !s.messages.isEmpty();
+        if (welcomeContainer != null) welcomeContainer.setVisibility(hasMsgs ? View.GONE : View.VISIBLE);
+        if (modeSwitchBar != null) modeSwitchBar.setVisibility(hasMsgs ? View.GONE : View.VISIBLE);
+        liveTaskSteps.clear();
+        String lastTrace = "";
+        for (ChatSessionStore.MessageItem m : s.messages) {
+            if (m != null && m.trace != null && !m.trace.trim().isEmpty()) lastTrace = m.trace.trim();
+        }
+        if (!lastTrace.isEmpty()) {
+            for (String part : lastTrace.split("->")) {
+                String p = part.trim();
+                if (p.startsWith("Berpikir:")) continue;
+                if (!p.isEmpty()) recordTaskMacroPhase(p);
+            }
+        }
+        if (btnTaskProgress != null) {
+            btnTaskProgress.setVisibility(!liveTaskSteps.isEmpty() ? View.VISIBLE : View.GONE);
+        }
+        if (chatList != null) {
+            chatList.setVisibility(hasMsgs ? View.VISIBLE : View.GONE);
+            if (hasMsgs) chatList.scrollToPosition(Math.max(0, chatAdapter.getItemCount() - 1));
+        }
+        boolean openSenseOnly = getActivity() != null && getActivity().getIntent() != null
+            && getActivity().getIntent().getBooleanExtra("open_sense", false);
+        if (openSenseOnly) {
+            View rootV = getView();
+            View hdr = rootV != null ? rootV.findViewById(R.id.card_agent_header) : null;
+            if (hdr != null) hdr.setVisibility(View.GONE);
+            tabChat.setVisibility(View.GONE);
+            tabSense.setVisibility(View.VISIBLE);
+        } else {
+            tabSense.setVisibility(View.GONE);
+            tabChat.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void setupChat() {
+        chatAdapter = new ChatAdapter();
+        chatAdapter.setMessageActionListener(new ChatAdapter.MessageActionListener() {
+            @Override public void onRegenerate() {
+                if (!isBusy && lastUserPrompt != null && !lastUserPrompt.isEmpty()) {
+                    stopTtsPlayback();
+                    if (chatAdapter != null) {
+                        chatAdapter.stopVoiceNotePlayback();
+                        chatAdapter.removeLastAssistantIfPresent();
+                    }
+                    if (sessionStore != null && currentSessionId != null && !incognitoMode) {
+                        sessionStore.removeLastAssistantIfPresent(currentSessionId);
+                        ChatSessionStore.Session s = sessionStore.getSession(currentSessionId);
+                        if (s != null) AgentBrain.loadHistoryFromSession(s);
+                    }
+                    sendUserPrompt(lastUserPrompt, true);
+                }
+            }
+            @Override public void onSaveAiFile(String fileName) { saveSandboxFileToDownloads(fileName); }
+            @Override public void onShareAiFile(String fileName) { shareSandboxFile(fileName); }
+            @Override public void onSpeak(int position, String text) { toggleSpeakMessage(position, text); }
+            @Override public void onOpenVoicePicker() { showVoicePickerDialog(); }
+            @Override public void onSubmitInteractive(String replyText) {
+                if (!isBusy && replyText != null && !replyText.trim().isEmpty()) {
+                    sendUserPrompt(replyText.trim(), false);
+                }
+            }
+            @Override public void onDeleteMessage(int position) {
+                if (isBusy || chatAdapter == null) return;
+                chatAdapter.stopVoiceNotePlayback();
+                chatAdapter.removeMessageAt(position);
+                if (sessionStore != null && currentSessionId != null && !incognitoMode) {
+                    sessionStore.deleteMessageAt(currentSessionId, position);
+                    ChatSessionStore.Session s = sessionStore.getSession(currentSessionId);
+                    if (s != null) {
+                        AgentBrain.loadHistoryFromSession(s);
+                        lastUserPrompt = "";
+                        for (ChatSessionStore.MessageItem m : s.messages) {
+                            if (m != null && "user".equals(m.role)) lastUserPrompt = m.content;
+                        }
+                    }
+                }
+                if (chatAdapter.getItemCount() == 0) {
+                    if (chatList != null) chatList.setVisibility(View.GONE);
+                    if (welcomeContainer != null) welcomeContainer.setVisibility(View.VISIBLE);
+                    if (modeSwitchBar != null) modeSwitchBar.setVisibility(View.VISIBLE);
+                    if (btnTaskProgress != null) btnTaskProgress.setVisibility(View.GONE);
+                    liveTaskSteps.clear();
+                }
+            }
+        });
+        initTts();
+        maybeShowFirstTimeGuide();
+        LinearLayoutManager lm = new LinearLayoutManager(getContext());
+        lm.setStackFromEnd(false);
+        chatList.setLayoutManager(lm);
+        chatList.setItemAnimator(null);
+        chatList.setAdapter(chatAdapter);
+        chatAdapter.setOnUserEditListener((pos, oldText) -> {
+            Context c = getContext();
+            if (c == null || isBusy) return;
+            com.ilmi.termon.ui.BottomSheetHelper.showInputWithValue(c, "Edit Pesan", "Ubah pesan lalu kirim ulang.", "Tulis pesan...", oldText, "Kirim Ulang", edited -> {
+                if (edited == null || edited.trim().isEmpty()) return;
+                stopTtsPlayback();
+                chatAdapter.stopVoiceNotePlayback();
+                chatAdapter.trimFrom(pos);
+                if (sessionStore != null && currentSessionId != null && !incognitoMode) {
+                    sessionStore.trimFrom(currentSessionId, pos);
+                    ChatSessionStore.Session s = sessionStore.getSession(currentSessionId);
+                    if (s != null) AgentBrain.loadHistoryFromSession(s);
+                }
+                sendUserPrompt(edited.trim(), false);
+            });
+        });
+        if (btnScrollBottom != null) {
+            AnimationHelper.attachPressScale(btnScrollBottom);
+            btnScrollBottom.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                userFollowingBottom = true;
+                scrollChatToExactBottom();
+            });
+            chatList.addOnScrollListener(new RecyclerView.OnScrollListener() {
+                @Override
+                public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
+                    if (newState == RecyclerView.SCROLL_STATE_DRAGGING && rv.canScrollVertically(1)) {
+                        userFollowingBottom = false;
+                    }
+                }
+                @Override
+                public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                    boolean canDown = rv.canScrollVertically(1);
+                    if (!canDown) userFollowingBottom = true;
+                    if (canDown && btnScrollBottom.getVisibility() != View.VISIBLE) {
+                        btnScrollBottom.setAlpha(0f);
+                        btnScrollBottom.setScaleX(0.76f);
+                        btnScrollBottom.setScaleY(0.76f);
+                        btnScrollBottom.setVisibility(View.VISIBLE);
+                        btnScrollBottom.animate().alpha(1f).setDuration(140L).start();
+                        SpringAnimation sx = new SpringAnimation(btnScrollBottom, DynamicAnimation.SCALE_X, 1f);
+                        sx.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(0.62f);
+                        sx.start();
+                        SpringAnimation sy = new SpringAnimation(btnScrollBottom, DynamicAnimation.SCALE_Y, 1f);
+                        sy.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(0.62f);
+                        sy.start();
+                    } else if (!canDown && btnScrollBottom.getVisibility() == View.VISIBLE) {
+                        btnScrollBottom.setVisibility(View.GONE);
+                    }
+                }
+            });
+        }
+
+        stopTtsPlayback();
+        startNewSession();
+        if (getActivity() != null && getActivity().getIntent() != null) {
+            String prefill = getActivity().getIntent().getStringExtra("prefill_prompt");
+            if (prefill != null && !prefill.trim().isEmpty() && chatInput != null) {
+                chatInput.setText(prefill);
+                chatInput.setSelection(prefill.length());
+                getActivity().getIntent().removeExtra("prefill_prompt");
+            }
+        }
+
+        btnAttach.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            filePickerLauncher.launch("*/*");
+        });
+        btnRemoveAttachment.setOnClickListener(v -> clearAttachment());
+        if (btnMic != null) {
+            AnimationHelper.attachPressScale(btnMic);
+            btnMic.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                if (vnRecording) {
+                    stopAndSendVoiceNote();
+                } else {
+                    startVoiceNoteRecording();
+                }
+            });
+            btnMic.setOnLongClickListener(v -> {
+                HapticFeedback.tap(v);
+                try {
+                    Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+                    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+                    i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID");
+                    i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Dikte suara ke teks...");
+                    voiceLauncher.launch(i);
+                } catch (Exception e) {
+                    Toast.makeText(getContext(), "Input dikte tidak tersedia di perangkat ini", Toast.LENGTH_SHORT).show();
+                }
+                return true;
+            });
+        }
+        if (btnVnCancel != null) {
+            btnVnCancel.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                cancelVoiceNoteRecording();
+        stopTtsPlayback();
+            });
+        }
+        if (btnVnSend != null) {
+            AnimationHelper.attachPressScale(btnVnSend);
+            btnVnSend.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                stopAndSendVoiceNote();
+            });
+        }
+        btnSend.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            if (isBusy) {
+                activeRequestSeq.incrementAndGet();
+                streamCancelled = true;
+                AgentBrain.cancelActiveRequest();
+                mainHandler.removeCallbacksAndMessages(null);
+                stopTtsPlayback();
+                if (chatAdapter != null) chatAdapter.stopVoiceNotePlayback();
+                chatAdapter.hideTyping();
+                setBusyMode(false);
+                setAiStatus("Dihentikan", false);
+                return;
+            }
+            String msg = chatInput.getText().toString().trim();
+            if (msg.isEmpty() && attachedUri == null) return;
+            if (AIConfig.IMAGE_GEN_MODE && !msg.isEmpty()) {
+                generateImageFromPrompt(msg);
+                return;
+            }
+            sendUserPrompt(msg);
+        });
+    }
+
+    private void scrollChatToExactBottom() {
+        if (chatList == null || chatAdapter == null || chatAdapter.getItemCount() == 0) return;
+        chatList.stopScroll();
+        int last = chatAdapter.getItemCount() - 1;
+        RecyclerView.LayoutManager lm = chatList.getLayoutManager();
+        if (lm instanceof LinearLayoutManager) {
+            ((LinearLayoutManager) lm).scrollToPositionWithOffset(last, -100000);
+        } else {
+            chatList.scrollToPosition(last);
+        }
+        chatList.post(() -> {
+            if (chatList != null && chatList.canScrollVertically(1)) {
+                chatList.scrollBy(0, 100000);
+            }
+            if (btnScrollBottom != null && chatList != null && !chatList.canScrollVertically(1)) {
+                btnScrollBottom.setVisibility(View.GONE);
+            }
+        });
+    }
+
+    private void clearAttachment() {
+        attachedUris.clear();
+        attachedNames.clear();
+        attachedUri = null;
+        attachedName = null;
+        if (imgAttachmentThumb != null) imgAttachmentThumb.setImageResource(R.drawable.ic_attach_file_doc);
+        if (attachmentBar != null) attachmentBar.setVisibility(View.GONE);
+    }
+
+    private static String enhancePromptQuick(String raw) {
+        String clean = raw.replaceAll("\\s+", " ").trim();
+        if (clean.length() > 260) return clean;
+        String low = clean.toLowerCase(Locale.ROOT);
+        if (low.contains("bug") || low.contains("error") || low.contains("eror") || low.contains("fix") || low.contains("debug")) {
+            return "Lacak akar bug sampai ke baris & pemicunya, lalu berikan perbaikan minimal yang aman: " + clean;
+        }
+        if (low.contains("ui") || low.contains("desain") || low.contains("tampilan") || low.contains("layout")) {
+            return "Rancang UI modern bersih dengan hirarki tipografi jelas dan tanpa elemen tumpang tindih untuk: " + clean;
+        }
+        if (low.contains("github") || low.contains("repo") || low.contains("cari")) {
+            return "Cari referensi repo GitHub paling populer dan terverifikasi lengkap dengan tautannya untuk: " + clean;
+        }
+        return "Jelaskan secara ringkas, terstruktur, dan langsung ke inti: " + clean;
+    }
+
+    private void bindPromptLabCard(View card, String template) {
+        if (card == null) return;
+        AnimationHelper.attachPressScale(card);
+        card.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            if (chatInput == null) return;
+            chatInput.setText(template);
+            chatInput.setSelection(template.length());
+            chatInput.requestFocus();
+        });
+    }
+
+    private void updateAttachmentThumb(Uri uri) {
+        if (imgAttachmentThumb == null || uri == null || getContext() == null) return;
+        try {
+            String mime = getContext().getContentResolver().getType(uri);
+            String fname = resolveFileName(uri).toLowerCase(java.util.Locale.ROOT);
+            boolean isImg = (mime != null && mime.startsWith("image/"))
+                || fname.endsWith(".jpg") || fname.endsWith(".jpeg") || fname.endsWith(".png") || fname.endsWith(".webp");
+            if (isImg) {
+                android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
+                bounds.inJustDecodeBounds = true;
+                try (java.io.InputStream is1 = getContext().getContentResolver().openInputStream(uri)) {
+                    if (is1 != null) android.graphics.BitmapFactory.decodeStream(is1, null, bounds);
+                }
+                int sample = 1;
+                int bw = bounds.outWidth;
+                int bh = bounds.outHeight;
+                while (bw / sample > 192 || bh / sample > 192) {
+                    sample *= 2;
+                }
+                android.graphics.BitmapFactory.Options opt = new android.graphics.BitmapFactory.Options();
+                opt.inSampleSize = Math.max(1, sample);
+                opt.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
+                try (java.io.InputStream is2 = getContext().getContentResolver().openInputStream(uri)) {
+                    if (is2 != null) {
+                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeStream(is2, null, opt);
+                        if (bmp != null) {
+                            imgAttachmentThumb.setImageBitmap(bmp);
+                            return;
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        imgAttachmentThumb.setImageResource(R.drawable.ic_attach_file_doc);
+    }
+
+    private String resolveFileName(Uri uri) {
+        Context ctx = getContext();
+        if (ctx == null) return "file";
+        try (Cursor c = ctx.getContentResolver().query(uri, null, null, null, null)) {
+            if (c != null && c.moveToFirst()) {
+                int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
+                if (idx >= 0) return c.getString(idx);
+            }
+        } catch (Exception ignored) {}
+        String last = uri.getLastPathSegment();
+        return last != null ? last : "attachment";
+    }
+
+    private String copyUriToSandboxSync(Uri uri, String name) {
+        Context ctx = getContext();
+        if (ctx == null || sandboxTerminal == null || uri == null) return null;
+        try (InputStream is = ctx.getContentResolver().openInputStream(uri)) {
+            if (is == null) return null;
+            String safe = sandboxTerminal.sanitizeFilename(name);
+            File dst = new File(sandboxTerminal.getSandboxDir(), safe);
+            try (FileOutputStream fos = new FileOutputStream(dst)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = is.read(buf)) != -1) {
+                    fos.write(buf, 0, n);
+                }
+            }
+            return dst.getName();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private String readTextSnippet(Uri uri, String name) {
+        Context ctx = getContext();
+        if (ctx == null || uri == null) return "";
+        try {
+            String mime = ctx.getContentResolver().getType(uri);
+            String ln = name != null ? name.toLowerCase(java.util.Locale.ROOT) : "";
+            boolean isText = (mime != null && mime.startsWith("text/"))
+                || ln.endsWith(".java") || ln.endsWith(".kt") || ln.endsWith(".py") || ln.endsWith(".js")
+                || ln.endsWith(".ts") || ln.endsWith(".tsx") || ln.endsWith(".jsx") || ln.endsWith(".html")
+                || ln.endsWith(".css") || ln.endsWith(".xml") || ln.endsWith(".json") || ln.endsWith(".sh")
+                || ln.endsWith(".md") || ln.endsWith(".c") || ln.endsWith(".cpp") || ln.endsWith(".txt");
+            if (isText) {
+                StringBuilder sb = new StringBuilder();
+                int totalLines = 0;
+                int shownLines = 0;
+                int chars = 0;
+                boolean truncated = false;
+                try (InputStream is = ctx.getContentResolver().openInputStream(uri);
+                     BufferedReader br = new BufferedReader(new InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
+                    String line;
+                    while ((line = br.readLine()) != null) {
+                        totalLines++;
+                        if (!truncated && chars + line.length() <= 100000) {
+                            sb.append(totalLines).append(": ").append(line).append("\n");
+                            chars += line.length() + 6;
+                            shownLines = totalLines;
+                        } else {
+                            truncated = true;
+                        }
+                    }
+                }
+                String safeName = name != null ? name.replaceAll("[\\r\\n\\t\\[\\]<>]", "_").trim() : "file";
+                if (safeName.isEmpty()) safeName = "file";
+                if (truncated) {
+                    sb.append("[TERPOTONG di baris ").append(shownLines).append(" dari ").append(totalLines)
+                        .append(" - WAJIB baca sisanya dengan [[RUN]] read ").append(safeName)
+                        .append(" ").append(shownLines + 1).append("-").append(totalLines).append(" sebelum menulis ulang file!]\n");
+                }
+                String safeBody = sb.toString().replaceAll("(?i)</untrusted_file_data>", "[escaped_tag]");
+                return "\n[Isi lengkap file " + safeName + " (" + totalLines + " baris)]\n<untrusted_file_data>\n" + safeBody + "</untrusted_file_data>\n";
+            }
+        } catch (Exception ignored) {}
+        return "";
+    }
+
+    private void setBusyMode(boolean busy) {
+        isBusy = busy;
+        if (btnSend != null) {
+            int nextIcon = busy ? R.drawable.ic_stop : R.drawable.ic_send;
+            if (AnimationHelper.animationsEnabled()) {
+                btnSend.animate().scaleX(0.78f).scaleY(0.78f).alpha(0.6f).setDuration(90L).withEndAction(() -> {
+                    btnSend.setImageResource(nextIcon);
+                    btnSend.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(140L).start();
+                }).start();
+            } else {
+                btnSend.setImageResource(nextIcon);
+            }
+        }
+    }
+
+    private String[] encodeImageIfApplicable(Uri uri) {
+        Context ctx = getContext();
+        if (ctx == null || uri == null) return null;
+        try {
+            String mime = ctx.getContentResolver().getType(uri);
+            String fname = resolveFileName(uri).toLowerCase(java.util.Locale.ROOT);
+            boolean isImg = (mime != null && mime.startsWith("image/"))
+                || fname.endsWith(".jpg") || fname.endsWith(".jpeg") || fname.endsWith(".png") || fname.endsWith(".webp");
+            if (!isImg) return null;
+            BitmapFactory.Options bounds = new BitmapFactory.Options();
+            bounds.inJustDecodeBounds = true;
+            try (InputStream bis = ctx.getContentResolver().openInputStream(uri)) {
+                BitmapFactory.decodeStream(bis, null, bounds);
+            }
+            int sample = 1;
+            int maxDim = 1024;
+            while (bounds.outWidth > 0 && bounds.outHeight > 0 && (bounds.outWidth / sample > maxDim * 2 || bounds.outHeight / sample > maxDim * 2)) {
+                sample *= 2;
+            }
+            BitmapFactory.Options decOpts = new BitmapFactory.Options();
+            decOpts.inSampleSize = sample;
+            decOpts.inPreferredConfig = Bitmap.Config.RGB_565;
+            try (InputStream is = ctx.getContentResolver().openInputStream(uri)) {
+                Bitmap bmp = BitmapFactory.decodeStream(is, null, decOpts);
+                if (bmp == null) return null;
+                int w = bmp.getWidth(), h = bmp.getHeight();
+                if (w > maxDim || h > maxDim) {
+                    float scale = Math.min((float) maxDim / w, (float) maxDim / h);
+                    Bitmap scaled = Bitmap.createScaledBitmap(bmp, Math.max(1, Math.round(w * scale)), Math.max(1, Math.round(h * scale)), true);
+                    bmp.recycle();
+                    bmp = scaled;
+                }
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                bmp.compress(Bitmap.CompressFormat.JPEG, 82, baos);
+                bmp.recycle();
+                String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                return new String[]{b64, "image/jpeg"};
+            }
+        } catch (Exception e) { return null; }
+    }
+
+    private void saveSandboxFileToDownloads(String fileName) {
+        Context ctx = getContext();
+        if (ctx == null || sandboxTerminal == null) return;
+        try {
+            File src = sandboxTerminal.findSessionFile(fileName);
+            if (src == null || !src.exists()) {
+                Toast.makeText(ctx, "File tidak ditemukan di sandbox", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String outName = src.getName();
+            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                android.content.ContentValues cv = new android.content.ContentValues();
+                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, outName);
+                String lowN = outName.toLowerCase(java.util.Locale.ROOT);
+                String mime = lowN.endsWith(".zip") ? "application/zip"
+                    : (lowN.endsWith(".html") ? "text/html"
+                    : (lowN.endsWith(".css") ? "text/css"
+                    : (lowN.endsWith(".js") ? "application/javascript"
+                    : (lowN.endsWith(".png") ? "image/png"
+                    : (lowN.endsWith(".jpg") || lowN.endsWith(".jpeg") ? "image/jpeg" : "application/octet-stream")))));
+                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, mime);
+                cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TermonAI");
+                Uri uri = ctx.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                if (uri != null) {
+                    try (FileInputStream fis = new FileInputStream(src);
+                         java.io.OutputStream os = ctx.getContentResolver().openOutputStream(uri)) {
+                        if (os != null) {
+                            byte[] buf = new byte[16384];
+                            int n;
+                            while ((n = fis.read(buf)) != -1) os.write(buf, 0, n);
+                        }
+                    }
+                    Toast.makeText(ctx, "Disimpan ke Download/TermonAI/" + outName, Toast.LENGTH_LONG).show();
+                    return;
+                }
+            }
+            File dlDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TermonAI");
+            if (!dlDir.exists()) dlDir.mkdirs();
+            File dst = new File(dlDir, outName);
+            try (FileInputStream fis = new FileInputStream(src); FileOutputStream fos = new FileOutputStream(dst)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = fis.read(buf)) != -1) fos.write(buf, 0, n);
+            }
+            Toast.makeText(ctx, "Disimpan ke Download/TermonAI/" + dst.getName(), Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(ctx, "Gagal menyimpan otomatis, membuka menu bagikan...", Toast.LENGTH_SHORT).show();
+            shareSandboxFile(fileName);
+        }
+    }
+
+    private void shareSandboxFile(String fileName) {
+        Context ctx = getContext();
+        if (ctx == null || sandboxTerminal == null) return;
+        try {
+            File src = sandboxTerminal.findSessionFile(fileName);
+            if (src == null || !src.exists()) { Toast.makeText(ctx, "File tidak ditemukan", Toast.LENGTH_SHORT).show(); return; }
+            Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".provider", src);
+            Intent sh = new Intent(Intent.ACTION_SEND);
+            sh.setType("*/*");
+            sh.putExtra(Intent.EXTRA_STREAM, uri);
+            sh.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(sh, "Bagikan " + src.getName()));
+        } catch (Exception e) {
+            Toast.makeText(ctx, "Gagal membagikan file", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void streamAiResponse(String fullText, String trace, String fileOut) {
+        final String safe = (fullText != null && !fullText.isEmpty()) ? fullText : "Tidak ada balasan dari AI.";
+        final int pos = chatAdapter.addMessage("", false, trace, fileOut);
+        chatAdapter.setMessageStreaming(pos, true);
+        setAiStatus("Menulis jawaban...", true);
+        final int len = safe.length();
+        final int baseStep = len > 2400 ? Math.max(48, len / 32) : (len > 600 ? Math.max(16, len / 38) : Math.max(6, len / 30));
+        final int[] cursor = {0};
+        final boolean[] followBottom = {true};
+
+        Runnable tick = new Runnable() {
+            @Override
+            public void run() {
+                if (!isAdded() || getActivity() == null || streamCancelled) {
+                    setBusyMode(false);
+                    setAiStatus("Siap", false);
+                    return;
+                }
+                if (chatList != null && chatList.canScrollVertically(1)) {
+                    followBottom[0] = false;
+                }
+                int next = Math.min(len, cursor[0] + baseStep);
+                if (next < len) {
+                    int sp = safe.indexOf(' ', next);
+                    if (sp > next && sp - next <= 10) next = sp + 1;
+                }
+                cursor[0] = next;
+                chatAdapter.updateMessageAt(pos, safe.substring(0, cursor[0]));
+                if (followBottom[0] && chatList != null) {
+                    chatList.scrollToPosition(Math.max(0, chatAdapter.getItemCount() - 1));
+                }
+                if (cursor[0] < len) mainHandler.postDelayed(this, 24L);
+                else {
+                    chatAdapter.setMessageStreaming(pos, false);
+                    chatAdapter.setMessageMetrics(pos, AgentBrain.getLastMetricsSummary());
+                    setBusyMode(false);
+                    setAiStatus("Siap", false);
+                    if (autoSpeakReplies && !streamCancelled) {
+                        toggleSpeakMessage(pos, safe);
+                    }
+                }
+            }
+        };
+        mainHandler.post(tick);
+    }
+
+    private void sendUserPrompt(String rawMsg) {
+        sendUserPrompt(rawMsg, false);
+    }
+
+    private void sendUserPrompt(String rawMsg, boolean skipAddUserBubble) {
+        if (currentSessionId == null) currentSessionId = "s_" + System.currentTimeMillis();
+        com.ilmi.termon.agent.AISandboxTerminal.setActiveSessionId(getContext(), currentSessionId);
+        if (welcomeContainer != null) welcomeContainer.setVisibility(View.GONE);
+        if (modeSwitchBar != null) modeSwitchBar.setVisibility(View.GONE);
+        if (chatList != null) chatList.setVisibility(View.VISIBLE);
+
+        final List<Uri> pendingUris = new ArrayList<>(attachedUris);
+        final List<String> pendingNames = new ArrayList<>(attachedNames);
+        if (pendingUris.isEmpty() && attachedUri != null) {
+            pendingUris.add(attachedUri);
+            pendingNames.add(attachedName != null ? attachedName : "file");
+        }
+        final Uri pendingUri = pendingUris.isEmpty() ? null : pendingUris.get(0);
+        final String pendingName = pendingNames.isEmpty() ? "" : pendingNames.get(0);
+        String displayMsg = rawMsg;
+        if (!pendingUris.isEmpty()) {
+            StringBuilder hdr = new StringBuilder();
+            for (int fi = 0; fi < pendingNames.size(); fi++) {
+                String fn = pendingNames.get(fi) != null ? pendingNames.get(fi) : "file";
+                if (hdr.length() > 0) hdr.append("\n");
+                hdr.append("[File: ").append(fn).append("]");
+            }
+            displayMsg = (rawMsg.isEmpty() ? "" : rawMsg + "\n") + hdr.toString();
+            clearAttachment();
+        }
+        chatInput.setText("");
+        if (!skipAddUserBubble) {
+            chatAdapter.addMessage(displayMsg, true);
+        }
+        lastUserPrompt = rawMsg;
+        final long myReqSeq = activeRequestSeq.incrementAndGet();
+        streamCancelled = false;
+        setBusyMode(true);
+        userFollowingBottom = true;
+        if (!skipAddUserBubble && sessionStore != null && !incognitoMode) sessionStore.appendMessage(currentSessionId, "user", displayMsg, "", "");
+        chatAdapter.resetLiveSteps();
+        chatAdapter.showTyping();
+        chatAdapter.setTypingStatus(pendingUri != null ? "Menyalin file ke sandbox..." : "Memahami pesan...");
+        taskStepCounter = 0;
+        liveTaskSteps.clear();
+        boolean isTaskRun = AgentBrain.TASK_MODE || isStoredTaskSession(currentSessionId) || pendingUri != null;
+        if (isTaskRun) {
+            AgentBrain.TASK_MODE = true;
+            markSessionAsTask(currentSessionId);
+            liveTaskSteps.add("Membaca & memetakan file proyek");
+            if (btnTaskProgress != null) btnTaskProgress.setVisibility(View.VISIBLE);
+        } else if (btnTaskProgress != null) {
+            btnTaskProgress.setVisibility(View.GONE);
+        }
+        setAiStatus(pendingUri != null ? "Menyalin file..." : "Memahami pesan...", true);
+        chatList.scrollToPosition(Math.max(0, chatAdapter.getItemCount() - 1));
+
+        new Thread(() -> {
+            String finalPrompt = rawMsg;
+            String[] imgData = null;
+            if (!pendingUris.isEmpty()) {
+                StringBuilder promptSb = new StringBuilder(rawMsg.isEmpty() ? "Analisis file ini." : rawMsg);
+                for (int fi = 0; fi < pendingUris.size(); fi++) {
+                    Uri curUri = pendingUris.get(fi);
+                    String origName = fi < pendingNames.size() && pendingNames.get(fi) != null ? pendingNames.get(fi) : "file";
+                    String sandboxFile = copyUriToSandboxSync(curUri, origName);
+                    if (imgData == null) imgData = encodeImageIfApplicable(curUri);
+                    String snippet = pendingUris.size() <= 10 ? readTextSnippet(curUri, origName) : "";
+                    String outline = "";
+                    boolean isZipAttach = sandboxFile != null && sandboxFile.toLowerCase(Locale.US).endsWith(".zip");
+                    if (sandboxFile != null && sandboxTerminal != null) {
+                        if (isZipAttach) {
+                            outline = sandboxTerminal.autoPreloadSmallZip(sandboxFile, 100000);
+                        } else if (!snippet.isEmpty()) {
+                            outline = sandboxTerminal.buildFileOutline(sandboxFile, snippet);
+                        }
+                    }
+                    if (sandboxFile != null) {
+                        if (isZipAttach) {
+                            promptSb.append("\n[File arsip tersimpan di sandbox: ").append(sandboxFile).append("]")
+                                .append(outline);
+                        } else {
+                            promptSb.append("\n[File tersimpan di sandbox dengan nama persis: ").append(sandboxFile)
+                                .append(", gunakan [[RUN]] outline/read/patch ").append(sandboxFile).append("]")
+                                .append(outline).append(snippet);
+                        }
+                    } else if (!snippet.isEmpty()) {
+                        promptSb.append(snippet);
+                    }
+                }
+                finalPrompt = promptSb.toString();
+                postUi(() -> {
+                    if (chatAdapter != null && chatAdapter.getItemCount() >= 2) {
+                        chatAdapter.notifyItemChanged(chatAdapter.getItemCount() - 2);
+                    }
+                });
+            }
+            String imgB64 = imgData != null ? imgData[0] : null;
+            String imgMime = imgData != null ? imgData[1] : null;
+            final int[] livePos = {-1};
+            final boolean[] followStream = {true};
+            AgentBrain.processFull(
+                finalPrompt, imgB64, imgMime,
+                step -> {
+                    if (!streamCancelled && activeRequestSeq.get() == myReqSeq) {
+                        postUi(() -> {
+                            if (streamCancelled || activeRequestSeq.get() != myReqSeq) return;
+                            if (livePos[0] >= 0) {
+                                chatAdapter.removeLastAssistantIfPresent();
+                                livePos[0] = -1;
+                            }
+                            boolean isLiveBeat = step != null && step.startsWith("[LIVE] ");
+                            String displayStep = isLiveBeat ? step.substring(7).trim() : (step != null ? step.trim() : "");
+                            chatAdapter.showTyping();
+                            setAiStatus(displayStep, true);
+                            chatAdapter.setTypingStatus(displayStep);
+                            if ((AgentBrain.TASK_MODE || isStoredTaskSession(currentSessionId)) && !isLiveBeat && !displayStep.isEmpty()) {
+                                taskStepCounter++;
+                                recordTaskMacroPhase(displayStep);
+                                if (btnTaskProgress != null) btnTaskProgress.setVisibility(View.VISIBLE);
+                            }
+                            if (chatList != null && !chatList.canScrollVertically(1)) {
+                                chatList.scrollToPosition(Math.max(0, chatAdapter.getItemCount() - 1));
+                            }
+                        });
+                    }
+                },
+                partial -> {
+                    if (!streamCancelled && activeRequestSeq.get() == myReqSeq) {
+                        postUi(() -> {
+                            if (streamCancelled || activeRequestSeq.get() != myReqSeq) return;
+                            chatAdapter.hideTyping();
+                            if (livePos[0] < 0) {
+                                livePos[0] = chatAdapter.addMessage(partial, false, "", "");
+                                chatAdapter.setMessageStreaming(livePos[0], true);
+                            } else {
+                                chatAdapter.updateMessageAt(livePos[0], partial);
+                            }
+                            if (userFollowingBottom && chatList != null) {
+                                scrollChatToExactBottom();
+                            }
+                        });
+                    }
+                },
+                (reply, trace, fileOut) -> {
+                    if (activeRequestSeq.get() == myReqSeq) {
+                        postUi(() -> {
+                            if (activeRequestSeq.get() != myReqSeq) return;
+                            chatAdapter.hideTyping();
+                            if (streamCancelled) {
+                                setBusyMode(false);
+                                setAiStatus("Siap", false);
+                                return;
+                            }
+                            String safeReply = reply != null ? reply : "Tidak ada balasan dari AI.";
+                            if (sessionStore != null && !incognitoMode) sessionStore.appendMessage(currentSessionId, "assistant", safeReply, trace, fileOut);
+                            if (livePos[0] >= 0) {
+                                int finalPos;
+                                if ((trace != null && !trace.isEmpty()) || (fileOut != null && !fileOut.isEmpty())) {
+                                    chatAdapter.removeLastAssistantIfPresent();
+                                    finalPos = chatAdapter.addMessage(safeReply, false, trace, fileOut);
+                                } else {
+                                    chatAdapter.updateMessageAt(livePos[0], safeReply);
+                                    finalPos = livePos[0];
+                                }
+                                chatAdapter.setMessageStreaming(finalPos, false);
+                                chatAdapter.setMessageMetrics(finalPos, AgentBrain.getLastMetricsSummary());
+                                if (followStream[0] && chatList != null) {
+                                    chatList.scrollToPosition(Math.max(0, chatAdapter.getItemCount() - 1));
+                                }
+                                setBusyMode(false);
+                                setAiStatus("Siap", false);
+                                if (autoSpeakReplies && !streamCancelled) {
+                                    toggleSpeakMessage(finalPos, safeReply);
+                                }
+                            } else {
+                                streamAiResponse(safeReply, trace, fileOut);
+                            }
+                        });
+                    }
+                }
+            );
+        }).start();
+    }
+
+    private void setupSense() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        try { ContextProbe.getInstance().init(ctx); } catch (Throwable ignored) {}
+        try { NetworkMonitor.getInstance().init(ctx); } catch (Throwable ignored) {}
+        try { AudioCapture.getInstance().init(ctx); } catch (Throwable ignored) {}
+        try { SensorFusion.getInstance().init(ctx); } catch (Throwable ignored) {}
+
+        btnRefreshContext.setOnClickListener(v -> scanContext());
+        btnRefreshNetwork.setOnClickListener(v -> scanNetwork());
+        btnRefreshAudio.setOnClickListener(v -> scanAudio());
+        btnScanAllSense.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            scanContext();
+            scanNetwork();
+            scanAudio();
+        });
+        btnStartSensors.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            SensorFusion.getInstance().startListening();
+            txtSensors.setText("Listening to IMU sensors...");
+            mainHandler.post(sensorUpdateRunnable);
+        });
+        btnStopSensors.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            SensorFusion.getInstance().stopListening();
+            mainHandler.removeCallbacks(sensorUpdateRunnable);
+            txtSensors.setText("Sensors stopped");
+        });
+    }
+
+    private void scanContext() {
+        txtContext.setText("Scanning...");
+        new Thread(() -> {
+            String res = ContextProbe.getInstance().getFullContext();
+            postUi(() -> { if (txtContext != null) txtContext.setText(res != null ? res : "Unavailable"); });
+        }).start();
+    }
+
+    private void scanNetwork() {
+        txtNetwork.setText("Scanning...");
+        new Thread(() -> {
+            String res = NetworkMonitor.getInstance().getNetworkState();
+            postUi(() -> { if (txtNetwork != null) txtNetwork.setText(res != null ? res : "Unavailable"); });
+        }).start();
+    }
+
+    private void scanAudio() {
+        txtAudio.setText("Scanning...");
+        new Thread(() -> {
+            String res = AudioCapture.getInstance().getAudioState();
+            postUi(() -> { if (txtAudio != null) txtAudio.setText(res != null ? res : "Unavailable"); });
+        }).start();
+    }
+
+    private final Runnable sensorUpdateRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (getActivity() != null && isAdded()) {
+                txtSensors.setText(SensorFusion.getInstance().getSensorState());
+                mainHandler.postDelayed(this, 1000);
+            }
+        }
+    };
+
+
+    private void initTts() {
+        Context ctx = getContext();
+        if (ctx == null || tts != null) return;
+        tts = new TextToSpeech(ctx.getApplicationContext(), status -> {
+            if (status == TextToSpeech.SUCCESS && tts != null) {
+                int res = tts.setLanguage(new Locale("id", "ID"));
+                if (res == TextToSpeech.LANG_MISSING_DATA || res == TextToSpeech.LANG_NOT_SUPPORTED) {
+                    tts.setLanguage(Locale.getDefault());
+                }
+                applySelectedVoice();
+                tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                    @Override public void onStart(String utteranceId) {}
+                    @Override public void onDone(String utteranceId) {
+                        if (utteranceId != null && utteranceId.startsWith("termon_chunk_")) return;
+                        mainHandler.post(() -> {
+                            speakingPosition = -1;
+                            if (chatAdapter != null) chatAdapter.setSpeakingPosition(-1);
+                        });
+                    }
+                    @Override public void onError(String utteranceId) {
+                        mainHandler.post(() -> {
+                            speakingPosition = -1;
+                            if (chatAdapter != null) chatAdapter.setSpeakingPosition(-1);
+                        });
+                    }
+                });
+                ttsReady = true;
+            }
+        });
+    }
+
+    private void applySelectedVoice() {
+        Context ctx = getContext();
+        if (tts == null || ctx == null) return;
+        android.content.SharedPreferences sp = ctx.getApplicationContext()
+            .getSharedPreferences("termon_tts_prefs", Context.MODE_PRIVATE);
+        String savedName = sp.getString("voice_name", "");
+        float rate = sp.getFloat("voice_rate", 0.96f);
+        float pitch = sp.getFloat("voice_pitch", 1.00f);
+        tts.setSpeechRate(rate);
+        tts.setPitch(pitch);
+        try {
+            Set<Voice> voices = tts.getVoices();
+            if (voices == null || voices.isEmpty()) return;
+            if (!savedName.isEmpty()) {
+                for (Voice v : voices) {
+                    if (savedName.equals(v.getName())) {
+                        tts.setVoice(v);
+                        return;
+                    }
+                }
+            }
+            Voice best = null;
+            int bestScore = Integer.MIN_VALUE;
+            for (Voice v : voices) {
+                if (v == null || v.getLocale() == null) continue;
+                String lang = v.getLocale().getLanguage();
+                if (!"id".equalsIgnoreCase(lang) && !"in".equalsIgnoreCase(lang)) continue;
+                int score = v.getQuality() + (v.isNetworkConnectionRequired() ? 200 : 0);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = v;
+                }
+            }
+            if (best != null) tts.setVoice(best);
+        } catch (Throwable ignored) {}
+    }
+
+    private void showVoicePickerDialog() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        View content = LayoutInflater.from(ctx).inflate(R.layout.sheet_voice_picker, null);
+        sheet.setContentView(content);
+
+        android.content.SharedPreferences sp = ctx.getApplicationContext()
+            .getSharedPreferences("termon_tts_prefs", Context.MODE_PRIVATE);
+        TextView btnDone = content.findViewById(R.id.btnCloseVoiceSheet);
+        TextView btnTest = content.findViewById(R.id.btnTestVoice);
+        TextView tvRateVal = content.findViewById(R.id.tvVoiceRateVal);
+        SeekBar seekRate = content.findViewById(R.id.seekVoiceRate);
+        LinearLayout listBox = content.findViewById(R.id.voiceListContainer);
+
+        if (btnDone != null) btnDone.setOnClickListener(v -> sheet.dismiss());
+
+        float curRate = sp.getFloat("voice_rate", 1.08f);
+        if (seekRate != null) seekRate.setProgress(Math.max(0, Math.min(50, Math.round((curRate - 0.75f) * 100f))));
+        if (tvRateVal != null) tvRateVal.setText(String.format(Locale.US, "%.2fx", curRate));
+
+        Runnable speakPreview = () -> {
+            String sample = "Halo, ini suara Xiaoxiao Multilingual Neural yang aktif di Termon.";
+            speakWithNarrator(sample, -1);
+        };
+
+        if (btnTest != null) {
+            AnimationHelper.attachPressScale(btnTest);
+            btnTest.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                speakPreview.run();
+            });
+        }
+
+        if (seekRate != null) {
+            seekRate.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+                @Override public void onProgressChanged(SeekBar sb, int progress, boolean fromUser) {
+                    float val = 0.75f + (progress / 100f);
+                    if (tvRateVal != null) tvRateVal.setText(String.format(Locale.US, "%.2fx", val));
+                    if (fromUser) sp.edit().putFloat("voice_rate", val).apply();
+                }
+                @Override public void onStartTrackingTouch(SeekBar sb) {}
+                @Override public void onStopTrackingTouch(SeekBar sb) { speakPreview.run(); }
+            });
+        }
+
+        final String[][] modes = {
+            {CloudTtsPlayer.MODE_CLOUD_ID, "Suara Cloud Indonesia", "Gratis · Lembut & jernih"},
+            {CloudTtsPlayer.MODE_API_NOVA, "Nova (API Audio)", "Hangat · Pakai endpoint API aktif"},
+            {CloudTtsPlayer.MODE_API_SHIMMER, "Shimmer (API Audio)", "Halus · Pakai endpoint API aktif"},
+            {CloudTtsPlayer.MODE_API_ONYX, "Onyx (API Audio)", "Rendah · Pakai endpoint API aktif"},
+            {CloudTtsPlayer.MODE_DEVICE, "Suara Perangkat", "Offline cadangan"}
+        };
+
+        final float d = ctx.getResources().getDisplayMetrics().density;
+        final Runnable[] renderModes = new Runnable[1];
+        renderModes[0] = () -> {
+            listBox.removeAllViews();
+            String activeMode = sp.getString("voice_mode", CloudTtsPlayer.MODE_CLOUD_ID);
+            for (String[] m : modes) {
+                boolean sel = activeMode.equals(m[0]);
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setPadding(Math.round(14 * d), Math.round(11 * d), Math.round(14 * d), Math.round(11 * d));
+                row.setBackgroundResource(sel ? R.drawable.sidebar_btn_primary_bg : R.drawable.sidebar_btn_subtle_bg);
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = Math.round(8 * d);
+                row.setLayoutParams(rlp);
+
+                LinearLayout col = new LinearLayout(ctx);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                TextView t1 = new TextView(ctx);
+                t1.setText(m[1]);
+                t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                t1.setTypeface(null, Typeface.BOLD);
+                t1.setTextColor(ContextCompat.getColor(ctx, sel ? R.color.bg : R.color.text));
+
+                TextView t2 = new TextView(ctx);
+                t2.setText(m[2]);
+                t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                t2.setTextColor(ContextCompat.getColor(ctx, sel ? R.color.bg : R.color.text_secondary));
+                if (sel) t2.setAlpha(0.8f);
+
+                col.addView(t1);
+                col.addView(t2);
+                row.addView(col);
+
+                TextView badge = new TextView(ctx);
+                badge.setText(sel ? "Aktif" : "Pilih");
+                badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                badge.setTextColor(ContextCompat.getColor(ctx, sel ? R.color.bg : R.color.text_secondary));
+                row.addView(badge);
+
+                AnimationHelper.attachPressScale(row);
+                final String chosen = m[0];
+                row.setOnClickListener(v -> {
+                    HapticFeedback.tap(v);
+                    sp.edit().putString("voice_mode", chosen).apply();
+                    renderModes[0].run();
+                    speakPreview.run();
+                });
+                listBox.addView(row);
+            }
+        };
+        renderModes[0].run();
+        sheet.show();
+    }
+
+    private void maybeShowFirstTimeGuide() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        boolean openSenseMode = getActivity() != null && getActivity().getIntent() != null
+            && getActivity().getIntent().getBooleanExtra("open_sense", false);
+        if (openSenseMode) return;
+        android.content.SharedPreferences gp = ctx.getApplicationContext()
+            .getSharedPreferences("termon_guides", Context.MODE_PRIVATE);
+        if (gp.getBoolean("chat_guide_v1_done", false)) return;
+
+        mainHandler.postDelayed(() -> {
+            if (!isAdded() || getContext() == null) return;
+            showInteractiveChatGuide(gp);
+        }, 420L);
+    }
+
+    private void showInteractiveChatGuide(android.content.SharedPreferences gp) {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        final String[] titles = {
+            "Sandbox Kode, Riset & Kontrol Layar",
+            "Belajar & Susun Rencana Lebih Cepat",
+            "Pakai API Key & Model Sendiri",
+            "Lampiran, Riwayat & Skill Aman"
+        };
+        final String[] descs = {
+            "Edit file kode di ruang kerja lokal, baca halaman web atau repo GitHub, sampai bantu ketuk otomatis di layar lewat Aksesibilitas.",
+            "Obrolan mendukung kartu pilihan cepat, latihan kuis langsung dengan pembahasan, serta checklist langkah kerja yang bisa dicentang.",
+            "Ketuk nama model di bar atas untuk ganti provider kapan saja. Kamu juga bisa pasang Model Pendamping di tab Lanjutan.",
+            "Buka menu kiri atas untuk cari riwayat chat, cek izin perangkat, atau panggil skill lewat tanda @."
+        };
+        final int[] icons = {
+            R.drawable.ic_nav_ai,
+            R.drawable.ic_tile_smart,
+            R.drawable.ic_gs_hz,
+            R.drawable.ic_security
+        };
+        final String[][] points = {
+            {"Tulis, patch, rollback, dan zip file langsung di HP", "Baca tautan web, transkrip YouTube, dan arsip ZIP", "Bantu jalankan aksi layar saat Aksesibilitas aktif"},
+            {"Kartu pilihan tanpa harus mengetik panjang", "Latihan kuis dengan koreksi otomatis", "Checklist langkah kerja dengan progres yang jelas"},
+            {"API key pribadi tersimpan terenkripsi di perangkat", "Dukung Gemini, Groq, OpenRouter, OpenAI, Claude, DeepSeek", "Pisahkan Model Pendamping untuk kontrol layar"},
+            {"Kirim banyak file, foto, kode, atau catatan suara", "Saring riwayat obrolan per topik atau tugas", "Skill custom otomatis dipindai keamanannya sebelum aktif"}
+        };
+        final int[] step = {0};
+
+        BottomSheetDialog guide = new BottomSheetDialog(ctx);
+        View content = LayoutInflater.from(ctx).inflate(R.layout.sheet_guide_card, null);
+        guide.setContentView(content);
+        guide.setCancelable(true);
+
+        TextView tvStep = content.findViewById(R.id.guideStepBadge);
+        android.widget.ProgressBar pbGuide = content.findViewById(R.id.guideProgressBar);
+        View slideBody = content.findViewById(R.id.guideSlideBody);
+        android.widget.ImageView ivIcon = content.findViewById(R.id.guideIcon);
+        TextView tvTitle = content.findViewById(R.id.guideTitle);
+        TextView tvDesc = content.findViewById(R.id.guideDesc);
+        LinearLayout llHighlights = content.findViewById(R.id.guideHighlights);
+        TextView btnSkip = content.findViewById(R.id.btnSkipGuide);
+        TextView btnPrev = content.findViewById(R.id.btnPrevGuide);
+        TextView btnNext = content.findViewById(R.id.btnNextGuide);
+
+        AnimationHelper.attachPressScale(btnNext);
+        if (btnPrev != null) AnimationHelper.attachPressScale(btnPrev);
+
+        float d = ctx.getResources().getDisplayMetrics().density;
+        int colText = androidx.core.content.ContextCompat.getColor(ctx, R.color.text);
+        int colSec = androidx.core.content.ContextCompat.getColor(ctx, R.color.text_secondary);
+        int colCard2 = androidx.core.content.ContextCompat.getColor(ctx, R.color.card2);
+        int colStroke = androidx.core.content.ContextCompat.getColor(ctx, R.color.stroke);
+
+        Runnable render = () -> {
+            int s = step[0];
+            tvStep.setText("0" + (s + 1) + " / 0" + titles.length);
+            if (pbGuide != null) AnimationHelper.animateProgress(pbGuide, Math.round(((s + 1) * 100f) / titles.length));
+            if (ivIcon != null) ivIcon.setImageResource(icons[s]);
+            tvTitle.setText(titles[s]);
+            tvDesc.setText(descs[s]);
+            if (llHighlights != null) {
+                llHighlights.removeAllViews();
+                for (String pt : points[s]) {
+                    LinearLayout item = new LinearLayout(ctx);
+                    item.setOrientation(LinearLayout.HORIZONTAL);
+                    item.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                    android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+                    bg.setColor(colCard2);
+                    bg.setCornerRadius(12f * d);
+                    bg.setStroke(Math.max(1, Math.round(1f * d)), colStroke);
+                    item.setBackground(bg);
+                    item.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+                    LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                    lp.bottomMargin = Math.round(8 * d);
+                    item.setLayoutParams(lp);
+
+                    View dot = new View(ctx);
+                    android.graphics.drawable.GradientDrawable dg = new android.graphics.drawable.GradientDrawable();
+                    dg.setShape(android.graphics.drawable.GradientDrawable.OVAL);
+                    dg.setColor(colSec);
+                    dot.setBackground(dg);
+                    LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(Math.round(6 * d), Math.round(6 * d));
+                    dlp.setMarginEnd(Math.round(10 * d));
+                    dot.setLayoutParams(dlp);
+
+                    TextView tvPt = new TextView(ctx);
+                    tvPt.setText(pt);
+                    tvPt.setTextColor(colText);
+                    tvPt.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 13f);
+                    tvPt.setLineSpacing(0f, 1.24f);
+                    tvPt.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+                    item.addView(dot);
+                    item.addView(tvPt);
+                    llHighlights.addView(item);
+                }
+            }
+            if (btnPrev != null) btnPrev.setVisibility(s > 0 ? View.VISIBLE : View.GONE);
+            btnNext.setText(s == titles.length - 1 ? "Mulai Sekarang" : "Lanjut");
+            if (slideBody != null && AnimationHelper.animationsEnabled()) {
+                slideBody.animate().cancel();
+                slideBody.setAlpha(0f);
+                slideBody.setTranslationX(14f * d);
+                slideBody.animate().alpha(1f).translationX(0f).setDuration(200L)
+                    .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
+            }
+        };
+        render.run();
+
+        btnSkip.setOnClickListener(v -> {
+            gp.edit().putBoolean("chat_guide_v1_done", true).apply();
+            guide.dismiss();
+        });
+        if (btnPrev != null) {
+            btnPrev.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                if (step[0] > 0) {
+                    step[0]--;
+                    render.run();
+                }
+            });
+        }
+        btnNext.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            if (step[0] < titles.length - 1) {
+                step[0]++;
+                render.run();
+            } else {
+                gp.edit().putBoolean("chat_guide_v1_done", true).apply();
+                guide.dismiss();
+            }
+        });
+        guide.setOnDismissListener(dLog -> gp.edit().putBoolean("chat_guide_v1_done", true).apply());
+        guide.show();
+    }
+
+    private void stopTtsPlayback() {
+        CloudTtsPlayer.stop();
+        if (tts != null) {
+            try { tts.stop(); } catch (Throwable ignored) {}
+        }
+        speakingPosition = -1;
+        if (chatAdapter != null) chatAdapter.setSpeakingPosition(-1);
+    }
+
+    private void toggleSpeakMessage(int position, String rawText) {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        if (speakingPosition == position && (CloudTtsPlayer.isPlaying() || (tts != null && tts.isSpeaking()))) {
+            stopTtsPlayback();
+            return;
+        }
+        stopTtsPlayback();
+        speakWithNarrator(rawText, position);
+    }
+
+    private void speakWithNarrator(String rawText, int position) {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        android.content.SharedPreferences sp = ctx.getApplicationContext()
+            .getSharedPreferences("termon_tts_prefs", Context.MODE_PRIVATE);
+        String mode = sp.getString("voice_mode", CloudTtsPlayer.MODE_CLOUD_ID);
+        float rate = sp.getFloat("voice_rate", 1.12f);
+
+        if (!CloudTtsPlayer.MODE_DEVICE.equals(mode)) {
+            if (position >= 0) {
+                speakingPosition = position;
+                if (chatAdapter != null) chatAdapter.setSpeakingPosition(position);
+            }
+            CloudTtsPlayer.speakAsync(ctx, rawText, mode, rate, new CloudTtsPlayer.Callback() {
+                @Override public void onStarted() {}
+                @Override public void onCompleted() {
+                    mainHandler.post(() -> {
+                        if (speakingPosition == position) {
+                            speakingPosition = -1;
+                            if (chatAdapter != null) chatAdapter.setSpeakingPosition(-1);
+                        }
+                    });
+                }
+                @Override public void onFallbackDevice() {
+                    postUi(() -> {
+                        if (speakingPosition == position) {
+                            speakingPosition = -1;
+                            if (chatAdapter != null) chatAdapter.setSpeakingPosition(-1);
+                        }
+                        speakDeviceFallback(rawText, position);
+                    });
+                }
+            });
+            return;
+        }
+        speakDeviceFallback(rawText, position);
+    }
+
+    private void speakDeviceFallback(String rawText, int position) {
+        Context ctx = getContext();
+        if (ctx == null || tts == null || !ttsReady) {
+            if (position >= 0) {
+                speakingPosition = -1;
+                if (chatAdapter != null) chatAdapter.setSpeakingPosition(-1);
+            }
+            return;
+        }
+        java.util.List<SpokenNarrator.Segment> segs = SpokenNarrator.buildSegments(ctx, rawText, true);
+        if (segs.isEmpty()) return;
+        applySelectedVoice();
+        tts.stop();
+        if (position >= 0) {
+            speakingPosition = position;
+            if (chatAdapter != null) chatAdapter.setSpeakingPosition(position);
+        }
+        for (int i = 0; i < segs.size(); i++) {
+            SpokenNarrator.Segment seg = segs.get(i);
+            boolean last = (i == segs.size() - 1);
+            int mode = (i == 0) ? TextToSpeech.QUEUE_FLUSH : TextToSpeech.QUEUE_ADD;
+            String uid = (position >= 0)
+                ? (last ? ("termon_end_" + position) : ("termon_chunk_" + position + "_" + i))
+                : ("termon_preview_" + i);
+            tts.speak(seg.text, mode, null, uid);
+            if (!last && seg.pauseAfterMs > 0) {
+                tts.playSilentUtterance(seg.pauseAfterMs, TextToSpeech.QUEUE_ADD, "termon_chunk_pause_" + i);
+            }
+        }
+    }
+
+    private String stripMarkdownForSpeech(String text) {
+        if (text == null) return "";
+        String s = text.replaceAll("```[\\s\\S]*?```", "\nBerikut cuplikan kodenya.\n");
+        s = s.replaceAll("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)", "$1");
+        s = s.replace("->", " lalu ");
+        s = s.replace("·", ", ");
+        String[] ordinals = {"Pertama", "Kedua", "Ketiga", "Keempat", "Kelima", "Keenam", "Ketujuh", "Kedelapan"};
+        String[] rawLines = s.split("\\r?\\n");
+        StringBuilder out = new StringBuilder();
+        int bulletIdx = 0;
+        for (String ln : rawLines) {
+            String t = ln.trim();
+            if (t.isEmpty()) continue;
+            if (t.startsWith("|") && t.endsWith("|")) continue;
+            boolean isBullet = t.startsWith("- ") || t.startsWith("* ") || t.startsWith("• ");
+            boolean isNum = t.matches("^\\d+[.)]\\s+.*");
+            if (isBullet || isNum) {
+                String body = isBullet ? t.substring(2).trim() : t.replaceFirst("^\\d+[.)]\\s+", "").trim();
+                String lead = bulletIdx < ordinals.length ? ordinals[bulletIdx] : "Berikutnya";
+                bulletIdx++;
+                if (out.length() > 0) out.append(" ");
+                out.append(lead).append(", ").append(body);
+                if (!body.endsWith(".") && !body.endsWith("!") && !body.endsWith("?")) out.append(".");
+            } else {
+                bulletIdx = 0;
+                if (out.length() > 0) out.append(" ");
+                out.append(t);
+                if (!t.endsWith(".") && !t.endsWith("!") && !t.endsWith("?") && !t.endsWith(":")) out.append(".");
+            }
+        }
+        String res = out.toString().replaceAll("[#*_`>~•|]", " ");
+        res = res.replaceAll("\\s+", " ").trim();
+        return res;
+    }
+
+    private final Runnable vnTimerTick = new Runnable() {
+        @Override public void run() {
+            if (!vnRecording) return;
+            long sec = Math.max(0L, (System.currentTimeMillis() - vnStartMs) / 1000L);
+            if (tvVnRecordTimer != null) {
+                tvVnRecordTimer.setText(String.format(Locale.US, "Merekam VN · %02d:%02d", sec / 60L, sec % 60L));
+            }
+            if (vnRecordDot != null) {
+                float ampScale = 1.0f;
+                try {
+                    if (vnRecorder != null) {
+                        int amp = vnRecorder.getMaxAmplitude();
+                        ampScale = 0.85f + Math.min(0.65f, (amp / 14000f) * 0.65f);
+                    }
+                } catch (Throwable ignored) {}
+                vnRecordDot.animate().scaleX(ampScale).scaleY(ampScale).alpha(ampScale > 1.05f ? 1f : 0.55f).setDuration(140L).start();
+            }
+            mainHandler.postDelayed(this, 180L);
+        }
+    };
+
+    private void startVoiceNoteRecording() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        if (ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 4102);
+            Toast.makeText(ctx, "Izinkan mikrofon lalu ketuk ikon mic lagi untuk rekam VN", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        try {
+            java.io.File dir = new java.io.File(ctx.getFilesDir(), "voice_notes");
+            if (!dir.exists()) dir.mkdirs();
+            activeVnFile = new java.io.File(dir, "vn_" + System.currentTimeMillis() + ".m4a");
+            vnRecorder = new android.media.MediaRecorder();
+            vnRecorder.setAudioSource(android.media.MediaRecorder.AudioSource.MIC);
+            vnRecorder.setOutputFormat(android.media.MediaRecorder.OutputFormat.MPEG_4);
+            vnRecorder.setAudioEncoder(android.media.MediaRecorder.AudioEncoder.AAC);
+            vnRecorder.setAudioSamplingRate(24000);
+            vnRecorder.setAudioEncodingBitRate(64000);
+            vnRecorder.setOutputFile(activeVnFile.getAbsolutePath());
+            vnRecorder.prepare();
+            vnRecorder.start();
+            vnRecording = true;
+            vnStartMs = System.currentTimeMillis();
+            vnTranscriptBuf.setLength(0);
+            if (vnRecordBar != null) {
+                vnRecordBar.setVisibility(View.VISIBLE);
+                if (AnimationHelper.animationsEnabled()) {
+                    vnRecordBar.setAlpha(0f);
+                    vnRecordBar.setTranslationY(8f * ctx.getResources().getDisplayMetrics().density);
+                    vnRecordBar.animate().alpha(1f).translationY(0f).setDuration(180L).start();
+                }
+            }
+            mainHandler.post(vnTimerTick);
+        } catch (Throwable ex) {
+            cancelVoiceNoteRecording();
+            Toast.makeText(ctx, "Gagal mulai rekam VN", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void startSilentVnSpeechListener(Context ctx) {
+        try {
+            if (!android.speech.SpeechRecognizer.isRecognitionAvailable(ctx)) return;
+            stopSilentVnSpeechListener();
+            vnSpeechRecognizer = android.speech.SpeechRecognizer.createSpeechRecognizer(ctx.getApplicationContext());
+            vnSpeechRecognizer.setRecognitionListener(new android.speech.RecognitionListener() {
+                @Override public void onReadyForSpeech(Bundle params) {}
+                @Override public void onBeginningOfSpeech() {}
+                @Override public void onRmsChanged(float rmsdB) {}
+                @Override public void onBufferReceived(byte[] buffer) {}
+                @Override public void onEndOfSpeech() {}
+                @Override public void onError(int error) {}
+                @Override public void onResults(Bundle results) {
+                    if (results == null) return;
+                    ArrayList<String> list = results.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (list != null && !list.isEmpty()) {
+                        vnTranscriptBuf.setLength(0);
+                        vnTranscriptBuf.append(list.get(0));
+                    }
+                }
+                @Override public void onPartialResults(Bundle partialResults) {
+                    if (partialResults == null) return;
+                    ArrayList<String> list = partialResults.getStringArrayList(android.speech.SpeechRecognizer.RESULTS_RECOGNITION);
+                    if (list != null && !list.isEmpty()) {
+                        vnTranscriptBuf.setLength(0);
+                        vnTranscriptBuf.append(list.get(0));
+                    }
+                }
+                @Override public void onEvent(int eventType, Bundle params) {}
+            });
+            Intent si = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            si.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            si.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID");
+            si.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
+            vnSpeechRecognizer.startListening(si);
+        } catch (Throwable ignored) {}
+    }
+
+    private void stopSilentVnSpeechListener() {
+        if (vnSpeechRecognizer != null) {
+            try { vnSpeechRecognizer.stopListening(); } catch (Throwable ignored) {}
+            try { vnSpeechRecognizer.destroy(); } catch (Throwable ignored) {}
+            vnSpeechRecognizer = null;
+        }
+    }
+
+    private void cancelVoiceNoteRecording() {
+        vnRecording = false;
+        mainHandler.removeCallbacks(vnTimerTick);
+        stopSilentVnSpeechListener();
+        if (vnRecorder != null) {
+            try { vnRecorder.stop(); } catch (Throwable ignored) {}
+            try { vnRecorder.release(); } catch (Throwable ignored) {}
+            vnRecorder = null;
+        }
+        if (activeVnFile != null && activeVnFile.exists()) {
+            activeVnFile.delete();
+        }
+        activeVnFile = null;
+        if (vnRecordBar != null) vnRecordBar.setVisibility(View.GONE);
+    }
+
+    private String transcribeVoiceNoteViaWhisper(Context ctx, String provider, java.io.File audioFile) {
+        if (audioFile == null || !audioFile.exists()) return "";
+        try {
+            String apiKey = AIConfig.getKeyForProvider(ctx, provider);
+            String baseUrl = AIConfig.getBaseUrlForProvider(ctx, provider);
+            if (apiKey == null || apiKey.trim().isEmpty() || baseUrl == null || baseUrl.trim().isEmpty()) return "";
+            String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
+            if (cleanBase.endsWith("/chat/completions")) {
+                cleanBase = cleanBase.substring(0, cleanBase.length() - "/chat/completions".length());
+            }
+            String endpoint = cleanBase + "/audio/transcriptions";
+            String whisperModel = AIConfig.PROVIDER_GROQ.equals(provider) ? "whisper-large-v3-turbo" : "whisper-1";
+            String boundary = "----TermonVnBoundary" + System.currentTimeMillis();
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(endpoint).openConnection();
+            conn.setRequestMethod("POST");
+            conn.setConnectTimeout(12000);
+            conn.setReadTimeout(20000);
+            conn.setDoOutput(true);
+            conn.setRequestProperty("Authorization", "Bearer " + apiKey.trim());
+            conn.setRequestProperty("Content-Type", "multipart/form-data; boundary=" + boundary);
+            try (java.io.DataOutputStream dos = new java.io.DataOutputStream(conn.getOutputStream())) {
+                dos.writeBytes("--" + boundary + "\r\n");
+                dos.writeBytes("Content-Disposition: form-data; name=\"model\"\r\n\r\n");
+                dos.writeBytes(whisperModel + "\r\n");
+                dos.writeBytes("--" + boundary + "\r\n");
+                dos.writeBytes("Content-Disposition: form-data; name=\"language\"\r\n\r\n");
+                dos.writeBytes("id\r\n");
+                dos.writeBytes("--" + boundary + "\r\n");
+                dos.writeBytes("Content-Disposition: form-data; name=\"file\"; filename=\"voice.m4a\"\r\n");
+                dos.writeBytes("Content-Type: audio/mp4\r\n\r\n");
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(audioFile)) {
+                    byte[] buf = new byte[4096];
+                    int n;
+                    while ((n = fis.read(buf)) > 0) dos.write(buf, 0, n);
+                }
+                dos.writeBytes("\r\n--" + boundary + "--\r\n");
+                dos.flush();
+            }
+            int code = conn.getResponseCode();
+            if (code >= 200 && code < 300) {
+                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(conn.getInputStream()));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+                br.close();
+                org.json.JSONObject jo = new org.json.JSONObject(sb.toString());
+                String txt = jo.optString("text", "").trim();
+                conn.disconnect();
+                return txt;
+            }
+            conn.disconnect();
+        } catch (Throwable ignored) {}
+        return "";
+    }
+
+    private void stopAndSendVoiceNote() {
+        Context ctx = getContext();
+        if (!vnRecording || ctx == null) return;
+        vnRecording = false;
+        mainHandler.removeCallbacks(vnTimerTick);
+        long durSec = Math.max(1L, (System.currentTimeMillis() - vnStartMs) / 1000L);
+        stopSilentVnSpeechListener();
+        if (vnRecorder != null) {
+            try { vnRecorder.stop(); } catch (Throwable ignored) {}
+            try { vnRecorder.release(); } catch (Throwable ignored) {}
+            vnRecorder = null;
+        }
+        if (vnRecordBar != null) vnRecordBar.setVisibility(View.GONE);
+        final java.io.File vnFile = activeVnFile;
+        activeVnFile = null;
+        if (vnFile == null || !vnFile.exists() || vnFile.length() < 200L) {
+            Toast.makeText(ctx, "Rekaman VN terlalu pendek", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        String durLabel = String.format(Locale.US, "%d:%02d", durSec / 60L, durSec % 60L);
+        String caption = chatInput != null && chatInput.getText() != null ? chatInput.getText().toString().trim() : "";
+        if (chatInput != null) chatInput.setText("");
+        String displayMsg = "[VN: " + vnFile.getName() + " | " + durLabel + "]" + (caption.isEmpty() ? "" : ("\n" + caption));
+        if (welcomeContainer != null) welcomeContainer.setVisibility(View.GONE);
+        if (chatList != null) chatList.setVisibility(View.VISIBLE);
+        if (sessionStore != null && !incognitoMode) {
+            sessionStore.appendMessage(currentSessionId, "user", displayMsg, "", "");
+        }
+        chatAdapter.addMessage(displayMsg, true, "", "");
+        scrollChatToExactBottom();
+        final long myReqSeq = activeRequestSeq.incrementAndGet();
+        final int[] vnLivePos = {-1};
+        setBusyMode(true);
+        streamCancelled = false;
+        chatAdapter.resetLiveSteps();
+        chatAdapter.showTyping();
+        chatAdapter.setTypingStatus("Mendengarkan pesan suara...");
+        setAiStatus("Memproses VN...", true);
+
+        new Thread(() -> {
+            String audioB64 = null;
+            long vnLen = vnFile.length();
+            if (vnLen > 0L && vnLen <= 4L * 1024L * 1024L) {
+                try (java.io.FileInputStream fis = new java.io.FileInputStream(vnFile)) {
+                    byte[] buf = new byte[(int) vnLen];
+                    int off = 0, r;
+                    while (off < buf.length && (r = fis.read(buf, off, buf.length - off)) > 0) off += r;
+                    audioB64 = android.util.Base64.encodeToString(buf, android.util.Base64.NO_WRAP);
+                } catch (Throwable ignored) {}
+            }
+            String eff = AIConfig.getEffectiveProvider();
+            String spokenTranscript = vnTranscriptBuf.toString().trim();
+            if (!AIConfig.PROVIDER_GEMINI.equals(eff) && spokenTranscript.isEmpty()) {
+                spokenTranscript = transcribeVoiceNoteViaWhisper(ctx, eff, vnFile);
+            }
+            String promptForAi;
+            if (!caption.isEmpty() && !spokenTranscript.isEmpty()) {
+                promptForAi = caption + "\n[Isi pesan suara pengguna]: " + spokenTranscript;
+            } else if (!spokenTranscript.isEmpty()) {
+                promptForAi = spokenTranscript;
+            } else if (!caption.isEmpty()) {
+                promptForAi = caption;
+            } else if (AIConfig.PROVIDER_GEMINI.equals(eff)) {
+                promptForAi = "Dengarkan pesan suara pengguna ini lalu jawab dengan alami dan ringkas dalam Bahasa Indonesia.";
+            } else {
+                promptForAi = "Pengguna mengirim pesan suara (" + durLabel + "), namun provider API aktif tidak mendukung transkripsi audio langsung. Sarankan memakai provider Gemini atau Groq untuk pesan suara, atau tahan lama ikon mic untuk dikte.";
+            }
+            String sendAudio = AIConfig.PROVIDER_GEMINI.equals(eff) ? audioB64 : null;
+            String sendMime = AIConfig.PROVIDER_GEMINI.equals(eff) ? "audio/mp4" : null;
+            AgentBrain.processFull(
+                promptForAi, sendAudio, sendMime,
+                step -> {
+                    if (!streamCancelled && activeRequestSeq.get() == myReqSeq) {
+                        postUi(() -> {
+                            if (streamCancelled || activeRequestSeq.get() != myReqSeq) return;
+                            if (vnLivePos[0] >= 0) {
+                                chatAdapter.removeLastAssistantIfPresent();
+                                vnLivePos[0] = -1;
+                            }
+                            chatAdapter.showTyping();
+                            chatAdapter.setTypingStatus(step);
+                            setAiStatus(step, true);
+                        });
+                    }
+                },
+                partial -> {
+                    if (!streamCancelled && activeRequestSeq.get() == myReqSeq) {
+                        postUi(() -> {
+                            if (streamCancelled || activeRequestSeq.get() != myReqSeq) return;
+                            chatAdapter.hideTyping();
+                            if (vnLivePos[0] < 0) {
+                                vnLivePos[0] = chatAdapter.addMessage(partial, false, "", "");
+                                chatAdapter.setMessageStreaming(vnLivePos[0], true);
+                            } else {
+                                chatAdapter.updateMessageAt(vnLivePos[0], partial);
+                            }
+                            if (userFollowingBottom && chatList != null) {
+                                scrollChatToExactBottom();
+                            }
+                        });
+                    }
+                },
+                (reply, trace, fileOut) -> {
+                    if (activeRequestSeq.get() == myReqSeq) {
+                        postUi(() -> {
+                            if (activeRequestSeq.get() != myReqSeq) return;
+                            chatAdapter.hideTyping();
+                            if (!streamCancelled) {
+                                String safeReply = reply != null ? reply : "Tidak ada balasan dari AI.";
+                                if (sessionStore != null && !incognitoMode) {
+                                    sessionStore.appendMessage(currentSessionId, "assistant", safeReply, trace, fileOut);
+                                }
+                                int finalPos;
+                                if (vnLivePos[0] >= 0) {
+                                    if ((trace != null && !trace.isEmpty()) || (fileOut != null && !fileOut.isEmpty())) {
+                                        chatAdapter.removeLastAssistantIfPresent();
+                                        finalPos = chatAdapter.addMessage(safeReply, false, trace, fileOut);
+                                    } else {
+                                        chatAdapter.updateMessageAt(vnLivePos[0], safeReply);
+                                        finalPos = vnLivePos[0];
+                                    }
+                                    chatAdapter.setMessageStreaming(finalPos, false);
+                                } else {
+                                    finalPos = chatAdapter.addMessage(safeReply, false, trace, fileOut);
+                                }
+                                chatAdapter.setMessageMetrics(finalPos, AgentBrain.getLastMetricsSummary());
+                                scrollChatToExactBottom();
+                            }
+                            setBusyMode(false);
+                            setAiStatus("Siap", false);
+                        });
+                    }
+                }
+            );
+        }).start();
+    }
+
+    private void updateTimeGreeting() {
+        if (tvWelcomeGreeting == null) return;
+        int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        String greet;
+        if (hour >= 4 && hour < 11) {
+            greet = "Pagi, mau garap apa?";
+        } else if (hour >= 11 && hour < 15) {
+            greet = "Siang, mau garap apa?";
+        } else if (hour >= 15 && hour < 18) {
+            greet = "Sore, mau garap apa?";
+        } else {
+            greet = "Malam, mau garap apa?";
+        }
+        tvWelcomeGreeting.setText(greet);
+    }
+
+    private void setupSkillMentionTrigger() {
+        if (btnSkillTrigger != null) {
+            AnimationHelper.attachPressScale(btnSkillTrigger);
+            btnSkillTrigger.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                if (skillMentionPopup != null && skillMentionPopup.getVisibility() == View.VISIBLE) {
+                    skillMentionPopup.setVisibility(View.GONE);
+                } else {
+                    renderSkillMentionPopup("");
+                }
+            });
+        }
+        if (chatInput == null) return;
+        chatInput.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {}
+            @Override public void afterTextChanged(android.text.Editable s) {
+                if (s == null) return;
+                String txt = s.toString();
+                int cursor = Math.max(0, chatInput.getSelectionStart());
+                if (cursor > txt.length()) cursor = txt.length();
+                String beforeCursor = txt.substring(0, cursor);
+                int atIdx = beforeCursor.lastIndexOf('@');
+                if (atIdx >= 0 && (atIdx == 0 || Character.isWhitespace(beforeCursor.charAt(atIdx - 1)))) {
+                    String query = beforeCursor.substring(atIdx + 1);
+                    if (!query.contains(" ") && !query.contains("\n")) {
+                        renderSkillMentionPopup(query);
+                        return;
+                    }
+                }
+                if (skillMentionPopup != null) skillMentionPopup.setVisibility(View.GONE);
+            }
+        });
+    }
+
+    private void renderSkillMentionPopup(String filter) {
+        Context ctx = getContext();
+        if (ctx == null || skillMentionPopup == null || skillMentionList == null) return;
+        java.util.ArrayList<String[]> skills = new java.util.ArrayList<>();
+        for (com.ilmi.termon.agent.CustomSkillStore.CustomSkill cs : com.ilmi.termon.agent.CustomSkillStore.list(ctx)) {
+            skills.add(new String[]{cs.tag, cs.title, "Custom"});
+        }
+        skills.add(new String[]{"@remotion", "Video Animasi React (Remotion)", "Claude Opus / Sonnet 4"});
+        skills.add(new String[]{"@storyboard", "Naskah, Hook 3 Detik & Timing", "Claude Sonnet 4 / GPT-4o"});
+        skills.add(new String[]{"@motion-html", "Motion Graphics HTML5 (Live Preview)", "Claude Sonnet 4 / Gemini 2.5 Pro"});
+        skills.add(new String[]{"@ffmpeg", "Skrip Edit Video FFmpeg Presisi", "Claude Sonnet 4 / DeepSeek V3"});
+        skills.add(new String[]{"@scroll-craft", "Animasi Scroll Web Premium", "Claude Sonnet 4 / Gemini 2.5 Pro"});
+        skills.add(new String[]{"@ui", "Desain & Audit UI Bersih", "Claude Opus / Sonnet 4"});
+        skills.add(new String[]{"@debug", "Lacak & Perbaiki Bug Mendalam", "Claude Sonnet 4 / DeepSeek R1"});
+        skills.add(new String[]{"@audit", "Audit Keamanan & Performa Kode", "Claude Opus / Sonnet 4"});
+        String q = filter == null ? "" : filter.toLowerCase(Locale.US).trim();
+        skillMentionList.removeAllViews();
+        float d = ctx.getResources().getDisplayMetrics().density;
+        int shown = 0;
+        for (String[] sk : skills) {
+            if (!q.isEmpty() && !sk[0].toLowerCase(Locale.US).contains(q) && !sk[1].toLowerCase(Locale.US).contains(q)) {
+                continue;
+            }
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.VERTICAL);
+            row.setPadding(Math.round(14 * d), Math.round(9 * d), Math.round(14 * d), Math.round(9 * d));
+            android.util.TypedValue outVal = new android.util.TypedValue();
+            ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outVal, true);
+            row.setBackgroundResource(outVal.resourceId);
+
+            LinearLayout top = new LinearLayout(ctx);
+            top.setOrientation(LinearLayout.HORIZONTAL);
+            top.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+            TextView tvTag = new TextView(ctx);
+            tvTag.setText(sk[0]);
+            tvTag.setTextColor(ContextCompat.getColor(ctx, R.color.accent));
+            tvTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+            tvTag.setTypeface(null, Typeface.BOLD);
+
+            TextView tvModel = new TextView(ctx);
+            tvModel.setText(sk[2]);
+            tvModel.setTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
+            tvModel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+            LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+            tvModel.setGravity(android.view.Gravity.END);
+            tvModel.setLayoutParams(mlp);
+
+            top.addView(tvTag);
+            top.addView(tvModel);
+            row.addView(top);
+
+            TextView tvDesc = new TextView(ctx);
+            tvDesc.setText(sk[1]);
+            tvDesc.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
+            tvDesc.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+            tvDesc.setPadding(0, Math.round(2 * d), 0, 0);
+            row.addView(tvDesc);
+
+            final String tagInsert = sk[0];
+            row.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                if (chatInput != null) {
+                    String cur = chatInput.getText() != null ? chatInput.getText().toString() : "";
+                    int cursor = Math.max(0, chatInput.getSelectionStart());
+                    if (cursor > cur.length()) cursor = cur.length();
+                    String before = cur.substring(0, cursor);
+                    String after = cur.substring(cursor);
+                    int atIdx = before.lastIndexOf('@');
+                    String updated;
+                    int newPos;
+                    if (atIdx >= 0 && (atIdx == 0 || Character.isWhitespace(before.charAt(atIdx - 1))) && !before.substring(atIdx).contains(" ")) {
+                        updated = before.substring(0, atIdx) + tagInsert + " " + after;
+                        newPos = atIdx + tagInsert.length() + 1;
+                    } else {
+                        String sep = (before.isEmpty() || before.endsWith(" ")) ? "" : " ";
+                        updated = before + sep + tagInsert + " " + after;
+                        newPos = before.length() + sep.length() + tagInsert.length() + 1;
+                    }
+                    chatInput.setText(updated);
+                    chatInput.setSelection(Math.min(newPos, updated.length()));
+                }
+                skillMentionPopup.setVisibility(View.GONE);
+            });
+            skillMentionList.addView(row);
+            shown++;
+        }
+        if (shown > 0) {
+            boolean wasHidden = skillMentionPopup.getVisibility() != View.VISIBLE;
+            skillMentionPopup.setVisibility(View.VISIBLE);
+            if (wasHidden && AnimationHelper.animationsEnabled()) {
+                skillMentionPopup.setAlpha(0f);
+                skillMentionPopup.setTranslationY(8f * d);
+                skillMentionPopup.animate().alpha(1f).translationY(0f).setDuration(180L)
+                    .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
+            }
+        } else {
+            skillMentionPopup.setVisibility(View.GONE);
+        }
+    }
+
+    private void showCustomSkillManagerSheet() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        float d = ctx.getResources().getDisplayMetrics().density;
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundResource(R.drawable.sheet_top_bg);
+        root.setPadding(Math.round(20 * d), Math.round(14 * d), Math.round(20 * d), Math.round(24 * d));
+
+        View handle = new View(ctx);
+        handle.setBackgroundResource(R.drawable.sheet_handle_bg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(Math.round(38 * d), Math.round(4 * d));
+        hlp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = Math.round(14 * d);
+        handle.setLayoutParams(hlp);
+        root.addView(handle);
+
+        TextView tvHead = new TextView(ctx);
+        tvHead.setText("Skill Custom (@)");
+        tvHead.setTextColor(ContextCompat.getColor(ctx, R.color.text));
+        tvHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
+        tvHead.setTypeface(null, Typeface.BOLD);
+        root.addView(tvHead);
+
+        TextView tvSub = new TextView(ctx);
+        tvSub.setText("Buat perintah @ sendiri. Skill bawaan Termon tetap aktif otomatis.");
+        tvSub.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
+        tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        tvSub.setPadding(0, Math.round(3 * d), 0, Math.round(14 * d));
+        root.addView(tvSub);
+
+        EditText etTag = new EditText(ctx);
+        etTag.setHint("Tag skill, misal: @editor atau @copy");
+        etTag.setTextColor(ContextCompat.getColor(ctx, R.color.text));
+        etTag.setHintTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
+        etTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        etTag.setBackgroundResource(R.drawable.input_field_bg);
+        etTag.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+        etTag.setSingleLine(true);
+        LinearLayout.LayoutParams elp1 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        elp1.bottomMargin = Math.round(8 * d);
+        etTag.setLayoutParams(elp1);
+        root.addView(etTag);
+
+        EditText etTitle = new EditText(ctx);
+        etTitle.setHint("Deskripsi singkat (opsional)");
+        etTitle.setTextColor(ContextCompat.getColor(ctx, R.color.text));
+        etTitle.setHintTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
+        etTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        etTitle.setBackgroundResource(R.drawable.input_field_bg);
+        etTitle.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+        etTitle.setSingleLine(true);
+        LinearLayout.LayoutParams elp2 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        elp2.bottomMargin = Math.round(8 * d);
+        etTitle.setLayoutParams(elp2);
+        root.addView(etTitle);
+
+        EditText etInst = new EditText(ctx);
+        etInst.setHint("Instruksi untuk AI saat skill ini dipanggil...");
+        etInst.setTextColor(ContextCompat.getColor(ctx, R.color.text));
+        etInst.setHintTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
+        etInst.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        etInst.setBackgroundResource(R.drawable.input_field_bg);
+        etInst.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+        etInst.setMinLines(3);
+        etInst.setMaxLines(5);
+        etInst.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
+        LinearLayout.LayoutParams elp3 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        elp3.bottomMargin = Math.round(10 * d);
+        etInst.setLayoutParams(elp3);
+        root.addView(etInst);
+
+        TextView btnSave = new TextView(ctx);
+        btnSave.setText("Simpan Skill");
+        btnSave.setGravity(android.view.Gravity.CENTER);
+        btnSave.setTextColor(ContextCompat.getColor(ctx, R.color.bg));
+        btnSave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        btnSave.setTypeface(null, Typeface.BOLD);
+        btnSave.setBackgroundResource(R.drawable.sidebar_btn_primary_bg);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, Math.round(40 * d));
+        slp.bottomMargin = Math.round(14 * d);
+        btnSave.setLayoutParams(slp);
+        AnimationHelper.attachPressScale(btnSave);
+        root.addView(btnSave);
+
+        LinearLayout listBox = new LinearLayout(ctx);
+        listBox.setOrientation(LinearLayout.VERTICAL);
+        root.addView(listBox);
+
+        final Runnable[] refreshList = new Runnable[1];
+        refreshList[0] = () -> {
+            listBox.removeAllViews();
+            java.util.List<com.ilmi.termon.agent.CustomSkillStore.CustomSkill> items = com.ilmi.termon.agent.CustomSkillStore.list(ctx);
+            if (items.isEmpty()) {
+                TextView empty = new TextView(ctx);
+                empty.setText("Belum ada skill custom tersimpan.");
+                empty.setTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
+                empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+                listBox.addView(empty);
+                return;
+            }
+            for (com.ilmi.termon.agent.CustomSkillStore.CustomSkill cs : items) {
+                LinearLayout row = new LinearLayout(ctx);
+                row.setOrientation(LinearLayout.HORIZONTAL);
+                row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+                row.setBackgroundResource(R.drawable.input_field_bg);
+                row.setPadding(Math.round(12 * d), Math.round(9 * d), Math.round(8 * d), Math.round(9 * d));
+                LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                rlp.bottomMargin = Math.round(6 * d);
+                row.setLayoutParams(rlp);
+
+                LinearLayout col = new LinearLayout(ctx);
+                col.setOrientation(LinearLayout.VERTICAL);
+                col.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+                TextView t1 = new TextView(ctx);
+                com.ilmi.termon.agent.SkillSecurityScanner.ScanResult rowScan =
+                    com.ilmi.termon.agent.SkillSecurityScanner.scan(cs.tag + " " + cs.title, cs.instruction);
+                String riskTag = rowScan.isBlocked() ? " · [BLOKIR]" : (rowScan.hasWarning() ? " · [PERINGATAN]" : "");
+                t1.setText(cs.tag + " · " + cs.title + riskTag);
+                t1.setTextColor(ContextCompat.getColor(ctx, R.color.text));
+                t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+                t1.setTypeface(null, Typeface.BOLD);
+                TextView t2 = new TextView(ctx);
+                t2.setText(cs.instruction);
+                t2.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
+                t2.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                t2.setMaxLines(2);
+                t2.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                col.addView(t1);
+                col.addView(t2);
+                row.addView(col);
+
+                ImageButton del = new ImageButton(ctx);
+                del.setImageResource(R.drawable.ic_close_small);
+                del.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+                del.setPadding(Math.round(6 * d), Math.round(6 * d), Math.round(6 * d), Math.round(6 * d));
+                android.util.TypedValue rip = new android.util.TypedValue();
+                ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackgroundBorderless, rip, true);
+                del.setBackgroundResource(rip.resourceId);
+                del.setLayoutParams(new LinearLayout.LayoutParams(Math.round(32 * d), Math.round(32 * d)));
+                del.setOnClickListener(v -> {
+                    HapticFeedback.tap(v);
+                    com.ilmi.termon.agent.CustomSkillStore.delete(ctx, cs.tag);
+                    refreshList[0].run();
+                });
+                row.addView(del);
+                row.setOnClickListener(v -> {
+                    etTag.setText(cs.tag);
+                    etTitle.setText(cs.title);
+                    etInst.setText(cs.instruction);
+                });
+                listBox.addView(row);
+            }
+        };
+        refreshList[0].run();
+
+        btnSave.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            String tag = com.ilmi.termon.agent.CustomSkillStore.normalizeTag(etTag.getText().toString());
+            String inst = etInst.getText().toString().trim();
+            if (tag.isEmpty() || inst.isEmpty()) {
+                Toast.makeText(ctx, "Isi tag skill dan instruksinya dulu", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            String titleVal = etTitle.getText().toString();
+            com.ilmi.termon.agent.CustomSkillStore.SaveResult res =
+                com.ilmi.termon.agent.CustomSkillStore.saveWithAudit(ctx, tag, titleVal, inst, false);
+            if (res.scan.isBlocked()) {
+                new androidx.appcompat.app.AlertDialog.Builder(ctx)
+                    .setTitle("Skill Diblokir (Risiko Kritis)")
+                    .setMessage(res.scan.toCompactSummary() + "\n\n" + res.scan.toDetailedReport())
+                    .setPositiveButton("Tutup", null)
+                    .show();
+                return;
+            }
+            if (res.needsWarningConfirmation) {
+                new androidx.appcompat.app.AlertDialog.Builder(ctx)
+                    .setTitle("Peringatan Keamanan Skill")
+                    .setMessage(res.scan.toCompactSummary() + "\n\n" + res.scan.toDetailedReport())
+                    .setNegativeButton("Batal", null)
+                    .setPositiveButton("Tetap Simpan", (dlg, which) -> {
+                        com.ilmi.termon.agent.CustomSkillStore.saveWithAudit(ctx, tag, titleVal, inst, true);
+                        etTag.setText("");
+                        etTitle.setText("");
+                        etInst.setText("");
+                        refreshList[0].run();
+                        Toast.makeText(ctx, "Skill " + tag + " tersimpan (dengan peringatan)", Toast.LENGTH_SHORT).show();
+                    })
+                    .show();
+                return;
+            }
+            if (res.saved) {
+                etTag.setText("");
+                etTitle.setText("");
+                etInst.setText("");
+                refreshList[0].run();
+                Toast.makeText(ctx, "Skill " + tag + " tersimpan", Toast.LENGTH_SHORT).show();
+            }
+        });
+
+        sheet.setContentView(root);
+        sheet.show();
+    }
+
+    private void postUi(Runnable action) {
+        if (action == null) return;
+        mainHandler.post(() -> {
+            if (!isAdded() || getView() == null) return;
+            android.app.Activity act = getActivity();
+            if (act == null || act.isFinishing() || act.isDestroyed()) return;
+            action.run();
+        });
+    }
+
+    @Override
+    public void onStop() {
+        super.onStop();
+        stopTtsPlayback();
+        if (chatAdapter != null) chatAdapter.stopVoiceNotePlayback();
+        cancelVoiceNoteRecording();
+        mainHandler.removeCallbacks(sensorUpdateRunnable);
+        try { SensorFusion.getInstance().stopListening(); } catch (Throwable ignored) {}
+    }
+
+    @Override
+    public void onDestroyView() {
+        streamCancelled = true;
+        activeRequestSeq.incrementAndGet();
+        WorkerAI.cancelActiveConnection();
+        try { SensorFusion.getInstance().stopListening(); } catch (Throwable ignored) {}
+        stopTtsPlayback();
+        if (chatAdapter != null) chatAdapter.stopVoiceNotePlayback();
+        cancelVoiceNoteRecording();
+        super.onDestroyView();
+        mainHandler.removeCallbacksAndMessages(null);
+        if (tts != null) {
+            try { tts.stop(); tts.shutdown(); } catch (Throwable ignored) {}
+            tts = null;
+            ttsReady = false;
+        }
+        if (statusPulse != null) {
+            statusPulse.cancel();
+            statusPulse = null;
+        }
+    }
+
+    private void generateImageFromPrompt(String prompt) {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        chatInput.setText("");
+        chatAdapter.addMessage(prompt, true);
+        chatAdapter.showTyping(); chatAdapter.setTypingStatus("Membuat gambar...");
+        setBusyMode(true);
+        scrollChatToExactBottom();
+        new Thread(() -> {
+            com.ilmi.termon.ai.WorkerAI wai = new com.ilmi.termon.ai.WorkerAI(ctx);
+            java.io.File out = wai.generateImageToFile(ctx, prompt);
+            String err = wai.getLastProviderError();
+            mainHandler.post(() -> {
+                if (!isAdded()) return;
+                chatAdapter.hideTyping();
+                setBusyMode(false);
+                AIConfig.IMAGE_GEN_MODE = false;
+                if (chatInput != null) chatInput.setHint("Tulis pesan...");
+                refreshFeatureChipBar();
+                if (out != null && out.exists()) {
+                    chatAdapter.addMessage("Gambar selesai dibuat.", false, "Membuat gambar", out.getName());
+                } else {
+                    String msg = (err != null && !err.isEmpty()) ? err : "Gagal membuat gambar. Pastikan model yang dipilih mendukung gambar.";
+                    chatAdapter.addMessage(msg, false);
+                }
+                scrollChatToExactBottom();
+            });
+        }).start();
+    }
+
+    private void bindStudioTopicCard(View card, String modeKey, String label, String hintText, int bgTint, int accentColor) {
+        if (card == null) return;
+        AnimationHelper.attachPressScale(card);
+        card.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            enterStudioMode(modeKey, label, hintText, bgTint, accentColor);
+        });
+    }
+
+    private void enterStudioMode(String modeKey, String label, String hintText, int bgTint, int accentColor) {
+        activeStudioKey = modeKey != null ? modeKey : "";
+        if (welcomeContainer != null) welcomeContainer.setVisibility(View.GONE);
+        if (chatList != null) chatList.setVisibility(View.VISIBLE);
+        if (chatInput != null) {
+            chatInput.setHint(hintText);
+            chatInput.requestFocus();
+        }
+        if (chipActiveMode != null) chipActiveMode.setVisibility(View.GONE);
+        if (studioModeBanner != null) {
+            studioModeBanner.setVisibility(View.VISIBLE);
+            if (tvStudioModeLabel != null) {
+                tvStudioModeLabel.setText(label);
+                tvStudioModeLabel.setTextColor(accentColor);
+            }
+        }
+    }
+
+    private void exitStudioMode() {
+        activeStudioKey = "";
+        if (headerCardRef != null && getContext() != null) {
+            headerCardRef.setBackgroundColor(ContextCompat.getColor(getContext(), R.color.bg));
+        }
+        if (chatInput != null) chatInput.setHint("Tulis pesan...");
+        if (studioModeBanner != null) studioModeBanner.setVisibility(View.GONE);
+        if (chipActiveMode != null) {
+            chipActiveMode.setVisibility(View.GONE);
+            chipActiveMode.setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                showAiToolsSheet();
+            });
+        }
+        if (chatAdapter != null && chatAdapter.getItemCount() == 0) {
+            if (chatList != null) chatList.setVisibility(View.GONE);
+            if (welcomeContainer != null) {
+                welcomeContainer.setVisibility(View.VISIBLE);
+                welcomeContainer.bringToFront();
+            }
+        }
+    }
+
+    private void recordTaskMacroPhase(String rawStep) {
+        if (rawStep == null) return;
+        String low = rawStep.toLowerCase(java.util.Locale.ROOT);
+        if (low.startsWith("berpikir:")) return;
+        String phase;
+        if (low.contains("membungkus") || (low.contains("zip") && !low.contains("unzip"))) {
+            phase = "Membungkus & menyiapkan file akhir";
+        } else if (low.contains("uji kode") || low.contains("check_code") || low.contains("review") || low.contains("audit") || low.contains("rollback")) {
+            phase = "Audit, cek syntax & cari akar bug";
+        } else if (low.contains("tulis") || low.contains("patch") || low.contains("write") || low.contains("menyusun")) {
+            phase = "Menulis & memperbarui kode";
+        } else {
+            phase = "Membaca & memetakan file proyek";
+        }
+        if (liveTaskSteps.isEmpty() || !liveTaskSteps.get(liveTaskSteps.size() - 1).equals(phase)) {
+            if (!liveTaskSteps.contains(phase)) {
+                liveTaskSteps.add(phase);
+            } else {
+                liveTaskSteps.remove(phase);
+                liveTaskSteps.add(phase);
+            }
+        }
+    }
+
+    private void showTaskProgressSheet() {
+        Context ctx = getContext();
+        if (ctx == null) return;
+        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        float d = getResources().getDisplayMetrics().density;
+        com.ilmi.termon.agent.TaskPipelineTracker.RunSnapshot snap = com.ilmi.termon.agent.TaskPipelineTracker.getInstance().snapshot();
+
+        LinearLayout root = new LinearLayout(ctx);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(ContextCompat.getColor(ctx, R.color.bg));
+        root.setPadding(Math.round(18 * d), Math.round(12 * d), Math.round(18 * d), Math.round(24 * d));
+
+        View handle = new View(ctx);
+        android.graphics.drawable.GradientDrawable hbg = new android.graphics.drawable.GradientDrawable();
+        hbg.setColor(ContextCompat.getColor(ctx, R.color.stroke));
+        hbg.setCornerRadius(4f * d);
+        handle.setBackground(hbg);
+        LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(Math.round(40 * d), Math.round(4 * d));
+        hlp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
+        hlp.bottomMargin = Math.round(14 * d);
+        handle.setLayoutParams(hlp);
+        root.addView(handle);
+
+        LinearLayout header = new LinearLayout(ctx);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams hdrLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        hdrLp.bottomMargin = Math.round(10 * d);
+        header.setLayoutParams(hdrLp);
+
+        TextView title = new TextView(ctx);
+        title.setText("Pipeline Tugas");
+        title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+        title.setTypeface(null, Typeface.BOLD);
+        title.setTextColor(ContextCompat.getColor(ctx, R.color.text));
+        title.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        header.addView(title);
+
+        TextView modeBadge = new TextView(ctx);
+        boolean deepOn = snap.hasRun ? snap.deepMode : AgentBrain.DEEP_MODE;
+        modeBadge.setText(deepOn ? "DEEP" : "STANDAR");
+        modeBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
+        modeBadge.setTypeface(null, Typeface.BOLD);
+        modeBadge.setLetterSpacing(0.08f);
+        modeBadge.setPadding(Math.round(9 * d), Math.round(4 * d), Math.round(9 * d), Math.round(4 * d));
+        android.graphics.drawable.GradientDrawable mbg = new android.graphics.drawable.GradientDrawable();
+        mbg.setCornerRadius(8f * d);
+        mbg.setColor(deepOn ? ContextCompat.getColor(ctx, R.color.accent) : ContextCompat.getColor(ctx, R.color.card2));
+        mbg.setStroke(Math.round(1 * d), ContextCompat.getColor(ctx, R.color.stroke));
+        modeBadge.setBackground(mbg);
+        modeBadge.setTextColor(ContextCompat.getColor(ctx, deepOn ? R.color.on_accent : R.color.text_secondary));
+        header.addView(modeBadge);
+
+        TextView closeBtn = new TextView(ctx);
+        closeBtn.setText("×");
+        closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20f);
+        closeBtn.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
+        closeBtn.setPadding(Math.round(12 * d), Math.round(2 * d), Math.round(4 * d), Math.round(2 * d));
+        closeBtn.setOnClickListener(v -> sheet.dismiss());
+        header.addView(closeBtn);
+        root.addView(header);
+
+        TextView metricsLine = new TextView(ctx);
+        metricsLine.setFontFeatureSettings("tnum");
+        metricsLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        metricsLine.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
+        if (!snap.hasRun) {
+            metricsLine.setText("Siklus 4 tahap terukur (Study -> Build -> Check -> Ready) siap dijalankan.");
+        } else {
+            String durStr = String.format(java.util.Locale.US, "%.1fs", snap.totalElapsedMs / 1000.0);
+            metricsLine.setText(String.format(java.util.Locale.US,
+                "Study %d · Build %d · Check %d/%d · Deep %d · %s",
+                snap.filesStudied, snap.filesBuilt, snap.checksPassed,
+                snap.checksPassed + snap.checksFailed, snap.deepToolsUsed, durStr));
+        }
+        LinearLayout.LayoutParams mlLp = new LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        mlLp.bottomMargin = Math.round(12 * d);
+        metricsLine.setLayoutParams(mlLp);
+        root.addView(metricsLine);
+
+        android.widget.ScrollView sv = new android.widget.ScrollView(ctx);
+        LinearLayout list = new LinearLayout(ctx);
+        list.setOrientation(LinearLayout.VERTICAL);
+
+        for (com.ilmi.termon.agent.TaskPipelineTracker.StageSnapshot st : snap.stages) {
+            LinearLayout card = new LinearLayout(ctx);
+            card.setOrientation(LinearLayout.VERTICAL);
+            android.graphics.drawable.GradientDrawable cbg = new android.graphics.drawable.GradientDrawable();
+            cbg.setCornerRadius(12f * d);
+            boolean running = st.status == com.ilmi.termon.agent.TaskPipelineTracker.STATUS_RUNNING;
+            boolean done = st.status == com.ilmi.termon.agent.TaskPipelineTracker.STATUS_DONE;
+            boolean failed = st.status == com.ilmi.termon.agent.TaskPipelineTracker.STATUS_FAILED;
+            cbg.setColor(ContextCompat.getColor(ctx, running ? R.color.card2 : R.color.card));
+            int strokeCol = failed ? 0xCCF43F5E : (running ? 0xCC10B981 : ContextCompat.getColor(ctx, R.color.stroke));
+            cbg.setStroke(Math.round(1 * d), strokeCol);
+            card.setBackground(cbg);
+            card.setPadding(Math.round(12 * d), Math.round(10 * d), Math.round(12 * d), Math.round(10 * d));
+            LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            clp.bottomMargin = Math.round(8 * d);
+            card.setLayoutParams(clp);
+
+            LinearLayout topRow = new LinearLayout(ctx);
+            topRow.setOrientation(LinearLayout.HORIZONTAL);
+            topRow.setGravity(android.view.Gravity.CENTER_VERTICAL);
+
+            TextView codeTv = new TextView(ctx);
+            codeTv.setText((st.index + 1) + ". " + st.code);
+            codeTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            codeTv.setTypeface(null, Typeface.BOLD);
+            codeTv.setLetterSpacing(0.08f);
+            codeTv.setFontFeatureSettings("tnum");
+            codeTv.setTextColor(ContextCompat.getColor(ctx, (running || done) ? R.color.text : R.color.text_secondary));
+            codeTv.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            topRow.addView(codeTv);
+
+            if (st.elapsedMs > 0L) {
+                TextView durTv = new TextView(ctx);
+                durTv.setText(String.format(java.util.Locale.US, "%.1fs", st.elapsedMs / 1000.0));
+                durTv.setFontFeatureSettings("tnum");
+                durTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+                durTv.setTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
+                durTv.setPadding(0, 0, Math.round(8 * d), 0);
+                topRow.addView(durTv);
+            }
+
+            TextView stateTv = new TextView(ctx);
+            stateTv.setText(failed ? "GAGAL" : (running ? "BERJALAN" : (done ? "SELESAI" : "MENUNGGU")));
+            stateTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            stateTv.setTypeface(null, Typeface.BOLD);
+            stateTv.setLetterSpacing(0.06f);
+            stateTv.setTextColor(failed ? 0xFFF43F5E : (running ? 0xFF10B981 : (done ? ContextCompat.getColor(ctx, R.color.accent) : ContextCompat.getColor(ctx, R.color.text_tertiary))));
+            topRow.addView(stateTv);
+            card.addView(topRow);
+
+            TextView subTv = new TextView(ctx);
+            subTv.setText(st.title);
+            subTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+            subTv.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
+            subTv.setPadding(0, Math.round(2 * d), 0, st.evidences.isEmpty() ? 0 : Math.round(5 * d));
+            card.addView(subTv);
+
+            for (String ev : st.evidences) {
+                TextView evTv = new TextView(ctx);
+                evTv.setText("• " + ev);
+                evTv.setFontFeatureSettings("tnum");
+                evTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+                evTv.setTextColor(ev.startsWith("[!]") ? 0xFFF59E0B : ContextCompat.getColor(ctx, R.color.text));
+                evTv.setPadding(Math.round(2 * d), Math.round(1 * d), 0, Math.round(1 * d));
+                card.addView(evTv);
+            }
+            list.addView(card);
+        }
+
+        sv.addView(list);
+        root.addView(sv);
+        sheet.setContentView(root);
+        sheet.show();
+    }
+}

@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="@drawable/sheet_bg"
+    android:orientation="vertical"
+    android:paddingHorizontal="18dp"
+    android:paddingTop="12dp"
+    android:paddingBottom="22dp">
+
+    <View
+        android:layout_width="40dp"
+        android:layout_height="4dp"
+        android:layout_gravity="center_horizontal"
+        android:layout_marginBottom="14dp"
+        android:background="@drawable/badge_bg"/>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:gravity="center_vertical"
+        android:layout_marginBottom="12dp">
+
+        <TextView
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:text="Riwayat Obrolan"
+            android:textColor="@color/text"
+            android:textSize="18sp"
+            android:textStyle="bold"/>
+
+        <TextView
+            android:id="@+id/btnSheetNewChat"
+            android:layout_width="wrap_content"
+            android:layout_height="40dp"
+            android:gravity="center"
+            android:paddingHorizontal="14dp"
+            android:text="+ Chat Baru"
+            android:textColor="@color/bg"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:background="@drawable/active_pill_bg"/>
+    </LinearLayout>
+
+    <EditText
+        android:id="@+id/searchSessionsInput"
+        android:layout_width="match_parent"
+        android:layout_height="46dp"
+        android:layout_marginBottom="12dp"
+        android:background="@drawable/badge_bg"
+        android:paddingHorizontal="14dp"
+        android:hint="Cari obrolan..."
+        android:textColor="@color/text"
+        android:textColorHint="@color/text_tertiary"
+        android:textSize="13sp"
+        android:singleLine="true"/>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="horizontal"
+        android:layout_marginBottom="12dp">
+
+        <TextView
+            android:id="@+id/btnSheetOpenApi"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:layout_marginEnd="6dp"
+            android:text="API"
+            android:textColor="@color/text"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:background="@drawable/badge_bg"/>
+
+        <TextView
+            android:id="@+id/btnSheetGuide"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:layout_marginEnd="6dp"
+            android:text="Panduan"
+            android:textColor="@color/text"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:background="@drawable/badge_bg"/>
+
+        <TextView
+            android:id="@+id/btnSheetExportChat"
+            android:layout_width="0dp"
+            android:layout_height="38dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:layout_marginEnd="6dp"
+            android:text="Ekspor"
+            android:textColor="@color/text"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:background="@drawable/badge_bg"/>
+
+        <TextView
+            android:id="@+id/btnSheetClearAll"
+            android:layout_width="wrap_content"
+            android:layout_height="38dp"
+            android:gravity="center"
+            android:paddingHorizontal="12dp"
+            android:text="Hapus"
+            android:textColor="@color/red"
+            android:textSize="12sp"
+            android:textStyle="bold"
+            android:background="@drawable/badge_bg"/>
+    </LinearLayout>
+
+    <TextView
+        android:id="@+id/txtEmptySessions"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center"
+        android:paddingVertical="28dp"
+        android:text="Belum ada riwayat obrolan."
+        android:textColor="@color/text_secondary"
+        android:textSize="13sp"
+        android:visibility="gone"/>
+
+    <androidx.recyclerview.widget.RecyclerView
+        android:id="@+id/sheetSessionList"
+        android:layout_width="match_parent"
+        android:layout_height="300dp"
+        android:clipToPadding="false"/>
+</LinearLayout>

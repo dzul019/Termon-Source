@@ -1,0 +1,156 @@
+package com.ilmi.termon.core;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.os.BatteryManager;
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileReader;
+import java.util.Locale;
+
+public class ThermalMap {
+    private static volatile String cachedCpuPath = null;
+    private static volatile String cachedGpuPath = null;
+    private static volatile boolean scanned = false;
+
+    private static final String[] CPU_KEYWORDS = {
+        "mtktscpu", "cpu_thermal", "cpu-0", "cpu0", "cpuss", "soc_thermal",
+        "tsens_tz_sensor", "ap_ntc", "cluster", "big", "little", "cpu"
+    };
+
+    private static final String[] GPU_KEYWORDS = {
+        "mtktsgpu", "gpu_thermal", "gpuss", "mali", "kgsl", "adreno", "g3d", "gpu"
+    };
+
+    private static final String[] EXTRA_CPU_PATHS = {
+        "/sys/devices/virtual/thermal/thermal_zone0/temp",
+        "/sys/class/hwmon/hwmon0/temp1_input",
+        "/sys/class/hwmon/hwmon1/temp1_input",
+        "/sys/devices/platform/omap/omap_temp_sensor.0/temperature"
+    };
+
+    private static String readFirstLine(String path) {
+        BufferedReader br = null;
+        try {
+            File f = new File(path);
+            if (!f.exists() || !f.canRead()) return null;
+            br = new BufferedReader(new FileReader(f));
+            String line = br.readLine();
+            return line != null ? line.trim() : null;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (br != null) {
+                try { br.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static int parseTempC(String raw) {
+        if (raw == null || raw.isEmpty()) return 0;
+        try {
+            double v = Double.parseDouble(raw);
+            if (v > 1000.0) v = v / 1000.0;
+            else if (v > 115.0) v = v / 10.0;
+            int c = (int) Math.round(v);
+            return (c >= 10 && c <= 115) ? c : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static int matchPriority(String type, String[] keywords) {
+        if (type == null || type.isEmpty()) return -1;
+        String low = type.toLowerCase(Locale.US);
+        if (low.contains("batt") || low.contains("chg") || low.contains("usb") || low.contains("skin")) {
+            return -1;
+        }
+        for (int i = 0; i < keywords.length; i++) {
+            if (low.contains(keywords[i])) return i;
+        }
+        return -1;
+    }
+
+    private static synchronized void ensureScanned() {
+        if (scanned) return;
+        scanned = true;
+
+        String bestCpu = null;
+        int bestCpuScore = Integer.MAX_VALUE;
+        String bestGpu = null;
+        int bestGpuScore = Integer.MAX_VALUE;
+        String firstReadableValid = null;
+
+        for (int i = 0; i < 64; i++) {
+            String base = "/sys/class/thermal/thermal_zone" + i;
+            String tempPath = base + "/temp";
+            int t = parseTempC(readFirstLine(tempPath));
+            if (t <= 0) continue;
+
+            if (firstReadableValid == null) firstReadableValid = tempPath;
+
+            String type = readFirstLine(base + "/type");
+            int cpuScore = matchPriority(type, CPU_KEYWORDS);
+            if (cpuScore >= 0 && cpuScore < bestCpuScore) {
+                bestCpuScore = cpuScore;
+                bestCpu = tempPath;
+            }
+            int gpuScore = matchPriority(type, GPU_KEYWORDS);
+            if (gpuScore >= 0 && gpuScore < bestGpuScore) {
+                bestGpuScore = gpuScore;
+                bestGpu = tempPath;
+            }
+        }
+
+        if (bestCpu == null) {
+            for (String p : EXTRA_CPU_PATHS) {
+                if (parseTempC(readFirstLine(p)) > 0) {
+                    bestCpu = p;
+                    break;
+                }
+            }
+        }
+        if (bestCpu == null) bestCpu = firstReadableValid;
+
+        cachedCpuPath = bestCpu;
+        cachedGpuPath = bestGpu;
+    }
+
+    public static void warmUp() {
+        ensureScanned();
+    }
+
+    public static int cpuTemp() {
+        ensureScanned();
+        if (cachedCpuPath != null) {
+            int t = parseTempC(readFirstLine(cachedCpuPath));
+            if (t > 0) return t;
+        }
+        return 0;
+    }
+
+    public static int gpuTemp() {
+        ensureScanned();
+        if (cachedGpuPath != null) {
+            int t = parseTempC(readFirstLine(cachedGpuPath));
+            if (t > 0) return t;
+        }
+        return 0;
+    }
+
+    public static int batteryTemp(Context ctx) {
+        if (ctx == null) return 0;
+        try {
+            Intent bi = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (bi != null) {
+                int tenth = bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+                if (tenth > 0) {
+                    int c = Math.round(tenth / 10f);
+                    if (c >= 10 && c <= 85) return c;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return 0;
+    }
+}

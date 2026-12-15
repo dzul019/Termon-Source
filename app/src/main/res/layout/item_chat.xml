@@ -1,0 +1,507 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical"
+    android:paddingHorizontal="16dp"
+    android:paddingVertical="7dp">
+
+    <LinearLayout
+        android:id="@+id/aiRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/aiSenderRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/aiAvatar"
+                android:layout_width="20dp"
+                android:layout_height="20dp"
+                android:text="TM"/>
+
+            <TextView
+                android:id="@+id/aiSenderLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Termon AI"/>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/aiTraceCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginBottom="8dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/aiTraceHeader"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:baselineAligned="false"
+                android:gravity="center_vertical"
+                android:paddingVertical="4dp"
+                android:clickable="true"
+                android:focusable="true">
+
+                <TextView
+                    android:id="@+id/aiTraceTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:includeFontPadding="false"
+                    android:text="Selesai"
+                    android:textColor="@color/text_secondary"
+                    android:textSize="13.5sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:maxLines="1"
+                    android:ellipsize="end"/>
+
+                <ImageView
+                    android:id="@+id/aiTraceChevron"
+                    android:layout_width="13dp"
+                    android:layout_height="13dp"
+                    android:layout_marginStart="4dp"
+                    android:layout_gravity="center_vertical"
+                    android:scaleType="fitCenter"
+                    android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary"
+                    android:contentDescription="Detail langkah"/>
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/aiTraceBody"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:layout_marginTop="4dp"
+                android:visibility="gone">
+
+                <LinearLayout
+                    android:id="@+id/aiTraceStepsContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"/>
+
+                <TextView
+                    android:id="@+id/aiTraceText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:visibility="gone"/>
+            </LinearLayout>
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/aiText"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:textColor="@color/text"
+            android:textColorLink="@color/blue"
+            android:textSize="15sp"
+            android:lineSpacingMultiplier="1.32"
+            android:fontFamily="sans-serif"
+            android:textIsSelectable="true"
+            android:visibility="gone"/>
+
+        <LinearLayout
+            android:id="@+id/aiCodeContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone"/>
+
+        <com.google.android.material.card.MaterialCardView
+            android:id="@+id/aiFileCard"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:visibility="gone"
+            app:cardBackgroundColor="@color/card"
+            app:cardCornerRadius="14dp"
+            app:cardElevation="0dp"
+            app:strokeColor="@color/stroke"
+            app:strokeWidth="1dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:layout_marginBottom="10dp">
+
+                    <TextView
+                        android:id="@+id/aiFileBadge"
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:gravity="center"
+                        android:text="ZIP"
+                        android:textColor="@color/text"
+                        android:textSize="10sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="@drawable/badge_bg"
+                        android:layout_marginEnd="10dp"/>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:id="@+id/aiFileName"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium"
+                            android:textColor="@color/text"
+                            android:textSize="13.5sp"
+                            android:maxLines="1"
+                            android:ellipsize="middle"/>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Siap disimpan atau dibagikan"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"/>
+                    </LinearLayout>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="horizontal"
+                    android:baselineAligned="false">
+
+                    <TextView
+                        android:id="@+id/btnSaveAiFile"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:layout_marginEnd="8dp"
+                        android:text="Simpan"
+                        android:textColor="@color/bg"
+                        android:textSize="12.5sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="@drawable/active_pill_bg"/>
+
+                    <TextView
+                        android:id="@+id/btnShareAiFile"
+                        android:layout_width="0dp"
+                        android:layout_height="44dp"
+                        android:layout_weight="1"
+                        android:gravity="center"
+                        android:text="Bagikan"
+                        android:textColor="@color/text"
+                        android:textSize="12.5sp"
+                        android:fontFamily="sans-serif-medium"
+                        android:background="@drawable/badge_bg"/>
+                </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <HorizontalScrollView
+            android:id="@+id/aiSourcesScroll"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:scrollbars="none"
+            android:clipToPadding="false"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:id="@+id/aiSourcesRow"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal"
+                android:gravity="center_vertical"/>
+        </HorizontalScrollView>
+
+        <LinearLayout
+            android:id="@+id/aiActionRow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="6dp">
+
+            <ImageButton
+                android:id="@+id/btnCopyAi"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_ai_copy"
+                app:tint="@color/text_secondary"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:contentDescription="Salin"/>
+
+            <ImageButton
+                android:id="@+id/btnShareAi"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="2dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_ai_share"
+                app:tint="@color/text_secondary"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:contentDescription="Bagikan"/>
+
+            <ImageButton
+                android:id="@+id/btnRegenAi"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="2dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_ai_regen"
+                app:tint="@color/text_secondary"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:contentDescription="Ulangi"/>
+
+            <ImageButton
+                android:id="@+id/btnDeleteAi"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:layout_marginStart="2dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_close_small"
+                app:tint="@color/text_tertiary"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:contentDescription="Hapus pesan"/>
+
+            <TextView
+                android:id="@+id/aiMetricsBadge"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:layout_marginStart="6dp"
+                android:layout_marginEnd="4dp"
+                android:gravity="end"
+                android:fontFamily="monospace"
+                android:textColor="@color/text_tertiary"
+                android:textSize="10sp"
+                android:maxLines="1"
+                android:ellipsize="end"
+                android:visibility="gone"/>
+
+            <ImageButton
+                android:id="@+id/btnSpeakAi"
+                android:layout_width="44dp"
+                android:layout_height="44dp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:src="@drawable/ic_ai_speak"
+                app:tint="@color/text_secondary"
+                android:padding="12dp"
+                android:scaleType="fitCenter"
+                android:contentDescription="Dengar suara AI"/>
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/userRow"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:gravity="end"
+        android:visibility="visible">
+
+        <LinearLayout
+            android:id="@+id/userFileContainer"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:orientation="vertical"
+            android:layout_marginBottom="6dp"
+            android:visibility="gone"/>
+
+        <TextView
+            android:id="@+id/chatText"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:maxWidth="288dp"
+            android:paddingHorizontal="15dp"
+            android:paddingVertical="10dp"
+            android:background="@drawable/chat_bubble_user"
+            android:textColor="@color/text"
+            android:textSize="14sp"
+            android:fontFamily="sans-serif"
+            android:lineSpacingMultiplier="1.24"
+            android:visibility="visible"/>
+
+        <LinearLayout
+            android:id="@+id/userActionRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="end"
+            android:layout_marginTop="2dp"
+            android:orientation="horizontal"
+            android:gravity="center_vertical">
+
+            <TextView
+                android:id="@+id/btnUserCopy"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:gravity="center"
+                android:paddingHorizontal="6dp"
+                android:text="Salin"
+                android:textColor="@color/text_tertiary"
+                android:textSize="11sp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+            android:paddingStart="10dp" 
+            android:paddingEnd="10dp" />
+
+            <TextView
+                android:id="@+id/btnUserEdit"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:gravity="center"
+                android:paddingHorizontal="6dp"
+                android:text="Edit"
+                android:textColor="@color/text_tertiary"
+                android:textSize="11sp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+            android:paddingStart="10dp" 
+            android:paddingEnd="10dp" />
+
+            <TextView
+                android:id="@+id/btnUserDelete"
+                android:layout_width="wrap_content"
+                android:layout_height="44dp"
+                android:gravity="center"
+                android:paddingHorizontal="6dp"
+                android:text="Hapus"
+                android:textColor="@color/text_tertiary"
+                android:textSize="11sp"
+                android:background="?attr/selectableItemBackgroundBorderless"
+                android:clickable="true"
+                android:focusable="true"
+            android:paddingStart="10dp" 
+            android:paddingEnd="10dp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <LinearLayout
+        android:id="@+id/typingIndicator"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingVertical="4dp"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:id="@+id/typingHeader"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:baselineAligned="false"
+            android:gravity="center_vertical"
+            android:paddingVertical="4dp"
+            android:clickable="true"
+            android:focusable="true">
+
+            <TextView
+                android:id="@+id/typingLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:includeFontPadding="false"
+                android:fontFamily="sans-serif-medium"
+                android:text="Memproses"
+                android:textColor="@color/text_secondary"
+                android:textSize="13.5sp"
+                android:maxLines="1"
+                android:ellipsize="end"/>
+
+            <ImageView
+                android:id="@+id/typingChevron"
+                android:layout_width="13dp"
+                android:layout_height="13dp"
+                android:layout_marginStart="4dp"
+                android:layout_gravity="center_vertical"
+                android:scaleType="fitCenter"
+                android:src="@drawable/ic_chevron_right"
+                app:tint="@color/text_tertiary"
+                android:contentDescription="Detail proses"/>
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/typingStepsContainer"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:layout_marginTop="4dp"
+            android:layout_marginBottom="4dp"
+            android:visibility="gone"/>
+
+        <LinearLayout
+            android:id="@+id/typingProgressRow"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal"
+            android:gravity="center_vertical"
+            android:layout_marginTop="4dp">
+
+            <com.ilmi.termon.ui.widget.MiniTermonLogoView
+                android:id="@+id/typingLogoAnim"
+                android:layout_width="26dp"
+                android:layout_height="26dp"
+                android:layout_marginEnd="9dp"/>
+
+            <TextView
+                android:id="@+id/typingSubLabel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Sedang dalam proses"
+                android:textColor="@color/text"
+                android:textSize="13.5sp"
+                android:fontFamily="sans-serif-medium"/>
+
+            <TextView
+                android:id="@+id/typingSparkle"
+                android:layout_width="1dp"
+                android:layout_height="1dp"
+                android:visibility="gone"/>
+
+            <View
+                android:id="@+id/dot1"
+                android:layout_width="1dp"
+                android:layout_height="1dp"
+                android:visibility="gone"/>
+
+            <View
+                android:id="@+id/dot2"
+                android:layout_width="1dp"
+                android:layout_height="1dp"
+                android:visibility="gone"/>
+
+            <View
+                android:id="@+id/dot3"
+                android:layout_width="1dp"
+                android:layout_height="1dp"
+                android:visibility="gone"/>
+        </LinearLayout>
+    </LinearLayout>
+</LinearLayout>

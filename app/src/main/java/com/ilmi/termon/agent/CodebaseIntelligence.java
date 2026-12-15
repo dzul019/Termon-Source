@@ -1,0 +1,468 @@
+package com.ilmi.termon.agent;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+public final class CodebaseIntelligence {
+
+    private static final Pattern SECRET_PATTERN = Pattern.compile(
+        "-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----[\\s\\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----|$)"
+        + "|(?<![A-Za-z0-9])(?:AKIA|ASIA)[0-9A-Z]{16}(?![A-Za-z0-9])"
+        + "|(?<![A-Za-z0-9])gh[pousr]_[A-Za-z0-9]{36,}"
+        + "|(?<![A-Za-z0-9])github_pat_[A-Za-z0-9_]{22,}"
+        + "|(?<![A-Za-z0-9])xox[abeoprs]-[A-Za-z0-9-]{10,}"
+        + "|(?<![A-Za-z0-9])[sr]k_(?:live|test)_[A-Za-z0-9]{10,}"
+        + "|(?<![A-Za-z0-9])sk-(?:ant-|proj-)?(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{20,}"
+        + "|(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}"
+        + "|(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{2,}\\.[A-Za-z0-9_-]{10,}"
+        + "|(?<=\\bBearer )[A-Za-z0-9._~+/=-]{16,}"
+        + "|(?<=://)[^\\s/@]*:[^\\s?#]*(?=@[^\\s@/?#]+)"
+    );
+
+    private static final Pattern SENSITIVE_FILE_PATTERN = Pattern.compile(
+        "(^|[\\\\/])\\.env(rc)?(\\.|$)"
+        + "|\\.(pem|key|p12|pfx|jks|keystore|p8)$"
+        + "|(^|[^A-Za-z0-9])(id_rsa|id_dsa|id_ecdsa|id_ed25519)(\\.pub)?$"
+        + "|(^|[\\\\/])(\\.netrc|\\.pgpass|\\.htpasswd|\\.npmrc|\\.pypirc|\\.git-credentials)$"
+        + "|(^|[\\\\/])(service[_.-]?account|secrets|keystore)\\.(json|properties|ya?ml)$",
+        Pattern.CASE_INSENSITIVE
+    );
+
+    private static final Pattern JAVA_IMPORT_PATTERN = Pattern.compile(
+        "^\\s*import\\s+(?:static\\s+)?([A-Za-z0-9_.]+)\\s*;"
+    );
+    private static final Pattern PY_IMPORT_PATTERN = Pattern.compile(
+        "^\\s*(?:from\\s+([A-Za-z0-9_.]+)\\s+import|import\\s+([A-Za-z0-9_.]+))"
+    );
+    private static final Pattern JS_IMPORT_PATTERN = Pattern.compile(
+        "(?:import\\s+[^'\"]*from\\s+|require\\s*\\(\\s*)['\"]([^'\"]+)['\"]"
+    );
+    private static final Pattern XML_LAYOUT_PATTERN = Pattern.compile(
+        "@layout/([A-Za-z0-9_]+)"
+    );
+    private static final Pattern XML_CLASS_PATTERN = Pattern.compile(
+        "(com\\.[A-Za-z0-9_.]+)"
+    );
+
+    private static final Set<String> IGNORED_DIRS = new HashSet<>();
+    static {
+        Collections.addAll(
+            IGNORED_DIRS,
+            "build", ".gradle", "node_modules", ".git", "__pycache__", ".cxx", ".idea", "captures"
+        );
+    }
+
+    private static final int MAX_FILE_HASH_ENTRIES = 128;
+    private static final long FILE_HASH_TTL_MS = 5L * 60L * 1000L;
+    private static final long MAX_HASH_BYTES = 4L * 1024L * 1024L;
+
+    private static final class FileHashEntry {
+        final String sha256;
+        final long recordedAt;
+
+        FileHashEntry(String sha256, long recordedAt) {
+            this.sha256 = sha256;
+            this.recordedAt = recordedAt;
+        }
+    }
+
+    private static final LinkedHashMap<String, FileHashEntry> FILE_HASH_CACHE =
+        new LinkedHashMap<String, FileHashEntry>(64, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, FileHashEntry> eldest) {
+                return size() > MAX_FILE_HASH_ENTRIES;
+            }
+        };
+
+    private static volatile String cachedGraphRoot = "";
+    private static volatile long cachedGraphAt = 0L;
+    private static volatile DepGraph cachedGraph = null;
+
+    private static final class DepGraph {
+        final List<String> files = new ArrayList<>();
+        final Map<String, Set<String>> forward = new HashMap<>();
+        final Map<String, Set<String>> reverse = new HashMap<>();
+    }
+
+    private CodebaseIntelligence() {}
+
+    public static String redactSecrets(String text) {
+        if (text == null || text.isEmpty()) return text == null ? "" : text;
+        if (text.length() > 300_000) {
+            String head = text.substring(0, 300_000);
+            return SECRET_PATTERN.matcher(head).replaceAll("[redacted]") + text.substring(300_000);
+        }
+        return SECRET_PATTERN.matcher(text).replaceAll("[redacted]");
+    }
+
+    public static boolean isSensitivePath(String pathOrName) {
+        if (pathOrName == null || pathOrName.trim().isEmpty()) return false;
+        String norm = pathOrName.trim().replace('\\', '/');
+        return SENSITIVE_FILE_PATTERN.matcher(norm).find();
+    }
+
+    public static boolean isIgnoredDir(String dirName) {
+        if (dirName == null) return false;
+        return dirName.startsWith(".") || IGNORED_DIRS.contains(dirName);
+    }
+
+    public static String computeFileSha256(File f) {
+        if (f == null || !f.exists() || !f.isFile() || f.length() > MAX_HASH_BYTES) return "";
+        try {
+            MessageDigest md = MessageDigest.getInstance("SHA-256");
+            byte[] buf = new byte[8192];
+            try (FileInputStream fis = new FileInputStream(f)) {
+                int n;
+                while ((n = fis.read(buf)) != -1) {
+                    md.update(buf, 0, n);
+                }
+            }
+            byte[] digest = md.digest();
+            StringBuilder hex = new StringBuilder(digest.length * 2);
+            for (byte b : digest) {
+                hex.append(Character.forDigit((b >> 4) & 0xF, 16));
+                hex.append(Character.forDigit(b & 0xF, 16));
+            }
+            return hex.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    public static synchronized String checkOrRecordRead(File f, int startLine, int endLine) {
+        if (f == null || !f.isFile()) return null;
+        String sha = computeFileSha256(f);
+        if (sha.isEmpty()) return null;
+        String key = f.getAbsolutePath() + ":" + startLine + "-" + endLine;
+        long now = System.currentTimeMillis();
+        FileHashEntry existing = FILE_HASH_CACHE.get(key);
+        if (existing != null && sha.equals(existing.sha256) && (now - existing.recordedAt) < FILE_HASH_TTL_MS) {
+            return "[CACHE_UNCHANGED] File '" + f.getName() + "' baris " + startLine + "-" + endLine
+                + " (sha256:" + sha.substring(0, 8) + ") tidak berubah sejak pembacaan terakhir. Gunakan isi yang sudah kamu miliki atau langsung patch.";
+        }
+        FILE_HASH_CACHE.put(key, new FileHashEntry(sha, now));
+        return null;
+    }
+
+    public static synchronized void invalidateFileHash(File f) {
+        if (f == null) return;
+        String prefix = f.getAbsolutePath() + ":";
+        Iterator<String> it = FILE_HASH_CACHE.keySet().iterator();
+        while (it.hasNext()) {
+            if (it.next().startsWith(prefix)) {
+                it.remove();
+            }
+        }
+        cachedGraphAt = 0L;
+    }
+
+    public static double similarityScore(String a, String b) {
+        if (a == null || b == null) return 0.0;
+        String na = a.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", " ").replaceAll("\\s+", " ").trim();
+        String nb = b.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9\\s]", " ").replaceAll("\\s+", " ").trim();
+        if (na.isEmpty() || nb.isEmpty()) return 0.0;
+        if (na.equals(nb)) return 1.0;
+        Set<String> sa = buildShingles(na);
+        Set<String> sb = buildShingles(nb);
+        if (sa.isEmpty() || sb.isEmpty()) return 0.0;
+        int inter = 0;
+        for (String s : sa) {
+            if (sb.contains(s)) inter++;
+        }
+        int union = sa.size() + sb.size() - inter;
+        return union <= 0 ? 0.0 : ((double) inter / (double) union);
+    }
+
+    private static Set<String> buildShingles(String norm) {
+        Set<String> set = new HashSet<>();
+        String[] words = norm.split(" ");
+        for (String w : words) {
+            if (w.length() >= 3) set.add("w:" + w);
+        }
+        String compact = norm.replace(" ", "");
+        if (compact.length() <= 3) {
+            set.add("g:" + compact);
+        } else {
+            for (int i = 0; i <= compact.length() - 3; i++) {
+                set.add("g:" + compact.substring(i, i + 3));
+            }
+        }
+        return set;
+    }
+
+    private static DepGraph getOrBuildGraph(File root) {
+        if (root == null || !root.isDirectory()) return new DepGraph();
+        String rootKey = root.getAbsolutePath();
+        long now = System.currentTimeMillis();
+        if (rootKey.equals(cachedGraphRoot) && cachedGraph != null && (now - cachedGraphAt) < 20_000L) {
+            return cachedGraph;
+        }
+        DepGraph g = new DepGraph();
+        List<File> sourceFiles = new ArrayList<>();
+        collectGraphFiles(root, sourceFiles, 160);
+        String base = root.getAbsolutePath();
+        Map<String, String> stemToRel = new HashMap<>();
+        Map<String, String> fqcnToRel = new HashMap<>();
+        Map<String, String> fileToRel = new HashMap<>();
+
+        for (File f : sourceFiles) {
+            String rel = toRelative(base, f);
+            g.files.add(rel);
+            g.forward.put(rel, new LinkedHashSet<>());
+            g.reverse.put(rel, new LinkedHashSet<>());
+            fileToRel.put(rel, rel);
+            String name = f.getName();
+            int dot = name.lastIndexOf('.');
+            String stem = dot > 0 ? name.substring(0, dot) : name;
+            stemToRel.putIfAbsent(stem, rel);
+            if (name.endsWith(".java") || name.endsWith(".kt")) {
+                int idx = rel.indexOf("com/");
+                if (idx >= 0) {
+                    String fq = rel.substring(idx).replace('/', '.');
+                    if (fq.endsWith(".java")) fq = fq.substring(0, fq.length() - 5);
+                    else if (fq.endsWith(".kt")) fq = fq.substring(0, fq.length() - 3);
+                    fqcnToRel.put(fq, rel);
+                }
+            }
+        }
+
+        for (File f : sourceFiles) {
+            String srcRel = toRelative(base, f);
+            Set<String> targets = extractImportTargets(f, stemToRel, fqcnToRel);
+            for (String tgtRel : targets) {
+                if (!tgtRel.equals(srcRel) && fileToRel.containsKey(tgtRel)) {
+                    g.forward.get(srcRel).add(tgtRel);
+                    g.reverse.get(tgtRel).add(srcRel);
+                }
+            }
+        }
+
+        cachedGraphRoot = rootKey;
+        cachedGraph = g;
+        cachedGraphAt = now;
+        return g;
+    }
+
+    private static void collectGraphFiles(File dir, List<File> out, int limit) {
+        if (out.size() >= limit) return;
+        File[] list = dir.listFiles();
+        if (list == null) return;
+        for (File f : list) {
+            if (out.size() >= limit) break;
+            String n = f.getName();
+            if (f.isDirectory()) {
+                if (!isIgnoredDir(n)) collectGraphFiles(f, out, limit);
+            } else if (f.isFile() && f.length() <= 256 * 1024L && !isSensitivePath(f.getAbsolutePath())) {
+                String low = n.toLowerCase(Locale.US);
+                if (low.endsWith(".java") || low.endsWith(".kt") || low.endsWith(".py")
+                    || low.endsWith(".js") || low.endsWith(".ts") || low.endsWith(".xml")) {
+                    out.add(f);
+                }
+            }
+        }
+    }
+
+    private static String toRelative(String basePath, File f) {
+        String abs = f.getAbsolutePath();
+        if (abs.startsWith(basePath)) {
+            String r = abs.substring(basePath.length());
+            return r.startsWith("/") ? r.substring(1) : r;
+        }
+        return f.getName();
+    }
+
+    private static Set<String> extractImportTargets(
+        File f, Map<String, String> stemToRel, Map<String, String> fqcnToRel
+    ) {
+        Set<String> out = new LinkedHashSet<>();
+        String low = f.getName().toLowerCase(Locale.US);
+        boolean isXml = low.endsWith(".xml");
+        boolean isPy = low.endsWith(".py");
+        boolean isJs = low.endsWith(".js") || low.endsWith(".ts");
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
+            String line;
+            int lineCount = 0;
+            while ((line = br.readLine()) != null && lineCount < 220) {
+                lineCount++;
+                if (isXml) {
+                    Matcher ml = XML_LAYOUT_PATTERN.matcher(line);
+                    while (ml.find()) {
+                        String tgt = stemToRel.get(ml.group(1));
+                        if (tgt != null) out.add(tgt);
+                    }
+                    Matcher mc = XML_CLASS_PATTERN.matcher(line);
+                    while (mc.find()) {
+                        String fq = mc.group(1);
+                        String tgt = fqcnToRel.get(fq);
+                        if (tgt == null) {
+                            int dot = fq.lastIndexOf('.');
+                            if (dot > 0) tgt = stemToRel.get(fq.substring(dot + 1));
+                        }
+                        if (tgt != null) out.add(tgt);
+                    }
+                } else if (isPy) {
+                    Matcher mp = PY_IMPORT_PATTERN.matcher(line);
+                    if (mp.find()) {
+                        String mod = mp.group(1) != null ? mp.group(1) : mp.group(2);
+                        if (mod != null) {
+                            String[] parts = mod.split("\\.");
+                            String tgt = stemToRel.get(parts[parts.length - 1]);
+                            if (tgt != null) out.add(tgt);
+                        }
+                    }
+                } else if (isJs) {
+                    Matcher mj = JS_IMPORT_PATTERN.matcher(line);
+                    if (mj.find()) {
+                        String imp = mj.group(1);
+                        String base = imp.substring(imp.lastIndexOf('/') + 1).replaceAll("\\.(js|ts|jsx|tsx)$", "");
+                        String tgt = stemToRel.get(base);
+                        if (tgt != null) out.add(tgt);
+                    }
+                } else {
+                    Matcher m = JAVA_IMPORT_PATTERN.matcher(line);
+                    if (m.find()) {
+                        String fq = m.group(1);
+                        String tgt = fqcnToRel.get(fq);
+                        if (tgt == null) {
+                            int dot = fq.lastIndexOf('.');
+                            if (dot > 0) tgt = stemToRel.get(fq.substring(dot + 1));
+                        }
+                        if (tgt != null) out.add(tgt);
+                    }
+                    Matcher ml = XML_LAYOUT_PATTERN.matcher(line);
+                    while (ml.find()) {
+                        String tgt = stemToRel.get(ml.group(1));
+                        if (tgt != null) out.add(tgt);
+                    }
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    public static String getCentralHubsSummary(File root, int topN) {
+        DepGraph g = getOrBuildGraph(root);
+        if (g.files.isEmpty()) return "Belum ada file kode yang terindeks.";
+        List<Map.Entry<String, Set<String>>> ranked = new ArrayList<>(g.reverse.entrySet());
+        ranked.sort(new Comparator<Map.Entry<String, Set<String>>>() {
+            @Override
+            public int compare(Map.Entry<String, Set<String>> a, Map.Entry<String, Set<String>> b) {
+                return Integer.compare(b.getValue().size(), a.getValue().size());
+            }
+        });
+        StringBuilder sb = new StringBuilder();
+        sb.append("[HUB DEPENDENSI SENTRAL] (").append(g.files.size()).append(" file terindeks):\n");
+        int shown = 0;
+        for (Map.Entry<String, Set<String>> e : ranked) {
+            if (e.getValue().isEmpty() || shown >= topN) break;
+            int outDeg = g.forward.containsKey(e.getKey()) ? g.forward.get(e.getKey()).size() : 0;
+            sb.append("- ").append(e.getKey())
+              .append(" (dipakai ").append(e.getValue().size()).append(" file, impor ").append(outDeg).append(")\n");
+            shown++;
+        }
+        if (shown == 0) {
+            sb.append("- Belum ada relasi import lintas file.\n");
+        }
+        List<String> cycles = new ArrayList<>();
+        Set<String> seenPairs = new HashSet<>();
+        for (Map.Entry<String, Set<String>> e : g.forward.entrySet()) {
+            String u = e.getKey();
+            for (String v : e.getValue()) {
+                Set<String> back = g.forward.get(v);
+                if (back != null && back.contains(u)) {
+                    String pair = u.compareTo(v) < 0 ? (u + " <-> " + v) : (v + " <-> " + u);
+                    if (seenPairs.add(pair)) cycles.add(pair);
+                }
+            }
+        }
+        if (!cycles.isEmpty()) {
+            sb.append("[IMPORT CYCLES]:\n");
+            for (int i = 0; i < Math.min(5, cycles.size()); i++) {
+                sb.append("- ").append(cycles.get(i)).append("\n");
+            }
+        }
+        return sb.toString().trim();
+    }
+
+    public static String findDependentFiles(File root, String targetQuery, int maxDepth) {
+        if (targetQuery == null || targetQuery.trim().isEmpty()) {
+            return "Format: dep_impact <nama_file_atau_class>";
+        }
+        DepGraph g = getOrBuildGraph(root);
+        if (g.files.isEmpty()) return "Belum ada file kode yang terindeks di sandbox.";
+        String q = targetQuery.trim().toLowerCase(Locale.US);
+        List<String> seeds = new ArrayList<>();
+        for (String f : g.files) {
+            String low = f.toLowerCase(Locale.US);
+            String base = new File(f).getName().toLowerCase(Locale.US);
+            if (low.equals(q) || base.equals(q) || base.startsWith(q + ".")) {
+                seeds.add(f);
+            }
+        }
+        if (seeds.isEmpty()) {
+            for (String f : g.files) {
+                if (f.toLowerCase(Locale.US).contains(q)) {
+                    seeds.add(f);
+                }
+            }
+        }
+        if (seeds.isEmpty()) {
+            return "Target '" + targetQuery.trim() + "' tidak ditemukan dalam indeks dependensi.";
+        }
+        int depthCap = Math.max(1, Math.min(maxDepth, 4));
+        Map<String, Integer> dist = new LinkedHashMap<>();
+        ArrayDeque<String> queue = new ArrayDeque<>();
+        for (String s : seeds) {
+            dist.put(s, 0);
+            queue.add(s);
+        }
+        while (!queue.isEmpty()) {
+            String cur = queue.poll();
+            int d = dist.get(cur);
+            if (d >= depthCap) continue;
+            Set<String> deps = g.reverse.get(cur);
+            if (deps == null) continue;
+            for (String nxt : deps) {
+                if (!dist.containsKey(nxt)) {
+                    dist.put(nxt, d + 1);
+                    queue.add(nxt);
+                }
+            }
+        }
+        StringBuilder sb = new StringBuilder();
+        sb.append("[DAMPAK DEPENDENSI] Target: ").append(String.join(", ", seeds)).append("\n");
+        int hitCount = 0;
+        for (Map.Entry<String, Integer> e : dist.entrySet()) {
+            if (e.getValue() == 0) continue;
+            sb.append("  [hop ").append(e.getValue()).append("] ").append(e.getKey()).append("\n");
+            hitCount++;
+            if (hitCount >= 35) {
+                sb.append("  ... (dan file terdampak lainnya)\n");
+                break;
+            }
+        }
+        if (hitCount == 0) {
+            sb.append("  Tidak ada file dependen lain yang terdeteksi (aman untuk diubah lokal).\n");
+        }
+        return sb.toString().trim();
+    }
+}

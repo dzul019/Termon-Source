@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="white">#FFFFFF</color>
+    <color name="bg">#F5F4F0</color>
+    <color name="card">#FFFFFF</color>
+    <color name="card2">#ECEAE4</color>
+    <color name="stroke">#DFDDD4</color>
+    <color name="accent">#111113</color>
+    <color name="on_accent">#FAFAFA</color>
+    <color name="accent_glow">#14111113</color>
+    <color name="text">#111113</color>
+    <color name="text_secondary">#575652</color>
+    <color name="text_tertiary">#63615B</color>
+    <color name="red">#B91C1C</color>
+    <color name="orange">#B45309</color>
+    <color name="yellow">#854D0E</color>
+    <color name="blue">#0369A1</color>
+    <color name="outline">#D6D3C9</color>
+    <color name="ic_launcher_background">#FF09090B</color>
+    <color name="gradient_start">#111113</color>
+    <color name="gradient_end">#27272A</color>
+    <color name="splash_bg">#09090B</color>
+    <color name="splash_text_primary">#F8FAFC</color>
+    <color name="splash_divider">#334155</color>
+    <color name="splash_text_secondary">#94A3B8</color>
+    <color name="splash_text_muted">#7C8B9E</color>
+    <color name="scrim_dark">#66000000</color>
+    <color name="scrim_subtle">#1A000000</color>
+</resources>
