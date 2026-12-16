@@ -1,6 +1,7 @@
 <div align="center">
   <img src="assets/termon-logo.png" alt="Logo Termon" width="116" height="116" />
   <h1>Termon Source</h1>
+    <img src="https://img.shields.io/badge/Status-Active%20Revival-f59e0b?style=flat-square" alt="Status Pengembangan" />
   <p><strong>Kode sumber lengkap Termon: utilitas performa Android, Game Space, keamanan perangkat, dan AI Agent lokal berbasis BYOK.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/Android-8.0%2B-18181b?style=flat-square" alt="Android 8+" />
@@ -9,6 +10,9 @@
     <a href="https://sociabuzz.com/dzul019/tribe"><img src="https://img.shields.io/badge/Dukung%20via-SociaBuzz%20(QRIS%20%26%20Global)-16a34a?style=flat-square" alt="Dukung Termon" /></a>
   </p>
 </div>
+
+> [!NOTE]
+> **Status Pengembangan:** Proyek ini sempat ditinggalkan selama **8 bulan** dan baru kembali dikerjakan secara aktif dalam **6 bulan** terakhir. Meskipun sudah melalui berbagai tahap audit dan perbaikan, kemungkinan masih terdapat bug di beberapa perangkat atau skenario tertentu. Jika menemukan masalah, silakan laporkan lewat tab **Issues**.
 
 Repositori ini berisi seluruh kode sumber aplikasi Android **Termon** (`com.ilmi.termon`) yang dibangun dengan Java/XML, AIDL Shizuku, dan modul native C/C++ (JNI/NDK). Arsitektur dirancang ringan agar tetap stabil di perangkat RAM 3 GB sekaligus skalabel untuk perangkat Non-Root, Shizuku, dan Root.
 
