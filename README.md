@@ -1,16 +1,39 @@
 <div align="center">
   <img src="assets/termon-logo.png" alt="Logo Termon" width="116" height="116" />
-  <h1>Termon</h1>
+  <h1>Termon Source</h1>
   <p><strong>Kode sumber lengkap Termon: utilitas performa Android, Game Space, keamanan perangkat, dan AI Agent lokal berbasis BYOK.</strong></p>
   <p>
     <img src="https://img.shields.io/badge/Android-8.0%2B-18181b?style=flat-square" alt="Android 8+" />
     <img src="https://img.shields.io/badge/Java%20%2B%20C%2FC%2B%2B%20NDK-r23-18181b?style=flat-square" alt="Java NDK" />
-    <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square" alt="MIT License" /></a> <a href="https://github.com/dzul019/termon-android/releases/latest"><img src="https://img.shields.io/badge/Download-APK%20v1.0.0-2563eb?style=flat-square" alt="Download APK" />
+    <img src="https://img.shields.io/badge/License-MIT-0ea5e9?style=flat-square" alt="MIT License" />
     <a href="https://sociabuzz.com/dzul019/tribe"><img src="https://img.shields.io/badge/Dukung%20via-SociaBuzz%20(QRIS%20%26%20Global)-16a34a?style=flat-square" alt="Dukung Termon" /></a>
   </p>
 </div>
 
 Repositori ini berisi seluruh kode sumber aplikasi Android **Termon** (`com.ilmi.termon`) yang dibangun dengan Java/XML, AIDL Shizuku, dan modul native C/C++ (JNI/NDK). Arsitektur dirancang ringan agar tetap stabil di perangkat RAM 3 GB sekaligus skalabel untuk perangkat Non-Root, Shizuku, dan Root.
+
+## Model Keamanan & Privasi
+
+- **100% lokal tanpa backend server developer**: Tidak ada server perantara, akun pengguna, analitik, atau telemetri yang dikirim ke pihak pengembang.
+- **Penyimpanan kredensial terenkripsi**: API key dan token disimpan secara lokal dengan enkripsi berbasis Android Keystore melalui `SecurePrefs`.
+- **Traffic jaringan keluar yang transparan**: Koneksi keluar hanya terjadi ke endpoint BYOK (Bring Your Own Key) yang dikonfigurasi sendiri oleh pengguna, ditambah layanan Edge TTS (hanya jika narasi suara diaktifkan) dan GitHub API (hanya saat pengguna memakai tool `gh_pull` atau `gh_push`).
+
+## Transparansi Izin & Mode Akses
+
+Seluruh izin di bawah ini sesuai dengan deklarasi aktual di `app/src/main/AndroidManifest.xml`. Izin SMS seperti `READ_SMS` atau `SEND_SMS` **tidak dideklarasikan** di manifest. Semua izin sensitif dan mode akses tingkat lanjut (Accessibility, Notification Listener, MediaProjection, Overlay, Shizuku, dan Root) bersifat **100% opt-in dan nonaktif secara default**.
+
+| Izin / Layanan | Fungsi | Status Default |
+| --- | --- | --- |
+| `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE`, `CHANGE_WIFI_STATE` | Komunikasi ke endpoint AI BYOK pengguna, Edge TTS (opsional), GitHub API (`gh_pull`/`gh_push`), dan status/pengaturan Wi-Fi lokal | Aktif saat fitur jaringan dipakai |
+| `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE`, `WAKE_LOCK`, `RECEIVE_BOOT_COMPLETED`, `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`, `POST_NOTIFICATIONS` | Layanan pemantauan suhu/performa latar belakang, pemulihan layanan saat boot, dan notifikasi status | Opt-in sesuai layanan yang diaktifkan |
+| `SYSTEM_ALERT_WINDOW` | Overlay HUD real-time (FPS/suhu/RAM) dan sidebar Game Space | Opt-in (nonaktif secara default) |
+| `PACKAGE_USAGE_STATS` | Deteksi aplikasi/game aktif untuk menerapkan profil performa otomatis | Opt-in (nonaktif secara default) |
+| `WRITE_SETTINGS`, `ACCESS_NOTIFICATION_POLICY`, `MODIFY_AUDIO_SETTINGS`, `VIBRATE`, `SET_ALARM` | Pengaturan kecerahan, mode DND, audio EQ Game Space, umpan balik haptik, dan pengingat | Opt-in untuk izin sistem khusus |
+| `RECORD_AUDIO`, `FOREGROUND_SERVICE_MICROPHONE` | Input suara/voice note AI dan audio saat perekaman layar | Opt-in saat fitur suara/rekam dipakai |
+| `FOREGROUND_SERVICE_MEDIA_PROJECTION` | Perekaman layar dan tangkapan layar untuk Vision AI | Opt-in per sesi via dialog sistem |
+| `BIND_ACCESSIBILITY_SERVICE` (`TermonAccessibilityService`) | Membaca struktur UI dan menjalankan aksi layar untuk AI Agent | Opt-in (nonaktif secara default) |
+| `BIND_NOTIFICATION_LISTENER_SERVICE` (`TermonNotificationListener`) | Membaca notifikasi masuk untuk konteks dan ringkasan AI | Opt-in (nonaktif secara default) |
+| Shizuku (`ShizukuProvider`) & Root (`su`) | Mode akses lanjutan untuk jendela melayang VirtualDisplay, kontrol governor/thermal, dan bypass charging | Opt-in (nonaktif secara default; mode Non-Root tetap berjalan penuh) |
 
 ## Peta Modul & Fungsi File
 
@@ -73,9 +96,33 @@ Repositori ini berisi seluruh kode sumber aplikasi Android **Termon** (`com.ilmi
 ### 8. Native C/C++ & AIDL (`app/src/main/native` & `app/src/main/aidl`)
 - `native-lib.cpp` & `CMakeLists.txt`: Titik masuk JNI dan konfigurasi kompilasi CMake untuk ABI `arm64-v8a` dan `armeabi-v7a`.
 - `root/`: `thermal_native.cpp`, `gpu_native.cpp`, `sysman.cpp`, `sysman_extended.cpp`, `sysopt.cpp`, `process_profiler.cpp`, `shell_bridge.cpp`, `agent_bridge.cpp`, `uinput_engine.cpp`, `security_scanner.cpp`, `encrypt.cpp`, `root_daemon.cpp`.
-- `anti/`: `anti_debug.cpp`, `anti_frida.cpp`, `anti_hook.cpp`, `anti_ptrace.cpp`, `integrity.cpp`, `self_destruct.cpp`.
+- `anti/`: `integrity.cpp` (pemeriksaan integritas lokal opsional untuk APK dan pustaka native; stub anti-debug, anti-Frida, anti-hook, anti-ptrace, dan self-destruct telah dihapus sepenuhnya demi auditabilitas open-source).
 - `daemon/thermald_daemon.c`: Daemon pemantau suhu ringan berbasis C.
 - `aidl/`: Kontrak IPC `IShellUserService` untuk integrasi Shizuku tanpa root.
+
+## Catatan Rilis v1.0.1
+
+- **Resolusi Per-Game Anti-Gagal (Android 12-16 & ROM OEM)**: Perbaikan jalur `ShizukuBridge` (`device_config` + `cmd game` multi-fallback + `am force-stop` saat skala berubah) serta penghapusan false-positive `dumpsys game` global agar pengaturan resolusi game berjalan konsisten di Infinix XOS dan ROM OEM lainnya.
+- **Anti-Spam Pop-Up Game Saat Bermain**: Filter overlay transien OEM/sistem, perlindungan sesi saat sidebar atau aplikasi mengambang dibuka, serta cooldown banner peluncuran game agar notifikasi resolusi/mode game tidak muncul berulang di tengah pertandingan.
+- **Sidebar Game Mepet Tepi & Proporsional**: Penyesuaian window edge-to-edge (`FLAG_LAYOUT_NO_LIMITS` + `setFitInsetsTypes(0)`), kompensasi punch-hole pada padding dalam, lebar adaptif terhadap dimensi layar nyata agar header `TERMON` dan label aksi tidak terpotong, serta sinkronisasi otomatis saat rotasi layar.
+- **Grafik Tren Suhu Dual CPU/GPU**: Pemisahan seri CPU dan GPU tanpa fallback baterai, touch-scrub riwayat 12 jam, dan garis baseline instan sejak sampel pertama.
+- **Keamanan & Transparansi Build**: Penghapusan stub native `anti/` yang tidak terpakai dan publikasi otomatis checksum `SHA-256` pada setiap rilis GitHub Actions.
+
+## Instalasi & Verifikasi APK
+
+1. **Verifikasi Checksum SHA-256**: Unduh `Termon-v1.0.1-release.apk` beserta file `Termon-v1.0.1-release.apk.sha256` dari GitHub Releases, lalu cocokan nilai hash-nya dengan output log build publik pada tab **GitHub Actions**:
+
+```bash
+sha256sum -c Termon-v1.0.1-release.apk.sha256
+```
+
+2. **Instalasi Bersih**: Pasang APK melalui **ADB**, installer standar Android, atau Shizuku:
+
+```bash
+adb install Termon-v1.0.1-release.apk
+```
+
+3. **Build Sendiri dari Source**: Untuk kontrol penuh atas biner yang terpasang, kompilasi langsung dari kode sumber di repositori ini menggunakan instruksi di bawah.
 
 ## Build dari Source
 
@@ -86,7 +133,7 @@ chmod +x gradlew
 ./gradlew assembleRelease --no-daemon --stacktrace
 ```
 
-GitHub Actions (`.github/workflows/build.yml`) juga sudah dikonfigurasi otomatis untuk mem-build APK Release siap install dan menerbitkannya langsung ke tab **Releases** pada setiap push ke branch `main`.
+GitHub Actions (`.github/workflows/build.yml`) juga sudah dikonfigurasi otomatis untuk mem-build APK Release siap install beserta checksum `SHA-256` pada setiap push ke branch `main`.
 
 ## Dukungan & Donasi
 
