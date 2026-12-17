@@ -4,6 +4,8 @@ import android.content.Intent;
 import android.os.Bundle;
 import android.view.MenuItem;
 import android.view.View;
+import android.view.animation.PathInterpolator;
+import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.graphics.Insets;
@@ -24,6 +26,7 @@ import com.ilmi.termon.utils.PermissionHelper;
 public class DashboardActivity extends AppCompatActivity {
     private static final String[] TAB_TITLES = {"Beranda", "Performa"};
     private static final int[] TAB_NAV_IDS = {R.id.nav_dashboard, R.id.nav_gaming};
+    private static final PathInterpolator TITLE_EASE_OUT = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
 
     private MaterialToolbar toolbar;
     private ViewPager2 viewPager;
@@ -74,27 +77,19 @@ public class DashboardActivity extends AppCompatActivity {
             viewPager.getChildAt(0).setOverScrollMode(View.OVER_SCROLL_NEVER);
         }
         viewPager.setPageTransformer((page, position) -> {
-            float absPos = Math.abs(position);
-            if (absPos >= 1f) {
-                page.setAlpha(0f);
-                page.setScaleX(0.96f);
-                page.setScaleY(0.96f);
-                page.setTranslationX(0f);
-            } else {
-                float ease = absPos * absPos;
-                float scale = 1f - (ease * 0.04f);
-                page.setScaleX(scale);
-                page.setScaleY(scale);
-                page.setAlpha(1f - (ease * 0.28f));
-                page.setTranslationX(-position * page.getWidth() * 0.06f);
-            }
+            float absPos = Math.min(1f, Math.abs(position));
+            float ease = absPos * absPos;
+            float scale = 1f - (ease * 0.025f);
+            page.setAlpha(1f);
+            page.setScaleX(scale);
+            page.setScaleY(scale);
+            page.setTranslationX(absPos >= 1f ? 0f : -position * page.getWidth() * 0.04f);
         });
 
         viewPager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
             @Override
             public void onPageSelected(int position) {
                 if (position < 0 || position > 1) return;
-                boolean changed = currentTab != position;
                 currentTab = position;
                 animateToolbarTitle(TAB_TITLES[position]);
                 if (bottomNav != null && bottomNav.getSelectedItemId() != TAB_NAV_IDS[position]) {
@@ -104,17 +99,6 @@ public class DashboardActivity extends AppCompatActivity {
                     View navItemView = findViewById(TAB_NAV_IDS[position]);
                     if (navItemView != null) AnimationHelper.popView(navItemView);
                 }
-                if (changed) {
-                    Fragment f = getSupportFragmentManager().findFragmentByTag("f" + position);
-                    if (f != null && f.getView() != null) {
-                        View content = f.getView().findViewById(
-                            position == 0 ? R.id.dashboard_content : R.id.gamingRootContainer
-                        );
-                        if (content instanceof android.view.ViewGroup && content.getVisibility() == View.VISIBLE) {
-                            AnimationHelper.reAnimateVisibleTab((android.view.ViewGroup) content);
-                        }
-                    }
-                }
             }
         });
 
@@ -122,26 +106,38 @@ public class DashboardActivity extends AppCompatActivity {
         bottomNav.setSelectedItemId(R.id.nav_dashboard);
     }
 
+    private TextView findToolbarTitleView() {
+        if (toolbar == null) return null;
+        CharSequence title = toolbar.getTitle();
+        TextView fallback = null;
+        for (int i = 0; i < toolbar.getChildCount(); i++) {
+            View child = toolbar.getChildAt(i);
+            if (child instanceof TextView) {
+                TextView tv = (TextView) child;
+                if (title != null && title.equals(tv.getText())) return tv;
+                if (fallback == null) fallback = tv;
+            }
+        }
+        return fallback;
+    }
+
     private void animateToolbarTitle(String newTitle) {
         if (toolbar == null) return;
         CharSequence cur = toolbar.getTitle();
         if (cur != null && cur.toString().equals(newTitle)) return;
-        if (!AnimationHelper.animationsEnabled()) {
-            toolbar.setTitle(newTitle);
-            return;
-        }
-        float dy = 5f * getResources().getDisplayMetrics().density;
-        toolbar.animate().cancel();
-        toolbar.animate()
-            .alpha(0.25f)
-            .translationY(-dy)
-            .setDuration(85L)
-            .withEndAction(() -> {
-                if (isFinishing() || isDestroyed() || toolbar == null) return;
-                toolbar.setTitle(newTitle);
-                toolbar.setTranslationY(dy);
-                toolbar.animate().alpha(1f).translationY(0f).setDuration(165L).start();
-            })
+        toolbar.setTitle(newTitle);
+        if (!AnimationHelper.animationsEnabled()) return;
+        TextView titleView = findToolbarTitleView();
+        if (titleView == null) return;
+        float dy = 4f * getResources().getDisplayMetrics().density;
+        titleView.animate().cancel();
+        titleView.setAlpha(0.35f);
+        titleView.setTranslationY(dy);
+        titleView.animate()
+            .alpha(1f)
+            .translationY(0f)
+            .setDuration(160L)
+            .setInterpolator(TITLE_EASE_OUT)
             .start();
     }
 

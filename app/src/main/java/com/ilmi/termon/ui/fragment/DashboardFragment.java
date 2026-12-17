@@ -1,84 +1,70 @@
 package com.ilmi.termon.ui.fragment;
 
-import android.animation.AnimatorSet;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.res.ColorStateList;
 import android.graphics.drawable.GradientDrawable;
-import android.content.IntentFilter;
-import android.content.SharedPreferences;
-import android.net.Uri;
 import android.os.BatteryManager;
 import android.os.Build;
-import android.os.Environment;
-import android.os.StatFs;
-import android.os.SystemClock;
-import android.widget.ProgressBar;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.Looper;
-import android.provider.Settings;
+import android.os.StatFs;
+import android.os.SystemClock;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.widget.ProgressBar;
 import android.widget.TextView;
-import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
-import com.google.android.material.button.MaterialButton;
-import com.google.android.material.switchmaterial.SwitchMaterial;
 import com.ilmi.termon.NativeBridge;
 import com.ilmi.termon.R;
-import com.ilmi.termon.agent.AgentBrain;
-import com.ilmi.termon.agent.UserActionTracker;
 import com.ilmi.termon.config.ProfileState;
+import com.ilmi.termon.core.AntiFpsDropEngine;
 import com.ilmi.termon.core.BatteryDrainTracker;
 import com.ilmi.termon.core.ChargingManager;
-import com.ilmi.termon.core.GPUManager;
-import com.ilmi.termon.core.GovernorEngine;
-import com.ilmi.termon.core.StealthAdBlocker;
-import com.ilmi.termon.core.AntiFpsDropEngine;
+import com.ilmi.termon.core.RootHandler;
+import com.ilmi.termon.core.ShizukuBridge;
+import com.ilmi.termon.core.ThermalHistoryStore;
 import com.ilmi.termon.core.ThermalMap;
-import com.ilmi.termon.monitor.FloatingMonitorService;
-import com.ilmi.termon.security.SecurityScanner;
-import com.ilmi.termon.ui.AgentActivity;
 import com.ilmi.termon.ui.AnimationHelper;
-import com.ilmi.termon.ui.StatsActivity;
 import com.ilmi.termon.ui.widget.CircularGauge;
 import com.ilmi.termon.ui.widget.TemperatureGraph;
 import com.ilmi.termon.utils.HapticFeedback;
 import com.ilmi.termon.utils.SmartNotifications;
 import java.io.BufferedReader;
 import java.io.FileReader;
+import java.util.List;
 
 public class DashboardFragment extends Fragment {
+    private static final long HISTORY_WINDOW_MS = 12L * 3600L * 1000L;
+    private static final long MIN_SKELETON_MS = 240L;
+
     private CircularGauge gaugeCpu, gaugeGpu, gaugeBattery;
     private TemperatureGraph tempGraph;
     private android.widget.ImageView ivGpuTileIcon;
-    private TextView gpuFreq, tvGpuTileLabel, cpuFreq, cpuSub, gpuSub, batteryLevel, batterySub, tvBatEstimate, tvBatDetail, tvBatHealthBadge, tvBatSpeed, tvSysMeta, tvStoragePct, tvStorageDetail;
+    private TextView gpuFreq, tvGpuTileLabel, cpuFreq, cpuSub, gpuSub, batteryLevel, batterySub, tvBatEstimate, tvBatDetail, tvBatHealthBadge, tvBatSpeed, tvSysMeta, tvStoragePct, tvStorageDetail, tvGraphTitle;
     private ProgressBar pbBatLevel, pbStorage;
-    private TextView tvCurrentMode, tvStatus, tvFrozenCount;
-    private View statusDot, modeIndicator, skeletonContainer, dashboardContent;
-    private AnimatorSet statusDotPulse;
-    private SwitchMaterial switchMonitor;
-    private MaterialButton btnPerformance, btnBalanced, btnCool;
-    private String currentMode = "balanced";
+    private View skeletonContainer, dashboardContent;
     private boolean firstLoadDone = false;
-    private boolean bindingSwitches = false;
+    private boolean hasCachedData = false;
+    private long skeletonShownAtMs = 0L;
     private double emaCurrentMa = 0.0;
     private double emaEstMins = -1.0;
     private int displayedEstMins = -1;
     private long lastEstUpdateMs = 0L;
     private Boolean lastChargingState = null;
-    private long viewCreatedMs = 0L;
     private com.google.android.material.bottomsheet.BottomSheetDialog activeInfoSheet;
     private int lastBatPct = -1;
     private int lastBatTemp = 0;
     private int lastBatVoltMv = 0;
-    private int lastBatCurMa = 0;
+    private int lastBatSignedCurMa = 0;
     private double lastBatWatts = 0.0;
     private boolean lastBatCharging = false;
     private String lastBatPlug = "Baterai";
@@ -94,13 +80,10 @@ public class DashboardFragment extends Fragment {
     private String lastUpStr = "--";
     private static final IntentFilter BATTERY_FILTER = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private Runnable pendingReveal;
+    private Runnable pendingGraphReveal;
+    private Runnable pendingRevealRunnable;
     private HandlerThread ioThread;
     private Handler ioHandler;
-    private final SharedPreferences.OnSharedPreferenceChangeListener prefListener = (sp, key) -> handler.post(() -> {
-        if (isAdded()) syncFromState();
-    });
-
     private final Runnable updateLoop = new Runnable() {
         @Override
         public void run() {
@@ -119,9 +102,20 @@ public class DashboardFragment extends Fragment {
     public void onViewCreated(@NonNull View view, @Nullable Bundle savedInstanceState) {
         super.onViewCreated(view, savedInstanceState);
 
-        viewCreatedMs = SystemClock.uptimeMillis();
         skeletonContainer = view.findViewById(R.id.skeleton_container);
         dashboardContent = view.findViewById(R.id.dashboard_content);
+        if (hasCachedData) {
+            firstLoadDone = true;
+            if (skeletonContainer != null) skeletonContainer.setVisibility(View.GONE);
+            if (dashboardContent != null) {
+                dashboardContent.setVisibility(View.VISIBLE);
+                dashboardContent.setAlpha(1f);
+            }
+        } else {
+            firstLoadDone = false;
+            skeletonShownAtMs = SystemClock.elapsedRealtime();
+        }
+
         View cardBat = view.findViewById(R.id.card_controls);
         View cardSto = view.findViewById(R.id.card_storage_sys);
         if (cardBat != null) {
@@ -145,6 +139,7 @@ public class DashboardFragment extends Fragment {
         gaugeGpu = view.findViewById(R.id.gauge_gpu);
         gaugeBattery = view.findViewById(R.id.gauge_battery);
         tempGraph = view.findViewById(R.id.temp_graph);
+        tvGraphTitle = view.findViewById(R.id.tv_graph_title);
         gpuFreq = view.findViewById(R.id.gpu_freq);
         cpuFreq = view.findViewById(R.id.cpu_freq);
         cpuSub = view.findViewById(R.id.cpu_sub);
@@ -162,116 +157,85 @@ public class DashboardFragment extends Fragment {
         tvStorageDetail = view.findViewById(R.id.tv_storage_detail);
         pbStorage = view.findViewById(R.id.pb_storage);
         batteryLevel = view.findViewById(R.id.battery_level);
-        tvCurrentMode = view.findViewById(R.id.tv_current_mode);
-        tvStatus = view.findViewById(R.id.tv_status);
-        tvFrozenCount = view.findViewById(R.id.tv_frozen_count);
-        statusDot = view.findViewById(R.id.status_dot);
-        modeIndicator = view.findViewById(R.id.mode_indicator);
-        switchMonitor = view.findViewById(R.id.switchMonitor);
-        btnPerformance = view.findViewById(R.id.btn_performance);
-        btnBalanced = view.findViewById(R.id.btn_balanced);
-        btnCool = view.findViewById(R.id.btn_cool);
 
         gaugeCpu.setLabel("CPU");
         gaugeGpu.setLabel("GPU");
         gaugeBattery.setLabel("BAT");
 
-        syncFromState();
-
-        switchMonitor.setOnCheckedChangeListener((v, checked) -> {
-            if (bindingSwitches) return;
-            HapticFeedback.tap(v);
-            if (getActivity() == null) return;
-            if (checked && !com.ilmi.termon.core.RootHandler.isRooted() && !com.ilmi.termon.core.ShizukuBridge.isReady()) {
-                bindingSwitches = true;
-                switchMonitor.setChecked(false);
-                bindingSwitches = false;
-                Toast.makeText(getActivity(), "Aktifkan Shizuku atau Root untuk pembaca FPS layar asli", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            if (checked && !Settings.canDrawOverlays(getActivity())) {
-                bindingSwitches = true;
-                switchMonitor.setChecked(false);
-                bindingSwitches = false;
-                Toast.makeText(getActivity(), "Aktifkan izin Tampil di atas aplikasi lain dulu", Toast.LENGTH_LONG).show();
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getActivity().getPackageName())));
-                return;
-            }
-            ProfileState.setMonitorOverlayEnabled(getActivity(), checked);
-            Intent svc = new Intent(getActivity(), FloatingMonitorService.class);
-            svc.putExtra(FloatingMonitorService.EXTRA_SHOW_HUD, checked);
-            if (checked || FloatingMonitorService.sidebarRunning) {
-                ContextCompat.startForegroundService(getActivity(), svc);
-            } else {
-                getActivity().stopService(svc);
-            }
-        });
-
-        btnPerformance.setOnClickListener(v -> setMode("performance"));
-        btnBalanced.setOnClickListener(v -> setMode("balanced"));
-        btnCool.setOnClickListener(v -> setMode("cool"));
-
-        AnimationHelper.attachPressScale(btnPerformance);
-        AnimationHelper.attachPressScale(btnBalanced);
-        AnimationHelper.attachPressScale(btnCool);
         AnimationHelper.attachInteractiveTree(view);
-        if (dashboardContent instanceof ViewGroup && dashboardContent.getParent() instanceof View) {
-            AnimationHelper.attachScrollReveal((View) dashboardContent.getParent(), (ViewGroup) dashboardContent);
+        AnimationHelper.attachCardPress(view.findViewById(R.id.card_gauges));
+        AnimationHelper.attachCardPress(view.findViewById(R.id.card_graph));
+        AnimationHelper.attachCardPress(cardBat);
+        AnimationHelper.attachCardPress(cardSto);
+        View scrollView = view.findViewById(R.id.dashboard_scroll);
+        if (scrollView != null && dashboardContent instanceof ViewGroup) {
+            AnimationHelper.attachScrollReveal(scrollView, (ViewGroup) dashboardContent);
         }
         if (ioThread == null) {
             ioThread = new HandlerThread("termon-dash-io");
             ioThread.start();
             ioHandler = new Handler(ioThread.getLooper());
         }
-        handler.postDelayed(updateLoop, 380);
+        seedTemperatureHistory();
+        handler.postDelayed(updateLoop, 60L);
     }
 
-    private void syncFromState() {
+    private void seedTemperatureHistory() {
         Context ctx = getContext();
-        if (ctx == null) return;
-        bindingSwitches = true;
-        boolean canOverlay = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M
-            || android.provider.Settings.canDrawOverlays(ctx);
-        boolean privOk = com.ilmi.termon.core.RootHandler.isRooted()
-            || com.ilmi.termon.core.ShizukuBridge.isReady();
-        boolean hudAllowed = canOverlay && (com.ilmi.termon.monitor.FloatingMonitorService.hudRunning || privOk);
-        boolean hudOn = hudAllowed && ProfileState.isMonitorOverlayEnabled(ctx);
-        if (!hudAllowed && ProfileState.isMonitorOverlayEnabled(ctx)) {
-            ProfileState.setMonitorOverlayEnabled(ctx, false);
-        }
-        if (switchMonitor != null) {
-            switchMonitor.setChecked(hudOn);
-            switchMonitor.setAlpha((canOverlay && privOk) ? 1f : 0.55f);
-        }
-        bindingSwitches = false;
-
-        boolean smartOn = ProfileState.isSmartModeEnabled(ctx);
-        int saved = ProfileState.getMode(ctx);
-        currentMode = saved == ProfileState.MODE_TURBO ? "performance"
-            : saved == ProfileState.MODE_COOL ? "cool" : "balanced";
-        tvCurrentMode.setText(getString(R.string.current_mode, smartOn ? "Smart" : getModeLabel(currentMode)));
-        highlightButton(smartOn ? "smart" : currentMode);
-        updateModeIndicator(smartOn ? "smart" : currentMode);
+        if (ctx == null || ioHandler == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        ioHandler.post(() -> {
+            List<ThermalHistoryStore.Sample> samples = ThermalHistoryStore.loadRecent(appCtx, HISTORY_WINDOW_MS);
+            boolean hasCpu = false;
+            boolean hasGpu = false;
+            float[] rawCpu = new float[samples.size()];
+            float[] rawGpu = new float[samples.size()];
+            long[] rawTs = new long[samples.size()];
+            int count = 0;
+            for (int i = 0; i < samples.size(); i++) {
+                ThermalHistoryStore.Sample s = samples.get(i);
+                if (s.cpuTemp > 0f || s.gpuTemp > 0f) {
+                    rawCpu[count] = s.cpuTemp > 0f ? s.cpuTemp : 0f;
+                    rawGpu[count] = s.gpuTemp > 0f ? s.gpuTemp : 0f;
+                    rawTs[count] = s.timestampMs;
+                    if (s.cpuTemp > 0f) hasCpu = true;
+                    if (s.gpuTemp > 0f) hasGpu = true;
+                    count++;
+                }
+            }
+            final float[] cpuArr = new float[count];
+            final float[] gpuArr = new float[count];
+            final long[] timestamps = new long[count];
+            if (count > 0) {
+                System.arraycopy(rawCpu, 0, cpuArr, 0, count);
+                System.arraycopy(rawGpu, 0, gpuArr, 0, count);
+                System.arraycopy(rawTs, 0, timestamps, 0, count);
+            }
+            final boolean fHasCpu = hasCpu;
+            final boolean fHasGpu = hasGpu;
+            handler.post(() -> {
+                if (!isAdded() || tempGraph == null) return;
+                tempGraph.setDualHistory(cpuArr, gpuArr, timestamps);
+                if (tvGraphTitle != null) {
+                    if (fHasGpu) {
+                        tvGraphTitle.setText("Tren Suhu · CPU & GPU");
+                    } else if (fHasCpu) {
+                        tvGraphTitle.setText("Tren Suhu · CPU");
+                    } else {
+                        tvGraphTitle.setText("Tren Suhu");
+                    }
+                }
+            });
+        });
     }
 
-    @Override
-    public void onStart() {
-        super.onStart();
-        ProfileState.registerListener(getContext(), prefListener);
-    }
-
-    @Override
-    public void onStop() {
-        ProfileState.unregisterListener(getContext(), prefListener);
-        super.onStop();
-    }
 
     @Override
     public void onResume() {
         super.onResume();
-        syncFromState();
+        seedTemperatureHistory();
         handler.removeCallbacks(updateLoop);
-        handler.postDelayed(updateLoop, 380);
+        handler.postDelayed(updateLoop, 60L);
     }
 
     @Override
@@ -281,156 +245,76 @@ public class DashboardFragment extends Fragment {
     }
 
     private void revealContent() {
+        hasCachedData = true;
+        if (firstLoadDone) return;
+        long elapsed = SystemClock.elapsedRealtime() - skeletonShownAtMs;
+        long remaining = MIN_SKELETON_MS - elapsed;
+        if (remaining > 0L) {
+            if (pendingRevealRunnable == null) {
+                pendingRevealRunnable = this::performRevealContent;
+                handler.postDelayed(pendingRevealRunnable, remaining);
+            }
+            return;
+        }
+        performRevealContent();
+    }
+
+    private void performRevealContent() {
+        pendingRevealRunnable = null;
         if (firstLoadDone) return;
         firstLoadDone = true;
-        long elapsed = SystemClock.uptimeMillis() - viewCreatedMs;
-        long wait = Math.max(0L, 520L - elapsed);
-        Runnable doReveal = () -> {
-            if (!isAdded() || skeletonContainer == null || dashboardContent == null) return;
-            if (dashboardContent instanceof ViewGroup) {
-                AnimationHelper.revealFromSkeleton(skeletonContainer, (ViewGroup) dashboardContent);
-            } else {
-                AnimationHelper.crossFade(skeletonContainer, dashboardContent);
-            }
-            if (tempGraph != null) {
+        if (!isAdded() || skeletonContainer == null || dashboardContent == null) return;
+        if (dashboardContent instanceof ViewGroup) {
+            AnimationHelper.revealFromSkeleton(skeletonContainer, (ViewGroup) dashboardContent);
+        } else {
+            AnimationHelper.crossFade(skeletonContainer, dashboardContent);
+        }
+        if (pendingGraphReveal != null) {
+            handler.removeCallbacks(pendingGraphReveal);
+        }
+        pendingGraphReveal = () -> {
+            if (!isAdded() || tempGraph == null) return;
+            if (dashboardContent != null && dashboardContent.getVisibility() == View.VISIBLE) {
                 tempGraph.replayReveal();
             }
         };
-        if (pendingReveal != null) handler.removeCallbacks(pendingReveal);
-        pendingReveal = doReveal;
-        if (wait > 0L) handler.postDelayed(doReveal, wait);
-        else doReveal.run();
+        handler.postDelayed(pendingGraphReveal, 240L);
     }
 
-    private void setMode(String mode) {
-        View v = getView();
-        if (v != null) HapticFeedback.tap(v);
-        if ("performance".equals(mode)) AnimationHelper.popView(btnPerformance);
-        else if ("cool".equals(mode)) AnimationHelper.popView(btnCool);
-        else AnimationHelper.popView(btnBalanced);
-        Context ctx = getContext();
-        currentMode = mode;
-        final int targetMode = "performance".equals(mode) ? ProfileState.MODE_TURBO
-            : "cool".equals(mode) ? ProfileState.MODE_COOL : ProfileState.MODE_BALANCED;
-        if (ctx != null) {
-            ProfileState.setSmartModeEnabled(ctx, false);
-            ProfileState.setMode(ctx, targetMode);
-            ProfileState.syncAllSurfaces(ctx);
-        }
-        final Context appCtx = ctx != null ? ctx.getApplicationContext() : null;
-        Runnable applyTask = () -> {
-            try {
-                if (targetMode == ProfileState.MODE_TURBO) {
-                    GovernorEngine.gaming();
-                    GPUManager.gaming();
-                } else if (targetMode == ProfileState.MODE_COOL) {
-                    GovernorEngine.cool();
-                    GPUManager.cool();
-                } else {
-                    GovernorEngine.balanced();
-                    GPUManager.balanced();
-                }
-            } catch (Throwable ignored) {}
-            if (appCtx != null) ProfileState.syncAllSurfaces(appCtx);
-        };
-        if (ioHandler != null) ioHandler.post(applyTask);
-        else new Thread(applyTask, "termon-mode-apply").start();
-        tvCurrentMode.setText(getString(R.string.current_mode, getModeLabel(mode)));
-        highlightButton(mode);
-        updateModeIndicator(mode);
+
+    private String parseCpuKhzToMhz(String raw) {
+        if (raw == null) return null;
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) return null;
+        try {
+            long khz = Long.parseLong(trimmed.split("\\s+")[0]);
+            if (khz > 0L) {
+                return (khz / 1000L) + " MHz";
+            }
+        } catch (Throwable ignored) {}
+        return null;
     }
 
-    private String getModeLabel(String mode) {
-        switch (mode) {
-            case "performance": return getString(R.string.mode_performance);
-            case "cool": return getString(R.string.mode_cool);
-            default: return getString(R.string.mode_balanced);
-        }
-    }
-
-    private void styleModeBtn(MaterialButton btn, boolean active, int slot) {
-        Context ctx = getContext();
-        if (ctx == null || btn == null) return;
-        btn.setCornerRadius(Math.round(8f * ctx.getResources().getDisplayMetrics().density));
-        btn.setStrokeWidth(0);
-        if (active) {
-            btn.setBackgroundTintList(ColorStateList.valueOf(ProfileState.getModeAccentColor(ctx, slot)));
-            btn.setTextColor(ProfileState.getModeInkColor(ctx, slot));
-        } else {
-            btn.setBackgroundTintList(ContextCompat.getColorStateList(ctx, android.R.color.transparent));
-            btn.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
-        }
-    }
-
-    private void highlightButton(String mode) {
-        styleModeBtn(btnPerformance, "performance".equals(mode), ProfileState.SLOT_TURBO);
-        styleModeBtn(btnBalanced, "balanced".equals(mode), ProfileState.SLOT_BALANCED);
-        styleModeBtn(btnCool, "cool".equals(mode), ProfileState.SLOT_COOL);
-    }
-
-    private void updateModeIndicator(String mode) {
-        Context ctx = getContext();
-        if (modeIndicator == null || ctx == null) return;
-        int slot = "smart".equals(mode) ? ProfileState.SLOT_SMART
-            : ("performance".equals(mode) ? ProfileState.SLOT_TURBO
-            : ("cool".equals(mode) ? ProfileState.SLOT_COOL : ProfileState.SLOT_BALANCED));
-        GradientDrawable dot = new GradientDrawable();
-        dot.setShape(GradientDrawable.OVAL);
-        dot.setColor(ProfileState.getModeAccentColor(ctx, slot));
-        modeIndicator.setBackground(dot);
-    }
-
-    private void updateStatusDot(int temp) {
-        if (statusDot == null) return;
-        int lim = ProfileState.getThermalAlertLimit(getContext());
-        int dotRes;
-        String statusText;
-        if (temp >= lim + 15) {
-            dotRes = R.drawable.status_dot_red;
-            statusText = getString(R.string.hot);
-        } else if (temp >= lim) {
-            dotRes = R.drawable.status_dot_yellow;
-            statusText = getString(R.string.warm);
-        } else {
-            dotRes = R.drawable.status_dot_green;
-            statusText = getString(R.string.temperature_stable);
-        }
-        statusDot.setBackgroundResource(dotRes);
-        if (tvStatus != null) tvStatus.setText(statusText);
-    }
-
-    private String readCpuFreqMhz(Context appCtx) {
+    private String readCpuFreqMhz() {
+        try {
+            int[] khz = AntiFpsDropEngine.readCpuFreqKhz();
+            if (khz != null && khz.length > 0 && khz[0] > 0) {
+                return (khz[0] / 1000) + " MHz";
+            }
+        } catch (Throwable ignored) {}
         try (BufferedReader br = new BufferedReader(new FileReader("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"))) {
-            String line = br.readLine();
-            if (line != null && !line.trim().isEmpty()) {
-                long khz = Long.parseLong(line.trim());
-                return (khz / 1000) + " MHz";
-            }
+            String parsed = parseCpuKhzToMhz(br.readLine());
+            if (parsed != null) return parsed;
         } catch (Exception ignored) {}
-        return appCtx != null ? appCtx.getString(R.string.default_cpu_freq) : "0 MHz";
-    }
-
-    private int readBatteryPercent(Context ctx) {
-        Intent batteryIntent = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if (batteryIntent != null) {
-            int level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-            int scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-            if (level >= 0 && scale > 0) {
-                return (level * 100) / scale;
-            }
+        if (RootHandler.isRooted()) {
+            String parsed = parseCpuKhzToMhz(RootHandler.executeCommand("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"));
+            if (parsed != null) return parsed;
         }
-        return -1;
-    }
-
-    private int readBatteryTempFallback(Context ctx, int fallback) {
-        Intent batteryIntent = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-        if (batteryIntent != null) {
-            int tenthC = batteryIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
-            if (tenthC > 0) {
-                return tenthC / 10;
-            }
+        if (ShizukuBridge.isReady()) {
+            String parsed = parseCpuKhzToMhz(ShizukuBridge.exec("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null"));
+            if (parsed != null) return parsed;
         }
-        return fallback;
+        return "--";
     }
 
     private void updateStats() {
@@ -443,15 +327,15 @@ public class DashboardFragment extends Fragment {
             if (temp <= 0) {
                 try { temp = NativeBridge.readCPUTemp(); } catch (Throwable ignored) {}
             }
-            if (temp <= 0 && com.ilmi.termon.core.ShizukuBridge.isReady()) {
-                temp = com.ilmi.termon.core.AntiFpsDropEngine.readCpuTempViaShizuku();
+            if (temp <= 0 && ShizukuBridge.isReady()) {
+                temp = AntiFpsDropEngine.readCpuTempViaShizuku();
             }
             int gpuTemp = ThermalMap.gpuTemp();
             if (gpuTemp <= 0) {
                 try { gpuTemp = NativeBridge.readGPUTemp(); } catch (Throwable ignored) {}
             }
-            if (gpuTemp <= 0 && com.ilmi.termon.core.ShizukuBridge.isReady()) {
-                gpuTemp = com.ilmi.termon.core.AntiFpsDropEngine.readGpuTempViaShizuku();
+            if (gpuTemp <= 0 && ShizukuBridge.isReady()) {
+                gpuTemp = AntiFpsDropEngine.readGpuTempViaShizuku();
             }
             int batTemp = ThermalMap.batteryTemp(appCtx);
             if (batTemp <= 0) {
@@ -460,8 +344,16 @@ public class DashboardFragment extends Fragment {
             final int fTemp = temp;
             final int fGpuTemp = gpuTemp;
             final int fBatTemp = batTemp;
+            if (fTemp > 0 || fGpuTemp > 0 || fBatTemp > 0) {
+                ThermalHistoryStore.record(
+                    appCtx,
+                    fTemp > 0 ? (float) fTemp : 0f,
+                    fGpuTemp > 0 ? (float) fGpuTemp : 0f,
+                    fBatTemp > 0 ? (float) fBatTemp : 0f
+                );
+            }
             final int cpuPct = AntiFpsDropEngine.readCpuUsagePercent();
-            final String freqStr = readCpuFreqMhz(appCtx);
+            final String freqStr = readCpuFreqMhz();
             final int[] gF = AntiFpsDropEngine.readGpuFreqMhz();
             final int gpuPct = AntiFpsDropEngine.readGpuUsagePercent(gF[0], gF[1]);
             final long[] ramInfo = AntiFpsDropEngine.readRamInfo(appCtx);
@@ -492,7 +384,9 @@ public class DashboardFragment extends Fragment {
             if (curUa == 0) {
                 try { curUa = com.ilmi.termon.core.ChargingAnalyzer.currentNow(); } catch (Throwable ignored) {}
             }
-            int curMa = Math.abs(curUa) > 10000 ? Math.abs(curUa) / 1000 : Math.abs(curUa);
+            int signedCurMa = Math.abs(curUa) > 10000 ? (curUa / 1000) : curUa;
+            int curMa = Math.abs(signedCurMa);
+            String curSign = signedCurMa > 0 ? "+" : (signedCurMa < 0 ? "-" : (charging ? "+" : "-"));
             int plugged = bi != null ? bi.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) : 0;
             String plugType = plugged == BatteryManager.BATTERY_PLUGGED_AC ? "AC"
                 : (plugged == BatteryManager.BATTERY_PLUGGED_USB ? "USB"
@@ -531,7 +425,7 @@ public class DashboardFragment extends Fragment {
                 if (pct < 100) {
                     if (osChargeMs > 60000L) {
                         rawEstMins = (int) Math.round(osChargeMs / 60000.0);
-                    } else if (smoothMa >= 150 && chargeCounterUah > 100000L && pct > 0) {
+                    } else if (smoothMa >= 150 && chargeCounterUah > 100000L && pct > 0 && signedCurMa >= 0) {
                         double curMah = chargeCounterUah / 1000.0;
                         double fullMah = curMah / (pct / 100.0);
                         double remMah = Math.max(0.0, fullMah - curMah);
@@ -588,10 +482,10 @@ public class DashboardFragment extends Fragment {
             StringBuilder detSb = new StringBuilder();
             if (charging) {
                 if (!plugType.isEmpty()) detSb.append("Sumber ").append(plugType).append(" · ");
-                if (curMa > 0) detSb.append("+").append(curMa).append(" mA");
+                if (curMa > 0) detSb.append(curSign).append(curMa).append(" mA");
                 if (watts > 0.2) {
                     if (detSb.length() > 0 && !detSb.toString().endsWith("· ")) detSb.append(" · ");
-                    detSb.append(String.format(java.util.Locale.US, "+%.1fW", watts));
+                    detSb.append(String.format(java.util.Locale.US, "%s%.1fW", curSign, watts));
                 }
                 if (voltMv > 0) {
                     if (detSb.length() > 0 && !detSb.toString().endsWith("· ")) detSb.append(" · ");
@@ -609,7 +503,7 @@ public class DashboardFragment extends Fragment {
                     double v = voltMv / 1000.0;
                     detSb.append(String.format(java.util.Locale.US, "%.2fV", v));
                     if (curMa > 0) {
-                        detSb.append(String.format(java.util.Locale.US, " · %dmA (%.1fW)", curMa, watts));
+                        detSb.append(String.format(java.util.Locale.US, " · %s%dmA (%.1fW)", curSign, curMa, watts));
                     }
                 }
                 if (fBatTemp > 0) {
@@ -622,6 +516,7 @@ public class DashboardFragment extends Fragment {
             if (charging) {
                 String srcTag = plugType.isEmpty() ? "" : (plugType + " · ");
                 if (pct >= 100) speedTxt = srcTag + "Penuh";
+                else if (signedCurMa < 0 && watts > 0.5) speedTxt = String.format(java.util.Locale.US, "%s-%.1fW", srcTag, watts);
                 else if (watts >= 15.0) speedTxt = String.format(java.util.Locale.US, "%sFast %.1fW", srcTag, watts);
                 else if (watts > 0.5) speedTxt = String.format(java.util.Locale.US, "%s%.1fW", srcTag, watts);
                 else speedTxt = srcTag + "Mengisi";
@@ -631,7 +526,7 @@ public class DashboardFragment extends Fragment {
             final double fWatts = watts;
             final String fSpeedTxt = speedTxt;
             final int fVoltMv = voltMv;
-            final int fCurMa = curMa;
+            final int fSignedCurMa = signedCurMa;
             final String fPlugType = plugType.isEmpty() ? "Baterai" : plugType;
 
             int stPct = 0;
@@ -664,7 +559,7 @@ public class DashboardFragment extends Fragment {
             final String fEstLine = estLine;
             String compactBatDet;
             if (curMa > 0 && voltMv > 0) {
-                compactBatDet = String.format(java.util.Locale.US, "%s%d mA · %.2fV", charging ? "+" : "-", curMa, voltMv / 1000.0);
+                compactBatDet = String.format(java.util.Locale.US, "%s%d mA · %.2fV", curSign, curMa, voltMv / 1000.0);
             } else if (voltMv > 0) {
                 compactBatDet = String.format(java.util.Locale.US, "%.2fV · %d°C", voltMv / 1000.0, fBatTemp);
             } else {
@@ -683,8 +578,21 @@ public class DashboardFragment extends Fragment {
                 gaugeCpu.setTemperature(Math.max(0, fTemp));
                 gaugeGpu.setTemperature(Math.max(0, fGpuTemp));
                 gaugeBattery.setTemperature(Math.max(0, fBatTemp));
-                if (fTemp > 0) tempGraph.addDataPoint(fTemp);
-                else if (fBatTemp > 0) tempGraph.addDataPoint(fBatTemp);
+                if (fTemp > 0 || fGpuTemp > 0) {
+                    tempGraph.addDualDataPoint(
+                        fTemp > 0 ? (float) fTemp : 0f,
+                        fGpuTemp > 0 ? (float) fGpuTemp : 0f
+                    );
+                }
+                if (tvGraphTitle != null) {
+                    if (tempGraph.hasGpuData() || fGpuTemp > 0) {
+                        tvGraphTitle.setText("Tren Suhu · CPU & GPU");
+                    } else if (tempGraph.hasCpuData() || fTemp > 0) {
+                        tvGraphTitle.setText("Tren Suhu · CPU");
+                    } else {
+                        tvGraphTitle.setText("Tren Suhu");
+                    }
+                }
 
                 cpuFreq.setText(cpuPct >= 0 ? (cpuPct + "%") : freqStr);
                 if (cpuSub != null) cpuSub.setText(freqStr);
@@ -721,7 +629,7 @@ public class DashboardFragment extends Fragment {
                 lastBatPct = fPct;
                 lastBatTemp = fBatTemp;
                 lastBatVoltMv = fVoltMv;
-                lastBatCurMa = fCurMa;
+                lastBatSignedCurMa = fSignedCurMa;
                 lastBatWatts = fWatts;
                 lastBatCharging = fCharging;
                 lastBatPlug = fPlugType;
@@ -739,7 +647,7 @@ public class DashboardFragment extends Fragment {
                 if (tvBatHealthBadge != null) {
                     tvBatHealthBadge.setText(fCharging
                         ? (fPct >= 100 ? "PENUH" : (fWatts >= 15.0 ? "FAST" : "CAS"))
-                        : (fPct >= 0 ? (fPct + "%") : fHealthLabel.toUpperCase(java.util.Locale.US)));
+                        : fHealthLabel);
                     tvBatHealthBadge.setBackgroundResource(R.drawable.bg_termon_tel_tile);
                     tvBatHealthBadge.setTextColor(ContextCompat.getColor(getContext(), fCharging ? R.color.blue : R.color.text));
                 }
@@ -749,7 +657,7 @@ public class DashboardFragment extends Fragment {
                 }
                 if (pbBatLevel != null && fPct >= 0) {
                     AnimationHelper.animateProgress(pbBatLevel, fPct);
-                    pbBatLevel.setProgressTintList(android.content.res.ColorStateList.valueOf(
+                    pbBatLevel.setProgressTintList(ColorStateList.valueOf(
                         fCharging ? ContextCompat.getColor(getContext(), R.color.blue)
                             : (fPct <= 20 ? ContextCompat.getColor(getContext(), R.color.red) : ContextCompat.getColor(getContext(), R.color.accent))
                     ));
@@ -759,12 +667,6 @@ public class DashboardFragment extends Fragment {
                 if (tvStorageDetail != null) tvStorageDetail.setText(fStDet);
                 if (pbStorage != null) AnimationHelper.animateProgress(pbStorage, fStPct);
 
-                if (tvFrozenCount != null) {
-                    tvFrozenCount.setText(fProcs > 0 ? fProcs + " proses" : "Aktif");
-                }
-
-                tvCurrentMode.setText(getString(R.string.current_mode, ProfileState.isSmartModeEnabled(getContext()) ? "Smart" : getModeLabel(currentMode)));
-                updateStatusDot(fTemp);
                 revealContent();
             });
         });
@@ -842,13 +744,13 @@ public class DashboardFragment extends Fragment {
         android.widget.LinearLayout root = new android.widget.LinearLayout(ctx);
         root.setOrientation(android.widget.LinearLayout.VERTICAL);
         root.setPadding(Math.round(18 * d), Math.round(10 * d), Math.round(18 * d), Math.round(22 * d));
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        GradientDrawable bg = new GradientDrawable();
         bg.setColor(ContextCompat.getColor(ctx, R.color.card));
         bg.setCornerRadii(new float[]{20 * d, 20 * d, 20 * d, 20 * d, 0, 0, 0, 0});
         root.setBackground(bg);
 
         View handle = new View(ctx);
-        android.graphics.drawable.GradientDrawable hbg = new android.graphics.drawable.GradientDrawable();
+        GradientDrawable hbg = new GradientDrawable();
         hbg.setColor(ContextCompat.getColor(ctx, R.color.stroke));
         hbg.setCornerRadius(3 * d);
         handle.setBackground(hbg);
@@ -895,8 +797,8 @@ public class DashboardFragment extends Fragment {
         ProgressBar pb = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
         pb.setMax(100);
         pb.setProgress(Math.max(0, Math.min(100, progressPct)));
-        pb.setProgressTintList(android.content.res.ColorStateList.valueOf(accentColor));
-        pb.setProgressBackgroundTintList(android.content.res.ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.card2)));
+        pb.setProgressTintList(ColorStateList.valueOf(accentColor));
+        pb.setProgressBackgroundTintList(ColorStateList.valueOf(ContextCompat.getColor(ctx, R.color.card2)));
         android.widget.LinearLayout.LayoutParams pblp = new android.widget.LinearLayout.LayoutParams(
             ViewGroup.LayoutParams.MATCH_PARENT, Math.round(6 * d));
         pblp.bottomMargin = Math.round(14 * d);
@@ -935,8 +837,10 @@ public class DashboardFragment extends Fragment {
                 if (t != null && !t.trim().isEmpty()) tech = t.trim();
             }
         } catch (Throwable ignored) {}
+        int absCurMa = Math.abs(lastBatSignedCurMa);
+        String sheetCurSign = lastBatSignedCurMa > 0 ? "+" : (lastBatSignedCurMa < 0 ? "-" : (lastBatCharging ? "+" : "-"));
         java.util.List<String[]> rows = new java.util.ArrayList<>();
-        rows.add(new String[]{"ARUS REALTIME", lastBatCurMa > 0 ? ((lastBatCharging ? "+" : "-") + lastBatCurMa + " mA") : "--"});
+        rows.add(new String[]{"ARUS REALTIME", absCurMa > 0 ? (sheetCurSign + absCurMa + " mA") : "--"});
         rows.add(new String[]{"DAYA", lastBatWatts > 0.1 ? String.format(java.util.Locale.US, "%.2f W", lastBatWatts) : "--"});
         rows.add(new String[]{"TEGANGAN", lastBatVoltMv > 0 ? String.format(java.util.Locale.US, "%.2f V (%d mV)", lastBatVoltMv / 1000.0, lastBatVoltMv) : "--"});
         rows.add(new String[]{"SUHU BATERAI", lastBatTemp > 0 ? (lastBatTemp + "°C") : "--"});
@@ -970,7 +874,7 @@ public class DashboardFragment extends Fragment {
         rows.add(new String[]{"PERANGKAT", devName});
         rows.add(new String[]{"SISTEM & AKTIF", "Android " + Build.VERSION.RELEASE + " · " + lastUpStr});
         rows.add(new String[]{"HARDWARE / ABI", Build.HARDWARE + " · " + (Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "--")});
-        String procLabel = (lastProcs <= 1 && !com.ilmi.termon.core.RootHandler.isRooted())
+        String procLabel = (lastProcs <= 1 && !RootHandler.isRooted())
             ? "Terbatas (Non-Root)" : (lastProcs > 0 ? (lastProcs + " proses") : "Normal");
         rows.add(new String[]{"PROSES AKTIF", procLabel});
         showTelemetrySheet(
@@ -986,15 +890,16 @@ public class DashboardFragment extends Fragment {
     @Override
     public void onDestroyView() {
         super.onDestroyView();
+        firstLoadDone = false;
         dismissActiveSheet();
         handler.removeCallbacks(updateLoop);
-        if (pendingReveal != null) {
-            handler.removeCallbacks(pendingReveal);
-            pendingReveal = null;
+        if (pendingRevealRunnable != null) {
+            handler.removeCallbacks(pendingRevealRunnable);
+            pendingRevealRunnable = null;
         }
-        if (statusDotPulse != null) {
-            statusDotPulse.cancel();
-            statusDotPulse = null;
+        if (pendingGraphReveal != null) {
+            handler.removeCallbacks(pendingGraphReveal);
+            pendingGraphReveal = null;
         }
         if (ioHandler != null) {
             ioHandler.removeCallbacksAndMessages(null);
