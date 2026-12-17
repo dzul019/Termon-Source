@@ -8,50 +8,15 @@
     android:background="@color/bg"
     android:clipToPadding="false"
     android:paddingHorizontal="16dp"
-    android:paddingTop="10dp"
+    android:paddingTop="12dp"
     android:paddingBottom="24dp"
     tools:ignore="Overdraw">
-
-    <FrameLayout
-        android:layout_width="match_parent"
-        android:layout_height="wrap_content">
-
-        <LinearLayout
-            android:id="@+id/skeleton_gaming"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="vertical">
-
-            <com.ilmi.termon.ui.widget.ShimmerSkeletonView
-                android:layout_width="match_parent"
-                android:layout_height="206dp"
-                android:layout_marginBottom="14dp"
-                android:tag="gaming_hero"/>
-
-            <com.ilmi.termon.ui.widget.ShimmerSkeletonView
-                android:layout_width="match_parent"
-                android:layout_height="156dp"
-                android:layout_marginBottom="12dp"
-                android:tag="metric"/>
-
-            <com.ilmi.termon.ui.widget.ShimmerSkeletonView
-                android:layout_width="match_parent"
-                android:layout_height="92dp"
-                android:layout_marginBottom="12dp"
-                android:tag="banner"/>
-
-            <com.ilmi.termon.ui.widget.ShimmerSkeletonView
-                android:layout_width="match_parent"
-                android:layout_height="132dp"
-                android:tag="metric"/>
-        </LinearLayout>
 
     <LinearLayout
         android:id="@+id/gamingRootContainer"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:orientation="vertical"
-        android:visibility="gone">
+        android:orientation="vertical">
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardOpenGameSpace"
@@ -72,12 +37,12 @@
                 android:gravity="center_vertical">
 
                 <FrameLayout
-                    android:layout_width="40dp"
-                    android:layout_height="40dp"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
                     android:background="@drawable/bg_termon_icon_badge">
                     <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
                         android:layout_gravity="center"
                         android:src="@drawable/ic_game_deck"
                         app:tint="@color/text"
@@ -108,68 +73,22 @@
                         android:textSize="11.5sp"/>
                 </LinearLayout>
 
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
                     android:layout_marginStart="8dp"
-                    android:text="›"
-                    android:textColor="@color/text_tertiary"
-                    android:textSize="22sp"/>
+                    android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary"
+                    android:importantForAccessibility="no"/>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
-
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:visibility="gone"
-            android:layout_marginBottom="14dp">
-
-            <LinearLayout
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="Game &amp; Performa"
-                    android:textColor="@color/text"
-                    android:textSize="22sp"
-                    android:textStyle="bold"/>
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="2dp"
-                    android:text="Profil CPU/GPU dan kontrol daya perangkat"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="12sp"/>
-            </LinearLayout>
-
-            <TextView
-                android:id="@+id/tvActiveProfileBadge"
-                android:layout_width="wrap_content"
-                android:layout_height="30dp"
-                android:gravity="center"
-                android:paddingHorizontal="12dp"
-                android:text="BALANCED"
-                android:textColor="@color/bg"
-                android:textSize="10sp"
-                android:textStyle="bold"
-                android:letterSpacing="0.08"
-                android:background="@drawable/active_pill_bg"/>
-        </LinearLayout>
 
         <com.google.android.material.card.MaterialCardView
             style="@style/CardStyle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="14dp"
-            app:contentPadding="18dp">
+            android:layout_marginBottom="16dp"
+            app:contentPadding="16dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -194,20 +113,39 @@
                         android:layout_marginStart="16dp"
                         android:orientation="vertical">
 
-                        <TextView
-                            android:layout_width="wrap_content"
+                        <LinearLayout
+                            android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:text="PROFIL AKTIF"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="10sp"
-                            android:textStyle="bold"
-                            android:letterSpacing="0.10"/>
+                            android:orientation="horizontal"
+                            android:gravity="center_vertical">
+
+                            <TextView
+                                android:layout_width="0dp"
+                                android:layout_height="wrap_content"
+                                android:layout_weight="1"
+                                android:text="Profil aktif"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="11.5sp"
+                                android:fontFamily="sans-serif-medium"/>
+
+                            <TextView
+                                android:id="@+id/tvPrivilegePill"
+                                android:layout_width="wrap_content"
+                                android:layout_height="22dp"
+                                android:gravity="center"
+                                android:paddingHorizontal="8dp"
+                                android:text="Non-Root · Dasar"
+                                android:textColor="@color/text_secondary"
+                                android:textSize="10.5sp"
+                                android:textStyle="bold"
+                                android:background="@drawable/badge_bg"/>
+                        </LinearLayout>
 
                         <TextView
                             android:id="@+id/tvGamingHeadline"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="3dp"
+                            android:layout_marginTop="4dp"
                             android:maxLines="1"
                             android:ellipsize="end"
                             android:text="Mode Seimbang"
@@ -233,8 +171,8 @@
                             <TextView
                                 android:id="@+id/tvGamingTelemetry"
                                 android:layout_width="wrap_content"
-                                android:fontFeatureSettings="tnum"
                                 android:layout_height="wrap_content"
+                                android:fontFeatureSettings="tnum"
                                 android:maxLines="1"
                                 android:ellipsize="end"
                                 android:fontFamily="monospace"
@@ -246,7 +184,7 @@
                         <LinearLayout
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:layout_marginTop="5dp"
+                            android:layout_marginTop="4dp"
                             android:gravity="center_vertical"
                             android:orientation="horizontal">
 
@@ -261,8 +199,8 @@
                             <TextView
                                 android:id="@+id/tvGamingRamTelemetry"
                                 android:layout_width="wrap_content"
-                                android:fontFeatureSettings="tnum"
                                 android:layout_height="wrap_content"
+                                android:fontFeatureSettings="tnum"
                                 android:maxLines="1"
                                 android:ellipsize="end"
                                 android:fontFamily="monospace"
@@ -273,82 +211,105 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <LinearLayout
+                <FrameLayout
+                    android:id="@+id/modeSelectorContainer"
                     android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:orientation="horizontal"
+                    android:layout_height="52dp"
                     android:layout_marginTop="16dp"
                     android:background="@drawable/badge_bg"
                     android:padding="4dp">
 
-                    <TextView
-                        android:id="@+id/btnModeSmart"
+                    <View
+                        android:id="@+id/modeIndicatorPill"
                         android:layout_width="0dp"
-                        android:layout_height="40dp"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:maxLines="1"
-                        android:text="Smart"
-                        android:textSize="11sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/text_secondary"/>
-
-                    <TextView
-                        android:id="@+id/btnModeEco"
-                        android:layout_width="0dp"
-                        android:layout_height="40dp"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:maxLines="1"
-                        android:text="Hemat"
-                        android:textSize="11sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/text_secondary"/>
-
-                    <TextView
-                        android:id="@+id/btnModeBalanced"
-                        android:layout_width="0dp"
-                        android:layout_height="40dp"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:maxLines="1"
-                        android:text="Seimbang"
-                        android:textSize="11sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/bg"
+                        android:layout_height="match_parent"
                         android:background="@drawable/active_pill_bg"/>
 
-                    <TextView
-                        android:id="@+id/btnModeTurbo"
-                        android:layout_width="0dp"
-                        android:layout_height="40dp"
-                        android:layout_weight="1"
-                        android:gravity="center"
-                        android:maxLines="1"
-                        android:text="Turbo"
-                        android:textSize="11sp"
-                        android:textStyle="bold"
-                        android:textColor="@color/text_secondary"/>
-                </LinearLayout>
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/btnModeSmart"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:text="Smart"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold"
+                            android:textColor="@color/text_secondary"/>
+
+                        <TextView
+                            android:id="@+id/btnModeEco"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:text="Hemat"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold"
+                            android:textColor="@color/text_secondary"/>
+
+                        <TextView
+                            android:id="@+id/btnModeBalanced"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:text="Seimbang"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold"
+                            android:textColor="@color/bg"/>
+
+                        <TextView
+                            android:id="@+id/btnModeTurbo"
+                            android:layout_width="0dp"
+                            android:layout_height="match_parent"
+                            android:layout_weight="1"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:ellipsize="end"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:text="Turbo"
+                            android:textSize="11.5sp"
+                            android:textStyle="bold"
+                            android:textColor="@color/text_secondary"/>
+                    </LinearLayout>
+                </FrameLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="KONTROL HARDWARE"
+            android:text="Pengalaman bermain"
             android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.08"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium"
+            android:layout_marginStart="4dp"
             android:layout_marginBottom="8dp"/>
 
         <com.google.android.material.card.MaterialCardView
             style="@style/CardStyle"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="14dp"
-            app:contentPadding="18dp">
+            android:layout_marginBottom="16dp"
+            app:contentPadding="16dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
@@ -361,23 +322,26 @@
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:visibility="gone">
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingVertical="4dp">
 
                     <FrameLayout
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
-                            android:layout_marginEnd="12dp"
-                            android:background="@drawable/bg_termon_icon_badge">
-                            <ImageView
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_gs_dnd"
-                                app:tint="@color/text"
-                                android:importantForAccessibility="no"/>
-                        </FrameLayout>
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="12dp"
+                        android:background="@drawable/bg_termon_icon_badge">
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_gs_dnd"
+                            app:tint="@color/text"
+                            android:importantForAccessibility="no"/>
+                    </FrameLayout>
 
-                        <LinearLayout
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -396,308 +360,55 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Senyapkan notifikasi dan gangguan saat bermain (Non-Root)"
+                            android:text="Senyapkan notifikasi dan gangguan saat bermain"
                             android:textColor="@color/text_secondary"
-                            android:textSize="11sp"/>
+                            android:textSize="11.5sp"/>
                     </LinearLayout>
 
                     <com.ilmi.termon.ui.widget.TermonSwitch
                         android:id="@+id/switchGaming"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-            style="@style/Thermald.Switch"
-            android:thumb="@drawable/bg_termon_switch_thumb"
-            android:track="@drawable/bg_termon_switch_track"
-            app:thumbTint="@null"
-            app:trackTint="@null"
-            app:useMaterialThemeColors="false"/>
+                        style="@style/Thermald.Switch"
+                        android:thumb="@drawable/bg_termon_switch_thumb"
+                        android:track="@drawable/bg_termon_switch_track"
+                        app:thumbTint="@null"
+                        app:trackTint="@null"
+                        app:useMaterialThemeColors="false"/>
                 </LinearLayout>
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:background="@color/stroke"
-                        android:layout_marginVertical="12dp"
-                        android:visibility="gone"/>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:gravity="center_vertical"
-                        android:orientation="horizontal">
-
-                        <FrameLayout
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
-                            android:layout_marginEnd="12dp"
-                            android:background="@drawable/bg_termon_icon_badge">
-                            <ImageView
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_tel_battery"
-                                app:tint="@color/text"
-                                android:importantForAccessibility="no"/>
-                        </FrameLayout>
-
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:orientation="vertical"
-                            android:paddingEnd="12dp">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Limit Charger (Root)"
-                                android:textColor="@color/text"
-                                android:textSize="14sp"
-                                android:textStyle="bold"/>
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="Hentikan pengisian di batas pilihan agar baterai awet"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp"/>
-                        </LinearLayout>
-
-                        <com.ilmi.termon.ui.widget.TermonSwitch
-                            android:id="@+id/switchChargeLimit"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-            style="@style/Thermald.Switch"
-            android:thumb="@drawable/bg_termon_switch_thumb"
-            android:track="@drawable/bg_termon_switch_track"
-            app:thumbTint="@null"
-            app:trackTint="@null"
-            app:useMaterialThemeColors="false"/>
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/rowChargeLimitPills"
-                        android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="10dp"
-                        android:padding="4dp"
-                        android:background="@drawable/bg_termon_tel_tile"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/btnLimit80"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:layout_marginEnd="2dp"
-                            android:gravity="center"
-                            android:background="@drawable/active_pill_bg"
-                            android:text="80%"
-                            android:textColor="@color/on_accent"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:fontFeatureSettings="tnum"/>
-
-                        <TextView
-                            android:id="@+id/btnLimit85"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:layout_marginHorizontal="2dp"
-                            android:gravity="center"
-                            android:background="@drawable/badge_bg"
-                            android:text="85%"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:fontFeatureSettings="tnum"/>
-
-                        <TextView
-                            android:id="@+id/btnLimit90"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:layout_marginStart="2dp"
-                            android:gravity="center"
-                            android:background="@drawable/badge_bg"
-                            android:text="90%"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:fontFeatureSettings="tnum"/>
-                    </LinearLayout>
-
-                    <View
-                        android:layout_width="match_parent"
-                        android:layout_height="1dp"
-                        android:background="@color/stroke"
-                        android:layout_marginVertical="12dp"/>
-
-                    <LinearLayout
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:orientation="horizontal"
-                        android:gravity="center_vertical">
-
-                        <FrameLayout
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
-                            android:layout_marginEnd="12dp"
-                            android:background="@drawable/bg_termon_icon_badge">
-                            <ImageView
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_tile_bypass"
-                                app:tint="@color/text"
-                                android:importantForAccessibility="no"/>
-                        </FrameLayout>
-
-                        <LinearLayout
-                            android:layout_width="0dp"
-                            android:layout_height="wrap_content"
-                            android:layout_weight="1"
-                            android:layout_marginEnd="12dp"
-                            android:orientation="vertical">
-
-                            <TextView
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:text="Alarm Batas Cas"
-                                android:textColor="@color/text"
-                                android:textSize="14sp"
-                                android:textStyle="bold"/>
-
-                            <TextView
-                                android:id="@+id/tvChargeAlarmDesc"
-                                android:layout_width="wrap_content"
-                                android:layout_height="wrap_content"
-                                android:layout_marginTop="2dp"
-                                android:text="Notifikasi &amp; getar saat baterai mencapai batas pilihan"
-                                android:textColor="@color/text_secondary"
-                                android:textSize="11.5sp"/>
-                        </LinearLayout>
-
-                        <com.ilmi.termon.ui.widget.TermonSwitch
-                            android:id="@+id/switchChargeAlarm"
-                            android:layout_width="wrap_content"
-                            android:layout_height="wrap_content"
-                            style="@style/Thermald.Switch"
-                            android:thumb="@drawable/bg_termon_switch_thumb"
-                            android:track="@drawable/bg_termon_switch_track"
-                            app:thumbTint="@null"
-                            app:trackTint="@null"
-                            app:useMaterialThemeColors="false"/>
-                    </LinearLayout>
-
-                    <LinearLayout
-                        android:id="@+id/rowChargeAlarmPills"
-                        android:layout_width="match_parent"
-                        android:layout_height="42dp"
-                        android:layout_marginTop="10dp"
-                        android:background="@drawable/bg_termon_tel_tile"
-                        android:padding="4dp"
-                        android:orientation="horizontal">
-
-                        <TextView
-                            android:id="@+id/btnAlarm75"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:layout_marginEnd="2dp"
-                            android:gravity="center"
-                            android:background="@drawable/badge_bg"
-                            android:text="75%"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:fontFeatureSettings="tnum"/>
-
-                        <TextView
-                            android:id="@+id/btnAlarm80"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:layout_marginHorizontal="2dp"
-                            android:gravity="center"
-                            android:background="@drawable/active_pill_bg"
-                            android:text="80%"
-                            android:textColor="@color/on_accent"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:fontFeatureSettings="tnum"/>
-
-                        <TextView
-                            android:id="@+id/btnAlarm85"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:layout_marginHorizontal="2dp"
-                            android:gravity="center"
-                            android:background="@drawable/badge_bg"
-                            android:text="85%"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:fontFeatureSettings="tnum"/>
-
-                        <TextView
-                            android:id="@+id/btnAlarm90"
-                            android:layout_width="0dp"
-                            android:layout_height="match_parent"
-                            android:layout_weight="1"
-                            android:layout_marginStart="2dp"
-                            android:gravity="center"
-                            android:background="@drawable/badge_bg"
-                            android:text="90%"
-                            android:textColor="@color/text_secondary"
-                            android:textSize="12sp"
-                            android:textStyle="bold"
-                            android:clickable="true"
-                            android:focusable="true"
-                            android:fontFeatureSettings="tnum"/>
-                    </LinearLayout>
 
                 <View
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:background="@color/stroke"
-                    android:layout_marginVertical="13dp"/>
+                    android:layout_marginVertical="12dp"/>
 
                 <LinearLayout
+                    android:id="@+id/rowSidebarOverlay"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingVertical="4dp">
 
                     <FrameLayout
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
-                            android:layout_marginEnd="12dp"
-                            android:background="@drawable/bg_termon_icon_badge">
-                            <ImageView
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_nav_gaming"
-                                app:tint="@color/text"
-                                android:importantForAccessibility="no"/>
-                        </FrameLayout>
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="12dp"
+                        android:background="@drawable/bg_termon_icon_badge">
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_nav_gaming"
+                            app:tint="@color/text"
+                            android:importantForAccessibility="no"/>
+                    </FrameLayout>
 
-                        <LinearLayout
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -718,48 +429,71 @@
                             android:layout_marginTop="2dp"
                             android:text="Pintasan geser di tepi layar saat main game"
                             android:textColor="@color/text_secondary"
-                            android:textSize="11sp"/>
+                            android:textSize="11.5sp"/>
                     </LinearLayout>
 
                     <com.ilmi.termon.ui.widget.TermonSwitch
                         android:id="@+id/switchGpuBoost"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-            style="@style/Thermald.Switch"
-            android:thumb="@drawable/bg_termon_switch_thumb"
-            android:track="@drawable/bg_termon_switch_track"
-            app:thumbTint="@null"
-            app:trackTint="@null"
-            app:useMaterialThemeColors="false"/>
+                        style="@style/Thermald.Switch"
+                        android:thumb="@drawable/bg_termon_switch_thumb"
+                        android:track="@drawable/bg_termon_switch_track"
+                        app:thumbTint="@null"
+                        app:trackTint="@null"
+                        app:useMaterialThemeColors="false"/>
                 </LinearLayout>
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
 
-                <View
-                    android:layout_width="match_parent"
-                    android:layout_height="1dp"
-                    android:background="@color/stroke"
-                    android:layout_marginVertical="13dp"/>
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Performa &amp; layar"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="8dp"/>
+
+        <com.google.android.material.card.MaterialCardView
+            style="@style/CardStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginBottom="16dp"
+            app:contentPadding="16dp">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
 
                 <LinearLayout
+                    android:id="@+id/rowFpsStability"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:gravity="center_vertical"
-                    android:orientation="horizontal">
+                    android:orientation="horizontal"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingVertical="4dp">
 
                     <FrameLayout
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
-                            android:layout_marginEnd="12dp"
-                            android:background="@drawable/bg_termon_icon_badge">
-                            <ImageView
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_hud_fps"
-                                app:tint="@color/text"
-                                android:importantForAccessibility="no"/>
-                        </FrameLayout>
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="12dp"
+                        android:background="@drawable/bg_termon_icon_badge">
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_hud_fps"
+                            app:tint="@color/text"
+                            android:importantForAccessibility="no"/>
+                    </FrameLayout>
 
-                        <LinearLayout
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
@@ -767,71 +501,75 @@
                         android:orientation="vertical">
 
                         <TextView
+                            android:id="@+id/tvFpsTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:id="@+id/tvFpsTitle"
-                            android:text="Stabilitas FPS (Root)"
+                            android:text="Stabilitas FPS"
                             android:textColor="@color/text"
                             android:textSize="14sp"
                             android:textStyle="bold"/>
 
                         <TextView
+                            android:id="@+id/tvFpsSubtitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Mode performa OS, kompilasi game &amp; kontrol uclamp"
+                            android:text="Fixed performance mode OS"
                             android:textColor="@color/text_secondary"
-                            android:textSize="11sp"/>
+                            android:textSize="11.5sp"/>
                     </LinearLayout>
 
                     <com.ilmi.termon.ui.widget.TermonSwitch
                         android:id="@+id/switchAllCores"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-            style="@style/Thermald.Switch"
-            android:thumb="@drawable/bg_termon_switch_thumb"
-            android:track="@drawable/bg_termon_switch_track"
-            app:thumbTint="@null"
-            app:trackTint="@null"
-            app:useMaterialThemeColors="false"/>
+                        style="@style/Thermald.Switch"
+                        android:thumb="@drawable/bg_termon_switch_thumb"
+                        android:track="@drawable/bg_termon_switch_track"
+                        app:thumbTint="@null"
+                        app:trackTint="@null"
+                        app:useMaterialThemeColors="false"/>
                 </LinearLayout>
+
                 <View
+                    android:id="@+id/dividerRefreshRate"
                     android:layout_width="match_parent"
                     android:layout_height="1dp"
                     android:background="@color/stroke"
                     android:layout_marginVertical="12dp"/>
 
                 <LinearLayout
+                    android:id="@+id/rowRefreshRate"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="horizontal"
                     android:gravity="center_vertical">
 
                     <FrameLayout
-                            android:layout_width="36dp"
-                            android:layout_height="36dp"
-                            android:layout_marginEnd="12dp"
-                            android:background="@drawable/bg_termon_icon_badge">
-                            <ImageView
-                                android:layout_width="18dp"
-                                android:layout_height="18dp"
-                                android:layout_gravity="center"
-                                android:src="@drawable/ic_gs_hz"
-                                app:tint="@color/text"
-                                android:importantForAccessibility="no"/>
-                        </FrameLayout>
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="12dp"
+                        android:background="@drawable/bg_termon_icon_badge">
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_gs_hz"
+                            app:tint="@color/text"
+                            android:importantForAccessibility="no"/>
+                    </FrameLayout>
 
-                        <LinearLayout
+                    <LinearLayout
                         android:layout_width="0dp"
                         android:layout_height="wrap_content"
                         android:layout_weight="1"
-                        android:layout_marginEnd="10dp"
+                        android:layout_marginEnd="12dp"
                         android:orientation="vertical">
 
                         <TextView
+                            android:id="@+id/tvRefreshTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:id="@+id/tvRefreshTitle"
                             android:text="Refresh Rate Layar"
                             android:textColor="@color/text"
                             android:textSize="14sp"
@@ -843,117 +581,340 @@
                             android:layout_marginTop="2dp"
                             android:text="Sesuaikan Hz panel (Root / Shizuku)"
                             android:textColor="@color/text_secondary"
-                            android:textSize="11sp"/>
+                            android:textSize="11.5sp"/>
                     </LinearLayout>
 
                     <TextView
                         android:id="@+id/btnHz60"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
+                        android:minWidth="44dp"
+                        android:layout_height="44dp"
                         android:gravity="center"
                         android:paddingHorizontal="12dp"
-                        android:layout_marginEnd="6dp"
+                        android:layout_marginEnd="8dp"
+                        android:clickable="true"
+                        android:focusable="true"
                         android:text="60 Hz"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:textStyle="bold"
                         android:background="@drawable/badge_bg"
-        android:fontFeatureSettings="tnum"/>
+                        android:fontFeatureSettings="tnum"/>
 
                     <TextView
                         android:id="@+id/btnHz120"
                         android:layout_width="wrap_content"
-                        android:layout_height="34dp"
+                        android:minWidth="44dp"
+                        android:layout_height="44dp"
                         android:gravity="center"
                         android:paddingHorizontal="12dp"
+                        android:clickable="true"
+                        android:focusable="true"
                         android:text="120 Hz"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:textStyle="bold"
                         android:background="@drawable/badge_bg"
-        android:fontFeatureSettings="tnum"/>
+                        android:fontFeatureSettings="tnum"/>
                 </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Baterai &amp; pengisian"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="8dp"/>
+
         <com.google.android.material.card.MaterialCardView
-            android:id="@+id/cardGameDeck"
             style="@style/CardStyle"
-            android:visibility="gone"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
-            android:clickable="true"
-            android:foreground="?attr/selectableItemBackground"
-            android:focusable="true"
+            android:layout_marginBottom="16dp"
             app:contentPadding="16dp">
 
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:baselineAligned="false"
-                android:gravity="center_vertical">
-
-                <FrameLayout
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
-                    android:background="@drawable/bg_termon_icon_badge">
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_game_deck"
-                        app:tint="@color/text"
-                        android:contentDescription="Profil Game Otomatis"/>
-                </FrameLayout>
+                android:orientation="vertical">
 
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:id="@+id/rowChargeLimit"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="12dp"
-                    android:orientation="vertical">
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingVertical="4dp">
 
-                    <TextView
+                    <FrameLayout
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="12dp"
+                        android:background="@drawable/bg_termon_icon_badge">
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_tel_battery"
+                            app:tint="@color/text"
+                            android:importantForAccessibility="no"/>
+                    </FrameLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="12dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Limit Charger (Root)"
+                            android:textColor="@color/text"
+                            android:textSize="14sp"
+                            android:textStyle="bold"/>
+
+                        <TextView
+                            android:id="@+id/tvChargeLimitDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Hentikan pengisian di batas pilihan agar baterai awet"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp"/>
+                    </LinearLayout>
+
+                    <com.ilmi.termon.ui.widget.TermonSwitch
+                        android:id="@+id/switchChargeLimit"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Game Deck · Profil Otomatis"
-                        android:textColor="@color/text"
-                        android:textSize="14sp"
-                        android:fontFamily="sans-serif-medium"/>
-
-                    <TextView
-                        android:id="@+id/tvGameDeckStatus"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Atur target Hz &amp; boost per game (aktif otomatis saat game dibuka)"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp"/>
+                        style="@style/Thermald.Switch"
+                        android:thumb="@drawable/bg_termon_switch_thumb"
+                        android:track="@drawable/bg_termon_switch_track"
+                        app:thumbTint="@null"
+                        app:trackTint="@null"
+                        app:useMaterialThemeColors="false"/>
                 </LinearLayout>
 
-                <TextView
-                    android:id="@+id/badgeGameDeckCount"
-                    android:layout_width="wrap_content"
-                    android:layout_height="24dp"
-                    android:gravity="center"
-                    android:paddingHorizontal="9dp"
-                    android:layout_marginEnd="6dp"
-                    android:text="Siap"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:background="@drawable/badge_bg"/>
+                <LinearLayout
+                    android:id="@+id/rowChargeLimitPills"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="8dp"
+                    android:padding="4dp"
+                    android:background="@drawable/bg_termon_tel_tile"
+                    android:orientation="horizontal">
 
-                <TextView
-                    android:layout_width="wrap_content"
+                    <TextView
+                        android:id="@+id/btnLimit80"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="2dp"
+                        android:gravity="center"
+                        android:background="@drawable/active_pill_bg"
+                        android:text="80%"
+                        android:textColor="@color/on_accent"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFeatureSettings="tnum"/>
+
+                    <TextView
+                        android:id="@+id/btnLimit85"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:layout_marginHorizontal="2dp"
+                        android:gravity="center"
+                        android:background="@drawable/badge_bg"
+                        android:text="85%"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFeatureSettings="tnum"/>
+
+                    <TextView
+                        android:id="@+id/btnLimit90"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:layout_marginStart="2dp"
+                        android:gravity="center"
+                        android:background="@drawable/badge_bg"
+                        android:text="90%"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFeatureSettings="tnum"/>
+                </LinearLayout>
+
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/stroke"
+                    android:layout_marginVertical="12dp"/>
+
+                <LinearLayout
+                    android:id="@+id/rowChargeAlarm"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="›"
-                    android:textColor="@color/text_tertiary"
-                    android:textSize="20sp"/>
+                    android:orientation="horizontal"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingVertical="4dp">
+
+                    <FrameLayout
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:layout_marginEnd="12dp"
+                        android:background="@drawable/bg_termon_icon_badge">
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_tile_bypass"
+                            app:tint="@color/text"
+                            android:importantForAccessibility="no"/>
+                    </FrameLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="12dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Alarm Batas Cas"
+                            android:textColor="@color/text"
+                            android:textSize="14sp"
+                            android:textStyle="bold"/>
+
+                        <TextView
+                            android:id="@+id/tvChargeAlarmDesc"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Notifikasi &amp; getar saat baterai mencapai batas pilihan"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp"/>
+                    </LinearLayout>
+
+                    <com.ilmi.termon.ui.widget.TermonSwitch
+                        android:id="@+id/switchChargeAlarm"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        style="@style/Thermald.Switch"
+                        android:thumb="@drawable/bg_termon_switch_thumb"
+                        android:track="@drawable/bg_termon_switch_track"
+                        app:thumbTint="@null"
+                        app:trackTint="@null"
+                        app:useMaterialThemeColors="false"/>
+                </LinearLayout>
+
+                <LinearLayout
+                    android:id="@+id/rowChargeAlarmPills"
+                    android:layout_width="match_parent"
+                    android:layout_height="42dp"
+                    android:layout_marginTop="8dp"
+                    android:background="@drawable/bg_termon_tel_tile"
+                    android:padding="4dp"
+                    android:orientation="horizontal">
+
+                    <TextView
+                        android:id="@+id/btnAlarm75"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:layout_marginEnd="2dp"
+                        android:gravity="center"
+                        android:background="@drawable/badge_bg"
+                        android:text="75%"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFeatureSettings="tnum"/>
+
+                    <TextView
+                        android:id="@+id/btnAlarm80"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:layout_marginHorizontal="2dp"
+                        android:gravity="center"
+                        android:background="@drawable/active_pill_bg"
+                        android:text="80%"
+                        android:textColor="@color/on_accent"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFeatureSettings="tnum"/>
+
+                    <TextView
+                        android:id="@+id/btnAlarm85"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:layout_marginHorizontal="2dp"
+                        android:gravity="center"
+                        android:background="@drawable/badge_bg"
+                        android:text="85%"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFeatureSettings="tnum"/>
+
+                    <TextView
+                        android:id="@+id/btnAlarm90"
+                        android:layout_width="0dp"
+                        android:layout_height="match_parent"
+                        android:layout_weight="1"
+                        android:layout_marginStart="2dp"
+                        android:gravity="center"
+                        android:background="@drawable/badge_bg"
+                        android:text="90%"
+                        android:textColor="@color/text_secondary"
+                        android:textSize="12sp"
+                        android:textStyle="bold"
+                        android:clickable="true"
+                        android:focusable="true"
+                        android:fontFeatureSettings="tnum"/>
+                </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
+
+        <TextView
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:text="Otomatisasi game"
+            android:textColor="@color/text_secondary"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium"
+            android:layout_marginStart="4dp"
+            android:layout_marginBottom="8dp"/>
 
         <com.google.android.material.card.MaterialCardView
             android:id="@+id/cardAutoExitSmart"
@@ -966,59 +927,148 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:baselineAligned="false"
-                android:gravity="center_vertical">
-
-                <FrameLayout
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
-                    android:background="@drawable/bg_termon_icon_badge">
-                    <ImageView
-                        android:layout_width="19dp"
-                        android:layout_height="19dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_tile_smart"
-                        app:tint="@color/text"
-                        android:contentDescription="Otomatis Hemat"/>
-                </FrameLayout>
+                android:orientation="vertical">
 
                 <LinearLayout
-                    android:layout_width="0dp"
+                    android:id="@+id/cardGameDeck"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="12dp"
-                    android:layout_marginEnd="10dp"
-                    android:orientation="vertical">
+                    android:orientation="horizontal"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingVertical="4dp">
+
+                    <FrameLayout
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:background="@drawable/bg_termon_icon_badge">
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_game_deck"
+                            app:tint="@color/text"
+                            android:contentDescription="Profil Game Otomatis"/>
+                    </FrameLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="12dp"
+                        android:layout_marginEnd="8dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Game Deck · Profil Otomatis"
+                            android:textColor="@color/text"
+                            android:textSize="14sp"
+                            android:fontFamily="sans-serif-medium"/>
+
+                        <TextView
+                            android:id="@+id/tvGameDeckStatus"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Atur target Hz otomatis per game"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp"/>
+                    </LinearLayout>
 
                     <TextView
+                        android:id="@+id/badgeGameDeckCount"
                         android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Otomatis Hemat Saat Keluar Game"
-                        android:textColor="@color/text"
-                        android:textSize="14sp"
-                        android:fontFamily="sans-serif-medium"/>
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Kembali ke Smart &amp; 60 Hz begitu keluar ke layar utama"
+                        android:layout_height="24dp"
+                        android:gravity="center"
+                        android:paddingHorizontal="8dp"
+                        android:layout_marginEnd="8dp"
+                        android:text="Atur"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp"/>
+                        android:textSize="11sp"
+                        android:textStyle="bold"
+                        android:background="@drawable/badge_bg"/>
+
+                    <ImageView
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
+                        android:src="@drawable/ic_chevron_right"
+                        app:tint="@color/text_tertiary"
+                        android:importantForAccessibility="no"/>
                 </LinearLayout>
 
-                <com.ilmi.termon.ui.widget.TermonSwitch
-                    android:id="@+id/switchAutoExitSmart"
-                    android:layout_width="wrap_content"
+                <View
+                    android:layout_width="match_parent"
+                    android:layout_height="1dp"
+                    android:background="@color/stroke"
+                    android:layout_marginVertical="12dp"/>
+
+                <LinearLayout
+                    android:id="@+id/rowAutoExitSmart"
+                    android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    style="@style/Thermald.Switch"
-                    android:checked="true"
-                    android:thumb="@drawable/bg_termon_switch_thumb"
-                    android:track="@drawable/bg_termon_switch_track"
-                    app:thumbTint="@null"
-                    app:trackTint="@null"
-                    app:useMaterialThemeColors="false"/>
+                    android:orientation="horizontal"
+                    android:baselineAligned="false"
+                    android:gravity="center_vertical"
+                    android:clickable="true"
+                    android:focusable="true"
+                    android:background="?attr/selectableItemBackground"
+                    android:paddingVertical="4dp">
+
+                    <FrameLayout
+                        android:layout_width="36dp"
+                        android:layout_height="36dp"
+                        android:background="@drawable/bg_termon_icon_badge">
+                        <ImageView
+                            android:layout_width="18dp"
+                            android:layout_height="18dp"
+                            android:layout_gravity="center"
+                            android:src="@drawable/ic_tile_smart"
+                            app:tint="@color/text"
+                            android:contentDescription="Otomatis Hemat"/>
+                    </FrameLayout>
+
+                    <LinearLayout
+                        android:layout_width="0dp"
+                        android:layout_height="wrap_content"
+                        android:layout_weight="1"
+                        android:layout_marginStart="12dp"
+                        android:layout_marginEnd="12dp"
+                        android:orientation="vertical">
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:text="Otomatis Hemat Saat Keluar Game"
+                            android:textColor="@color/text"
+                            android:textSize="14sp"
+                            android:fontFamily="sans-serif-medium"/>
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Kembali ke Smart &amp; 60 Hz begitu keluar ke layar utama"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11.5sp"/>
+                    </LinearLayout>
+
+                    <com.ilmi.termon.ui.widget.TermonSwitch
+                        android:id="@+id/switchAutoExitSmart"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        style="@style/Thermald.Switch"
+                        android:checked="false"
+                        android:thumb="@drawable/bg_termon_switch_thumb"
+                        android:track="@drawable/bg_termon_switch_track"
+                        app:thumbTint="@null"
+                        app:trackTint="@null"
+                        app:useMaterialThemeColors="false"/>
+                </LinearLayout>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
@@ -1040,12 +1090,12 @@
                 android:gravity="center_vertical">
 
                 <FrameLayout
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
+                    android:layout_width="36dp"
+                    android:layout_height="36dp"
                     android:background="@drawable/bg_termon_icon_badge">
                     <ImageView
-                        android:layout_width="19dp"
-                        android:layout_height="19dp"
+                        android:layout_width="18dp"
+                        android:layout_height="18dp"
                         android:layout_gravity="center"
                         android:src="@drawable/ic_perm_shield"
                         app:tint="@color/text"
@@ -1058,14 +1108,14 @@
                     android:layout_weight="1"
                     android:orientation="vertical"
                     android:layout_marginStart="12dp"
-                    android:layout_marginEnd="10dp">
+                    android:layout_marginEnd="12dp">
 
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:text="Izin &amp; Akses"
                         android:textColor="@color/text"
-                        android:textSize="14.5sp"
+                        android:textSize="14sp"
                         android:maxLines="1"
                         android:ellipsize="end"
                         android:fontFamily="sans-serif-medium"/>
@@ -1096,93 +1146,14 @@
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <com.google.android.material.card.MaterialCardView
-            android:id="@+id/cardGameResolution"
-            style="@style/CardStyle"
-            android:visibility="gone"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginBottom="12dp"
-            android:clickable="true"
-            android:foreground="?attr/selectableItemBackground"
-            android:focusable="true"
-            app:contentPadding="16dp">
-
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="horizontal"
-                android:baselineAligned="false"
-                android:gravity="center_vertical">
-
-                <FrameLayout
-                    android:layout_width="38dp"
-                    android:layout_height="38dp"
-                    android:background="@drawable/bg_termon_icon_badge">
-                    <ImageView
-                        android:layout_width="20dp"
-                        android:layout_height="20dp"
-                        android:layout_gravity="center"
-                        android:src="@drawable/ic_game_res"
-                        app:tint="@color/text"
-                        android:contentDescription="Resolusi Game"/>
-                </FrameLayout>
-
-                <LinearLayout
-                    android:layout_width="0dp"
-                    android:layout_height="wrap_content"
-                    android:layout_weight="1"
-                    android:layout_marginStart="12dp"
-                    android:orientation="vertical">
-
-                    <TextView
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:text="Resolusi Game"
-                        android:textColor="@color/text"
-                        android:textSize="14sp"
-                        android:fontFamily="sans-serif-medium"/>
-
-                    <TextView
-                        android:id="@+id/tvGameResStatus"
-                        android:layout_width="wrap_content"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="2dp"
-                        android:text="Atur skala render khusus per game"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="12sp"/>
-                </LinearLayout>
-
-                <TextView
-                    android:id="@+id/badgeGameResCount"
-                    android:layout_width="wrap_content"
-                    android:layout_height="24dp"
-                    android:gravity="center"
-                    android:paddingHorizontal="9dp"
-                    android:layout_marginEnd="6dp"
-                    android:text="Bawaan"
-                    android:textColor="@color/text_secondary"
-                    android:textSize="11sp"
-                    android:textStyle="bold"
-                    android:background="@drawable/badge_bg"/>
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="›"
-                    android:textColor="@color/text_tertiary"
-                    android:textSize="20sp"/>
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="OPTIMASI SISTEM"
+            android:text="Optimasi sistem"
             android:textColor="@color/text_secondary"
-            android:textSize="11sp"
-            android:textStyle="bold"
-            android:letterSpacing="0.08"
+            android:textSize="12sp"
+            android:fontFamily="sans-serif-medium"
+            android:layout_marginStart="4dp"
             android:layout_marginBottom="8dp"/>
 
         <com.google.android.material.card.MaterialCardView
@@ -1200,16 +1171,16 @@
                     android:id="@+id/tv_optimizer_status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Rapikan memori RAM, jaringan, dan penyimpanan dalam satu ketukan."
+                    android:text="Segarkan proses latar belakang aplikasi yang aman."
                     android:textColor="@color/text_secondary"
-                    android:textSize="12.5sp"/>
+                    android:textSize="12sp"/>
 
                 <ProgressBar
                     android:id="@+id/optProgressBar"
                     style="?android:attr/progressBarStyleHorizontal"
                     android:layout_width="match_parent"
-                    android:layout_height="5dp"
-                    android:layout_marginTop="10dp"
+                    android:layout_height="4dp"
+                    android:layout_marginTop="12dp"
                     android:layout_marginBottom="12dp"
                     android:max="100"
                     android:progress="0"
@@ -1225,11 +1196,10 @@
                     style="@style/Thermald.Button.Filled"
                     android:layout_width="match_parent"
                     android:layout_height="48dp"
-                    android:text="Optimasi Sistem &amp; Memori"
+                    android:text="Segarkan RAM Aplikasi"
                     android:textSize="13.5sp"
                     android:textStyle="bold"/>
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </LinearLayout>
-    </FrameLayout>
 </androidx.core.widget.NestedScrollView>

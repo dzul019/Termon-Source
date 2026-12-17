@@ -18,6 +18,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.content.res.Configuration;
 import android.graphics.Bitmap;
+import android.graphics.BitmapShader;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
@@ -25,6 +26,8 @@ import android.graphics.LinearGradient;
 import android.graphics.Path;
 import android.graphics.Shader;
 import android.graphics.PixelFormat;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.Rect;
 import android.graphics.RectF;
 import android.graphics.Typeface;
@@ -46,7 +49,6 @@ import android.text.TextWatcher;
 import android.widget.EditText;
 import android.util.LruCache;
 import android.util.TypedValue;
-import android.view.Choreographer;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.VelocityTracker;
@@ -77,6 +79,7 @@ import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.core.TermonModuleManager;
 import com.ilmi.termon.core.AntiFpsDropEngine;
 import com.ilmi.termon.core.ChargingManager;
+import com.ilmi.termon.core.NodeCapability;
 import com.ilmi.termon.core.GovernorEngine;
 import com.ilmi.termon.core.ThermalMap;
 import com.ilmi.termon.tile.GamingTile;
@@ -111,9 +114,11 @@ public class FloatingMonitorService extends Service {
     }
 
     private static final String CHANNEL_ID = "float_mon";
+    private static final String THERMAL_ALERT_CHANNEL_ID = "termon_thermal_alert";
     private static final String SIDEBAR_PREFS = "termon_sidebar_prefs";
     private static final String KEY_PINNED_APPS = "pinned_popup_apps";
     private static final int NOTIF_ID = 9003;
+    private static final int THERMAL_ALERT_NOTIF_ID = 9004;
     private static final PathInterpolator MAC_SPRING = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
     private static final PathInterpolator MAC_CLOSE_EASE = new PathInterpolator(0.16f, 1.0f, 0.30f, 1.0f);
 
@@ -150,6 +155,7 @@ public class FloatingMonitorService extends Service {
     private TextView sbPingPill;
     private FrameLayout modeTrack;
     private View modeIndicator;
+    private ObjectAnimator modeIndicatorAnim;
     private GradientDrawable modeIndicatorBg;
     private TextView sbModeSmart, sbModeEco, sbModeBal, sbModeTurbo;
     private LinearLayout brightnessPopup;
@@ -164,7 +170,9 @@ public class FloatingMonitorService extends Service {
     private ChamferedRailContainer floatingAppRail;
     private int maxDeviceBrightness = 255;
     private Runnable afkDimBackRunnable;
+    private Runnable afkPixelShiftRunnable;
     private Runnable searchDebounceRunnable;
+    private long lastThermalAlertMs = 0L;
     private final LruCache<String, Bitmap> iconCache = new LruCache<String, Bitmap>(2560) {
         @Override
         protected int sizeOf(String key, Bitmap value) {
@@ -241,6 +249,9 @@ public class FloatingMonitorService extends Service {
         }
     };
     private FrameLayout afkOverlayView;
+    private View closingAfkOverlayView;
+    private View closingSidebarScrimView;
+    private View screenshotFlashView;
     private TextView afkClockView, afkBatView;
 
     private LinearLayout winBarView;
@@ -277,6 +288,7 @@ public class FloatingMonitorService extends Service {
     private boolean appPickerMode = false;
     private boolean fpsTrackingActive = false;
     private volatile boolean isRooted = false;
+    private volatile boolean rootProbeSettled = false;
     private int currentAccentColor = COL_ACCENT_BAL;
 
     private final List<WheelAction> wheelActions = new ArrayList<>();
@@ -299,34 +311,10 @@ public class FloatingMonitorService extends Service {
         }
     };
 
-    private long fpsLastNs = 0L;
-    private int fpsFrames = 0;
     private volatile int currentFps = 0;
     private volatile int currentFpsLow1 = 0;
     private volatile int fpsMissCount = 0;
     private volatile long winBarShownAtMs = 0L;
-
-    private final Choreographer.FrameCallback frameCallback = new Choreographer.FrameCallback() {
-        @Override
-        public void doFrame(long frameTimeNanos) {
-            if (!fpsTrackingActive) return;
-            if (fpsLastNs == 0L) fpsLastNs = frameTimeNanos;
-            fpsFrames++;
-            long diff = frameTimeNanos - fpsLastNs;
-            if (diff >= 650_000_000L) {
-                int maxHz = Math.max(60, displayRefreshHz);
-                int raw = Math.round((fpsFrames * 1_000_000_000f) / diff);
-                if (raw > maxHz) raw = maxHz;
-                if (raw < 1) raw = 1;
-                if (!fpsIsKernelReal && !isRooted && !com.ilmi.termon.core.ShizukuBridge.isReady()) {
-                    currentFps = 0;
-                }
-                fpsFrames = 0;
-                fpsLastNs = frameTimeNanos;
-            }
-            Choreographer.getInstance().postFrameCallback(this);
-        }
-    };
 
     private int readKernelFpsIfRoot(String knownFg) {
         boolean shz = com.ilmi.termon.core.ShizukuBridge.isReady();
@@ -522,13 +510,23 @@ public class FloatingMonitorService extends Service {
             }
         } catch (Throwable ignored) {}
         postBg(() -> {
-            isRooted = SecurityToolkit.isRootAvailable();
-            if (isRooted) {
+            boolean rooted = false;
+            try {
+                rooted = SecurityToolkit.isRootAvailable();
+            } catch (Throwable ignored) {}
+            isRooted = rooted;
+            rootProbeSettled = true;
+            if (rooted) {
                 try {
                     int myPid = android.os.Process.myPid();
                     new Thread(() -> RootHandler.executeCommand("echo -900 > /proc/" + myPid + "/oom_score_adj 2>/dev/null")).start();
                 } catch (Throwable ignored) {}
             }
+            handler.post(() -> {
+                if (serviceDestroyed) return;
+                updateFpsTrackingState();
+                syncWheelStates();
+            });
         });
         try {
             android.content.IntentFilter sf = new android.content.IntentFilter("com.ilmi.termon.ACTION_SYNC_SURFACES");
@@ -561,7 +559,7 @@ public class FloatingMonitorService extends Service {
     };
 
     private void updateFpsTrackingState() {
-        if (wantHud && !isRooted && !com.ilmi.termon.core.ShizukuBridge.isReady()) {
+        if (wantHud && rootProbeSettled && !isRooted && !com.ilmi.termon.core.ShizukuBridge.isReady()) {
             wantHud = false;
             hudRunning = false;
             ProfileState.setMonitorOverlayEnabled(this, false);
@@ -654,9 +652,39 @@ public class FloatingMonitorService extends Service {
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Termon Overlay", NotificationManager.IMPORTANCE_LOW);
+            NotificationChannel alertCh = new NotificationChannel(THERMAL_ALERT_CHANNEL_ID, "Peringatan Suhu Termon", NotificationManager.IMPORTANCE_HIGH);
             NotificationManager nm = getSystemService(NotificationManager.class);
-            if (nm != null) nm.createNotificationChannel(ch);
+            if (nm != null) {
+                nm.createNotificationChannel(ch);
+                nm.createNotificationChannel(alertCh);
+            }
         }
+    }
+
+    private void maybeNotifyThermalAlert(int cpuTemp) {
+        if (cpuTemp <= 0 || serviceDestroyed) return;
+        int limit = ProfileState.getThermalAlertLimit(this);
+        if (limit <= 0 || cpuTemp < limit) return;
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastThermalAlertMs < 120_000L) return;
+        if (Build.VERSION.SDK_INT >= 33
+            && ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            return;
+        }
+        lastThermalAlertMs = now;
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (nm != null) {
+                Notification n = new NotificationCompat.Builder(this, THERMAL_ALERT_CHANNEL_ID)
+                    .setContentTitle("Peringatan Suhu CPU " + cpuTemp + "°C")
+                    .setContentText("Suhu melebihi batas " + limit + "°C. Pertimbangkan turunkan beban atau aktifkan Mode Hemat.")
+                    .setSmallIcon(R.drawable.ic_notif_termon)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .build();
+                nm.notify(THERMAL_ALERT_NOTIF_ID, n);
+            }
+        } catch (Throwable ignored) {}
     }
 
     private Notification buildNotification() {
@@ -672,10 +700,73 @@ public class FloatingMonitorService extends Service {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, getResources().getDisplayMetrics()));
     }
 
+    private float sp(float v) {
+        return TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, v, getResources().getDisplayMetrics());
+    }
+
     private int overlayType() {
         return Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
             ? WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY
             : WindowManager.LayoutParams.TYPE_PHONE;
+    }
+
+    private boolean canDrawOverlayNow() {
+        return windowManager != null && (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(this));
+    }
+
+    private int[] getSafeOverlayInsets() {
+        int left = 0;
+        int top = 0;
+        int right = 0;
+        int bottom = 0;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && windowManager != null) {
+                android.view.WindowInsets wi = windowManager.getCurrentWindowMetrics().getWindowInsets();
+                android.graphics.Insets ins = wi.getInsetsIgnoringVisibility(
+                    android.view.WindowInsets.Type.displayCutout() | android.view.WindowInsets.Type.systemBars()
+                );
+                left = Math.max(0, ins.left);
+                top = Math.max(0, ins.top);
+                right = Math.max(0, ins.right);
+                bottom = Math.max(0, ins.bottom);
+            }
+        } catch (Throwable ignored) {}
+        return new int[]{left, top, right, bottom};
+    }
+
+    private int[] getDisplayCutoutInsets() {
+        int left = 0, top = 0, right = 0, bottom = 0;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && windowManager != null) {
+                android.view.WindowInsets wi = windowManager.getMaximumWindowMetrics().getWindowInsets();
+                android.graphics.Insets ins = wi.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.displayCutout());
+                left = Math.max(0, ins.left);
+                top = Math.max(0, ins.top);
+                right = Math.max(0, ins.right);
+                bottom = Math.max(0, ins.bottom);
+            }
+        } catch (Throwable ignored) {}
+        return new int[]{left, top, right, bottom};
+    }
+
+    private int[] getRealScreenSize() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && windowManager != null) {
+                android.graphics.Rect b = windowManager.getMaximumWindowMetrics().getBounds();
+                if (b.width() > 0 && b.height() > 0) {
+                    return new int[]{b.width(), b.height()};
+                }
+            }
+            if (windowManager != null && windowManager.getDefaultDisplay() != null) {
+                android.graphics.Point p = new android.graphics.Point();
+                windowManager.getDefaultDisplay().getRealSize(p);
+                if (p.x > 0 && p.y > 0) {
+                    return new int[]{p.x, p.y};
+                }
+            }
+        } catch (Throwable ignored) {}
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        return new int[]{dm.widthPixels, dm.heightPixels};
     }
 
     private void applyCutoutEdge(WindowManager.LayoutParams lp) {
@@ -744,7 +835,10 @@ public class FloatingMonitorService extends Service {
         TextView tv = new TextView(this);
         tv.setTextColor(Color.WHITE);
         tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        tv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        tv.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            tv.setFontFeatureSettings("tnum");
+        }
         tv.setIncludeFontPadding(false);
         tv.setText("--");
         slot.addView(tv);
@@ -753,7 +847,7 @@ public class FloatingMonitorService extends Service {
 
     @SuppressLint("ClickableViewAccessibility")
     private void ensureHudShown() {
-        if (hudView != null) return;
+        if (hudView != null || !canDrawOverlayNow()) return;
 
         hudView = new LinearLayout(this);
         hudView.setOrientation(LinearLayout.HORIZONTAL);
@@ -789,7 +883,12 @@ public class FloatingMonitorService extends Service {
         metricsExtra.addView(batSlot);
         hudView.addView(metricsExtra);
 
-        hudChevron = null;
+        hudChevron = new ChevronIconView(this);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(dp(12), dp(14));
+        clp.leftMargin = dp(5);
+        hudChevron.setLayoutParams(clp);
+        hudChevron.setPointRight(collapsed);
+        hudView.addView(hudChevron);
 
         hudParams = new WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -799,9 +898,10 @@ public class FloatingMonitorService extends Service {
             PixelFormat.TRANSLUCENT
         );
         applyCutoutEdge(hudParams);
+        int[] safeIns = getSafeOverlayInsets();
         hudParams.gravity = Gravity.TOP | Gravity.START;
-        hudParams.x = dp(12);
-        hudParams.y = dp(48);
+        hudParams.x = Math.max(dp(12), safeIns[0] + dp(8));
+        hudParams.y = Math.max(dp(48), safeIns[1] + dp(8));
 
         hudView.setOnTouchListener(new View.OnTouchListener() {
             private int ix, iy;
@@ -809,7 +909,7 @@ public class FloatingMonitorService extends Service {
             private boolean dragged;
             @Override
             public boolean onTouch(View v, MotionEvent e) {
-                switch (e.getAction()) {
+                switch (e.getActionMasked()) {
                     case MotionEvent.ACTION_DOWN:
                         ix = hudParams.x;
                         iy = hudParams.y;
@@ -823,30 +923,104 @@ public class FloatingMonitorService extends Service {
                         if (Math.abs(dx) > dp(12) || Math.abs(dy) > dp(12)) dragged = true;
                         hudParams.x = ix + dx;
                         hudParams.y = iy + dy;
+                        clampHudCoords();
                         try { if (hudView != null && hudView.isAttachedToWindow()) windowManager.updateViewLayout(hudView, hudParams); } catch (Throwable ignored) {}
                         return true;
                     case MotionEvent.ACTION_UP:
                         if (!dragged) toggleHudCollapse();
+                        else {
+                            clampHudCoords();
+                            try { if (hudView != null && hudView.isAttachedToWindow()) windowManager.updateViewLayout(hudView, hudParams); } catch (Throwable ignored) {}
+                        }
+                        return true;
+                    case MotionEvent.ACTION_CANCEL:
+                        dragged = false;
+                        clampHudCoords();
+                        try { if (hudView != null && hudView.isAttachedToWindow()) windowManager.updateViewLayout(hudView, hudParams); } catch (Throwable ignored) {}
                         return true;
                 }
                 return false;
             }
         });
 
-        try { windowManager.addView(hudView, hudParams); } catch (Throwable ignored) {}
+        try {
+            windowManager.addView(hudView, hudParams);
+        } catch (Throwable ignored) {
+            clearHudViewRefs();
+        }
+    }
+
+    private void clearHudViewRefs() {
+        hudView = null;
+        metricsExtra = null;
+        tvFps = null;
+        tvCpu = null;
+        tvGpu = null;
+        tvBat = null;
+        ivFps = null;
+        ivCpu = null;
+        ivGpu = null;
+        ivBat = null;
+        hudChevron = null;
     }
 
     private void removeHud() {
-        if (hudView != null) {
-            try { windowManager.removeView(hudView); } catch (Throwable ignored) {}
-            hudView = null;
+        View hv = hudView;
+        clearHudViewRefs();
+        if (hv != null) {
+            try { hv.animate().cancel(); } catch (Throwable ignored) {}
+            try { if (windowManager != null && hv.isAttachedToWindow()) windowManager.removeView(hv); } catch (Throwable ignored) {}
         }
+    }
+
+    private void clampHudCoords() {
+        if (hudParams == null) return;
+        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int[] safeIns = getSafeOverlayInsets();
+        int w = (hudView != null && hudView.getWidth() > 0) ? hudView.getWidth() : dp(120);
+        int h = (hudView != null && hudView.getHeight() > 0) ? hudView.getHeight() : dp(30);
+        int minX = Math.max(dp(6), safeIns[0] + dp(4));
+        int maxX = Math.max(minX, dm.widthPixels - safeIns[2] - w - dp(6));
+        int minY = Math.max(dp(6), safeIns[1] + dp(4));
+        int maxY = Math.max(minY, dm.heightPixels - safeIns[3] - h - dp(6));
+        hudParams.x = Math.max(minX, Math.min(maxX, hudParams.x));
+        hudParams.y = Math.max(minY, Math.min(maxY, hudParams.y));
     }
 
     private void toggleHudCollapse() {
         collapsed = !collapsed;
-        if (metricsExtra != null) metricsExtra.setVisibility(collapsed ? View.GONE : View.VISIBLE);
         if (hudChevron != null) hudChevron.setPointRight(collapsed);
+        if (metricsExtra != null) {
+            metricsExtra.animate().cancel();
+            if (collapsed) {
+                metricsExtra.setPivotX(0f);
+                metricsExtra.animate()
+                    .alpha(0f)
+                    .scaleX(0.86f)
+                    .scaleY(0.92f)
+                    .setDuration(140L)
+                    .setInterpolator(MAC_CLOSE_EASE)
+                    .withEndAction(() -> {
+                        if (collapsed && metricsExtra != null) {
+                            metricsExtra.setVisibility(View.GONE);
+                        }
+                    })
+                    .start();
+            } else {
+                metricsExtra.setVisibility(View.VISIBLE);
+                metricsExtra.setPivotX(0f);
+                metricsExtra.setAlpha(0f);
+                metricsExtra.setScaleX(0.86f);
+                metricsExtra.setScaleY(0.92f);
+                metricsExtra.animate()
+                    .alpha(1f)
+                    .scaleX(1f)
+                    .scaleY(1f)
+                    .setDuration(180L)
+                    .setInterpolator(MAC_SPRING)
+                    .start();
+            }
+        }
     }
 
     private void styleEdgeHandlePill() {
@@ -878,6 +1052,7 @@ public class FloatingMonitorService extends Service {
 
     @SuppressLint("ClickableViewAccessibility")
     private void ensureEdgeHandleShown() {
+        if (!canDrawOverlayNow()) return;
         if (edgeHandleView != null) {
             updateHandleGravity();
             return;
@@ -901,6 +1076,9 @@ public class FloatingMonitorService extends Service {
                 | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         );
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            handleParams.setFitInsetsTypes(0);
+        }
         applyCutoutEdge(handleParams);
         handleParams.gravity = Gravity.TOP | (dockRight ? Gravity.END : Gravity.START);
         handleParams.x = 0;
@@ -973,7 +1151,10 @@ public class FloatingMonitorService extends Service {
             sSidebarActive = true;
             scheduleHandleIdleFade();
             ProfileState.syncAllSurfaces(this);
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            edgeHandleView = null;
+            edgeHandlePill = null;
+        }
     }
 
     private boolean isLandscapeNow() {
@@ -1008,8 +1189,15 @@ public class FloatingMonitorService extends Service {
                 removeEdgeGuardOverlays();
                 ensureEdgeGuardOverlays();
             }
+            if (hudView != null && hudParams != null && hudView.isAttachedToWindow()) {
+                clampHudCoords();
+                try { windowManager.updateViewLayout(hudView, hudParams); } catch (Throwable ignored) {}
+            }
             updateHandleGravity();
-            if (edgeHandlePill != null && !sidebarOpen) {
+            if (sidebarOpen) {
+                closeGameSidebarPanel();
+                handler.postDelayed(this::openGameSidebarPanel, 120L);
+            } else if (edgeHandlePill != null) {
                 edgeHandlePill.setAlpha(0.68f);
             }
         });
@@ -1030,13 +1218,14 @@ public class FloatingMonitorService extends Service {
 
     @SuppressLint("ClickableViewAccessibility")
     private void showMacWindowBar(String pkg, String appLabel, Rect bounds) {
+        if (!canDrawOverlayNow()) return;
         winBarShownAtMs = System.currentTimeMillis();
         removeMacWindowBar();
         activeFloatingPkg = pkg;
         winBarMini = false;
 
-        int barW = Math.max(dp(210), bounds != null ? bounds.width() : dp(260));
-        int barH = dp(32);
+        int barW = Math.max(dp(220), bounds != null ? bounds.width() : dp(260));
+        int barH = dp(36);
 
         winBarView = new LinearLayout(this);
         winBarView.setOrientation(LinearLayout.HORIZONTAL);
@@ -1128,26 +1317,44 @@ public class FloatingMonitorService extends Service {
             PixelFormat.TRANSLUCENT
         );
         applyCutoutEdge(winBarParams);
+        int[] wbSafe = getSafeOverlayInsets();
+        android.util.DisplayMetrics wbDm = getResources().getDisplayMetrics();
+        int initMinX = Math.max(dp(4), wbSafe[0] + dp(4));
+        int initMaxX = Math.max(initMinX, wbDm.widthPixels - wbSafe[2] - barW - dp(4));
+        int initMinY = Math.max(dp(10), wbSafe[1] + dp(4));
+        int initMaxY = Math.max(initMinY, wbDm.heightPixels - wbSafe[3] - barH - dp(4));
         winBarParams.gravity = Gravity.TOP | Gravity.START;
-        winBarParams.x = bounds != null ? bounds.left : dp(28);
-        winBarParams.y = bounds != null ? Math.max(dp(26), bounds.top - barH - dp(6)) : dp(42);
+        winBarParams.x = Math.max(initMinX, Math.min(initMaxX, bounds != null ? bounds.left : dp(28)));
+        winBarParams.y = Math.max(initMinY, Math.min(initMaxY, bounds != null ? (bounds.top - barH - dp(6)) : dp(42)));
 
         winBarView.setOnTouchListener(new View.OnTouchListener() {
-            private int ix, iy;
+            private int ix, iy, minX, maxX, minY, maxY;
             private float tx, ty;
             @Override
             public boolean onTouch(View v, MotionEvent e) {
-                switch (e.getAction()) {
-                    case MotionEvent.ACTION_DOWN:
+                switch (e.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN: {
+                        int[] ins = getSafeOverlayInsets();
+                        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+                        int curW = winBarView != null && winBarView.getWidth() > 0 ? winBarView.getWidth() : barW;
+                        int curH = winBarView != null && winBarView.getHeight() > 0 ? winBarView.getHeight() : barH;
+                        minX = Math.max(dp(4), ins[0] + dp(4));
+                        maxX = Math.max(minX, dm.widthPixels - ins[2] - curW - dp(4));
+                        minY = Math.max(dp(8), ins[1] + dp(4));
+                        maxY = Math.max(minY, dm.heightPixels - ins[3] - curH - dp(4));
                         ix = winBarParams.x;
                         iy = winBarParams.y;
                         tx = e.getRawX();
                         ty = e.getRawY();
                         return true;
+                    }
                     case MotionEvent.ACTION_MOVE:
-                        winBarParams.x = ix + Math.round(e.getRawX() - tx);
-                        winBarParams.y = iy + Math.round(e.getRawY() - ty);
+                        winBarParams.x = Math.max(minX, Math.min(maxX, ix + Math.round(e.getRawX() - tx)));
+                        winBarParams.y = Math.max(minY, Math.min(maxY, iy + Math.round(e.getRawY() - ty)));
                         try { if (winBarView != null && winBarView.isAttachedToWindow()) windowManager.updateViewLayout(winBarView, winBarParams); } catch (Throwable ignored) {}
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
                         return true;
                 }
                 return false;
@@ -1167,7 +1374,7 @@ public class FloatingMonitorService extends Service {
 
     private View buildTrafficDot(int color) {
         FrameLayout hit = new FrameLayout(this);
-        hit.setLayoutParams(new LinearLayout.LayoutParams(dp(20), dp(24)));
+        hit.setLayoutParams(new LinearLayout.LayoutParams(dp(32), dp(32)));
         View dot = new View(this);
         FrameLayout.LayoutParams dlp = new FrameLayout.LayoutParams(dp(10.5f), dp(10.5f));
         dlp.gravity = Gravity.CENTER;
@@ -1205,9 +1412,11 @@ public class FloatingMonitorService extends Service {
     }
 
     private void removeMacWindowBar() {
-        if (winBarView != null) {
-            try { windowManager.removeView(winBarView); } catch (Throwable ignored) {}
-            winBarView = null;
+        View wb = winBarView;
+        winBarView = null;
+        if (wb != null) {
+            try { wb.animate().cancel(); } catch (Throwable ignored) {}
+            try { if (windowManager != null && wb.isAttachedToWindow()) windowManager.removeView(wb); } catch (Throwable ignored) {}
         }
         activeFloatingPkg = "";
         winBarMini = false;
@@ -1753,7 +1962,7 @@ public class FloatingMonitorService extends Service {
         setSidebarShellVisible(false);
 
         final ChamferedPopupContainer pop = new ChamferedPopupContainer(this);
-        pop.setAccentColor(0xFF38BDF8);
+        pop.setAccentColor(currentAccentColor);
         pop.setOrientation(LinearLayout.VERTICAL);
         pop.setPadding(dp(16), dp(14), dp(16), dp(14));
         pop.setClickable(true);
@@ -1789,14 +1998,14 @@ public class FloatingMonitorService extends Service {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(dp(12), dp(9), dp(12), dp(9));
-            row.setBackground(roundedBox(sel ? 0x2E38BDF8 : 0x16FFFFFF, sel ? 0xFF38BDF8 : 0x30FFFFFF, 9f));
+            row.setBackground(roundedBox(sel ? withAlpha(currentAccentColor, 46) : 0x16FFFFFF, sel ? currentAccentColor : 0x30FFFFFF, 9f));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.bottomMargin = dp(7);
             row.setLayoutParams(rlp);
 
             TextView t1 = new TextView(this);
             t1.setText(items[i][0]);
-            t1.setTextColor(sel ? 0xFF38BDF8 : 0xFFF1F5F9);
+            t1.setTextColor(sel ? currentAccentColor : 0xFFF1F5F9);
             t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             t1.setTypeface(Typeface.DEFAULT_BOLD);
             row.addView(t1);
@@ -1821,7 +2030,7 @@ public class FloatingMonitorService extends Service {
         pop.setAlpha(0f);
         pop.setScaleX(0.92f);
         pop.setScaleY(0.92f);
-        pop.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).start();
+        pop.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200L).setInterpolator(MAC_SPRING).start();
     }
 
     private void applyVisualFilterMode(int mode) {
@@ -1887,7 +2096,7 @@ public class FloatingMonitorService extends Service {
         setSidebarShellVisible(false);
 
         final ChamferedPopupContainer pop = new ChamferedPopupContainer(this);
-        pop.setAccentColor(0xFF38BDF8);
+        pop.setAccentColor(currentAccentColor);
         pop.setOrientation(LinearLayout.VERTICAL);
         pop.setPadding(dp(16), dp(14), dp(16), dp(14));
         pop.setClickable(true);
@@ -1923,14 +2132,14 @@ public class FloatingMonitorService extends Service {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(dp(12), dp(8), dp(12), dp(8));
-            row.setBackground(roundedBox(sel ? 0x2E38BDF8 : 0x16FFFFFF, sel ? 0xFF38BDF8 : 0x30FFFFFF, 9f));
+            row.setBackground(roundedBox(sel ? withAlpha(currentAccentColor, 46) : 0x16FFFFFF, sel ? currentAccentColor : 0x30FFFFFF, 9f));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.bottomMargin = dp(6);
             row.setLayoutParams(rlp);
 
             TextView t1 = new TextView(this);
             t1.setText(items[i][0]);
-            t1.setTextColor(sel ? 0xFF38BDF8 : 0xFFF1F5F9);
+            t1.setTextColor(sel ? currentAccentColor : 0xFFF1F5F9);
             t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             t1.setTypeface(Typeface.DEFAULT_BOLD);
             row.addView(t1);
@@ -1955,7 +2164,7 @@ public class FloatingMonitorService extends Service {
         pop.setAlpha(0f);
         pop.setScaleX(0.92f);
         pop.setScaleY(0.92f);
-        pop.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).start();
+        pop.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200L).setInterpolator(MAC_SPRING).start();
     }
 
     private void togglePingOverlay() {
@@ -2062,7 +2271,7 @@ public class FloatingMonitorService extends Service {
     @SuppressLint("ClickableViewAccessibility")
     private boolean ensurePingOverlay() {
         if (pingOverlayView != null) return true;
-        if (windowManager == null) return false;
+        if (!canDrawOverlayNow()) return false;
         LinearLayout pill = new LinearLayout(this);
         pill.setOrientation(LinearLayout.HORIZONTAL);
         pill.setGravity(Gravity.CENTER_VERTICAL);
@@ -2207,7 +2416,7 @@ public class FloatingMonitorService extends Service {
         setSidebarShellVisible(false);
 
         final ChamferedPopupContainer pop = new ChamferedPopupContainer(this);
-        pop.setAccentColor(0xFF38BDF8);
+        pop.setAccentColor(currentAccentColor);
         pop.setOrientation(LinearLayout.VERTICAL);
         pop.setPadding(dp(16), dp(14), dp(16), dp(14));
         pop.setClickable(true);
@@ -2243,14 +2452,14 @@ public class FloatingMonitorService extends Service {
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.VERTICAL);
             row.setPadding(dp(12), dp(9), dp(12), dp(9));
-            row.setBackground(roundedBox(sel ? 0x2E38BDF8 : 0x16FFFFFF, sel ? 0xFF38BDF8 : 0x30FFFFFF, 9f));
+            row.setBackground(roundedBox(sel ? withAlpha(currentAccentColor, 46) : 0x16FFFFFF, sel ? currentAccentColor : 0x30FFFFFF, 9f));
             LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             rlp.bottomMargin = dp(7);
             row.setLayoutParams(rlp);
 
             TextView t1 = new TextView(this);
             t1.setText(items[i][0]);
-            t1.setTextColor(sel ? 0xFF38BDF8 : 0xFFF1F5F9);
+            t1.setTextColor(sel ? currentAccentColor : 0xFFF1F5F9);
             t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
             t1.setTypeface(Typeface.DEFAULT_BOLD);
             row.addView(t1);
@@ -2275,7 +2484,7 @@ public class FloatingMonitorService extends Service {
         pop.setAlpha(0f);
         pop.setScaleX(0.92f);
         pop.setScaleY(0.92f);
-        pop.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(150L).start();
+        pop.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(200L).setInterpolator(MAC_SPRING).start();
     }
 
     private void toggleScreenRecord() {
@@ -2501,7 +2710,6 @@ public class FloatingMonitorService extends Service {
             dndBlocked = next;
             getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).edit().putBoolean("dnd_blocked", next).apply();
             ProfileState.syncAllSurfaces(this);
-            ProfileState.setGamingBoostEnabled(this, next);
             syncWheelStates();
             ProfileState.syncAllSurfaces(this);
             postBg(() -> {
@@ -2564,7 +2772,8 @@ public class FloatingMonitorService extends Service {
                 }
             } catch (Throwable ignored) {}
             try {
-                if (windowManager != null) {
+                if (canDrawOverlayNow() && !serviceDestroyed) {
+                    removeScreenshotFlashOverlay();
                     final View flash = new View(this);
                     flash.setBackgroundColor(0xD8FFFFFF);
                     int type = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -2579,9 +2788,17 @@ public class FloatingMonitorService extends Service {
                             | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
                             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                         PixelFormat.TRANSLUCENT);
-                    windowManager.addView(flash, lp);
+                    applyCutoutEdge(lp);
+                    screenshotFlashView = flash;
+                    try {
+                        windowManager.addView(flash, lp);
+                    } catch (Throwable addErr) {
+                        if (screenshotFlashView == flash) screenshotFlashView = null;
+                        throw addErr;
+                    }
                     flash.animate().alpha(0f).setDuration(200L).withEndAction(() -> {
-                        try { windowManager.removeView(flash); } catch (Throwable ignored) {}
+                        if (screenshotFlashView == flash) screenshotFlashView = null;
+                        try { if (windowManager != null && flash.isAttachedToWindow()) windowManager.removeView(flash); } catch (Throwable ignored) {}
                     }).start();
                 }
             } catch (Throwable ignored) {}
@@ -2624,10 +2841,17 @@ public class FloatingMonitorService extends Service {
             postBg(() -> {
                 String res = AntiFpsDropEngine.runQuickMemoryAndTrim(this);
                 int ramPct = AntiFpsDropEngine.readRamUsedPercent(this);
+                String ramSub = "Sudah optimal";
+                if (res != null) {
+                    java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\+(\\d+)\\s*MB").matcher(res);
+                    if (m.find()) {
+                        ramSub = "+" + m.group(1) + " MB";
+                    }
+                }
+                final String finalSub = ramSub;
                 handler.post(() -> {
-                    setActionSubtitle("ram", "Lega");
+                    setActionSubtitle("ram", finalSub);
                     if (telemetryView != null) telemetryView.setRamImmediate(ramPct);
-                    
                 });
             });
         }));
@@ -2677,8 +2901,30 @@ public class FloatingMonitorService extends Service {
             }
             boolean next = !ProfileState.isBypassEnabled(this);
             postBg(() -> {
-                ProfileState.setBypassEnabled(this, next);
-                try { ChargingManager.bypass(next); } catch (Throwable ignored) {}
+                NodeCapability.loadBypassNode();
+                String node = NodeCapability.bypassNode;
+                if (node == null || !node.matches("^/sys/class/power_supply/[a-zA-Z0-9._/-]+$")) {
+                    node = "/sys/class/power_supply/battery/bypass_charging";
+                }
+                boolean supported = NodeCapability.bypassSupported;
+                if (!supported) {
+                    String chk = RootHandler.executeCommand("test -w '" + node + "' && echo 1 || echo 0");
+                    supported = chk != null && chk.trim().equals("1");
+                }
+                if (!supported && next) {
+                    ProfileState.setBypassEnabled(this, false);
+                    handler.post(() -> {
+                        android.widget.Toast.makeText(this, "Perangkat ini tidak mendukung Bypass Cas", android.widget.Toast.LENGTH_SHORT).show();
+                        syncWheelStates();
+                    });
+                    return;
+                }
+                try {
+                    ChargingManager.bypass(next);
+                    ProfileState.setBypassEnabled(this, next);
+                } catch (Throwable ignored) {
+                    ProfileState.setBypassEnabled(this, false);
+                }
                 handler.post(this::syncWheelStates);
             });
         }));
@@ -2724,7 +2970,9 @@ public class FloatingMonitorService extends Service {
         }));
         wheelActions.add(new WheelAction("eq", "Audio EQ", R.drawable.ic_gs_speaker, 0, "Normal", this::openAudioEqPicker));
         wheelActions.add(new WheelAction("vfilter", "Filter Layar", R.drawable.ic_gs_sun, 0, "Mati", this::openVisualFilterPicker));
-        wheelActions.add(new WheelAction("edgeguard", "Kunci Tepi", R.drawable.ic_gs_lock, 0, "Mati", this::toggleEdgeGuard));
+        WheelAction edgeAct = new WheelAction("edgeguard", "Kunci Tepi", R.drawable.ic_gs_lock, 0, "Mati", this::toggleEdgeGuard);
+        edgeAct.onLongClick = this::openEdgeGuardPicker;
+        wheelActions.add(edgeAct);
         wheelActions.add(new WheelAction("hud", "Pill FPS", R.drawable.ic_hud_fps, 0, "Mati", () -> {
             boolean canFps = isRooted || com.ilmi.termon.core.ShizukuBridge.isReady();
             if (!wantHud && !canFps) {
@@ -2803,15 +3051,10 @@ public class FloatingMonitorService extends Service {
         wantHud = ProfileState.isMonitorOverlayEnabled(this);
 
         for (WheelAction a : wheelActions) {
-            if ("apps".equals(a.id)) {
-                a.active = appTrayOpen;
-                a.needRoot = false;
-                a.partialMode = false;
-                a.subtitle = "Pop-up";
-            } else if ("ram".equals(a.id)) {
+            if ("ram".equals(a.id)) {
                 a.needRoot = false;
                 a.partialMode = !isRooted;
-                a.subtitle = isRooted ? "Siap" : (shzReady ? "Shizuku · Parsial" : "Parsial");
+                a.subtitle = isRooted ? "Siap" : (shzReady ? "Shizuku" : "Cache");
             } else if ("dnd".equals(a.id)) {
                 android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 boolean hasDndPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
@@ -2825,7 +3068,7 @@ public class FloatingMonitorService extends Service {
                 a.active = false;
                 a.needRoot = false;
                 a.partialMode = !isRooted;
-                a.subtitle = (isRooted || shzReady || TermonAccessibilityService.isReady()) ? (isRooted ? "Siap" : "Parsial") : "Izin";
+                a.subtitle = (isRooted || shzReady || TermonAccessibilityService.isReady()) ? "Siap" : "Izin";
             } else if ("rec".equals(a.id)) {
                 boolean recOn = ScreenRecordService.isRecording;
                 a.active = recOn;
@@ -2835,13 +3078,6 @@ public class FloatingMonitorService extends Service {
             } else if ("crosshair".equals(a.id)) {
                 a.active = crosshairMode > 0;
                 a.subtitle = CROSSHAIR_STYLE_NAMES[Math.max(0, Math.min(CROSSHAIR_STYLE_NAMES.length - 1, crosshairMode))];
-            } else if ("bright".equals(a.id)) {
-                boolean canBri = (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(this)) || isRooted || shzReady;
-                boolean effLocked = canBri && brightLocked;
-                a.active = brightnessOpen || effLocked;
-                a.needRoot = !canBri;
-                a.partialMode = false;
-                a.subtitle = effLocked ? "Terkunci" : "Atur";
             } else if ("afk".equals(a.id)) {
                 a.active = false;
                 a.needRoot = false;
@@ -2852,7 +3088,7 @@ public class FloatingMonitorService extends Service {
                 a.needRoot = needPriv;
                 a.active = !needPriv && fpsStabilityOn;
                 a.partialMode = partialPriv;
-                a.subtitle = needPriv ? "Perlu Shizuku" : (fpsStabilityOn ? (a.partialMode ? "Aktif · Parsial" : "Aktif") : (a.partialMode ? "Shizuku · Parsial" : "Mati"));
+                a.subtitle = needPriv ? "Perlu Shizuku" : (fpsStabilityOn ? "Aktif" : "Mati");
             } else if ("bypass".equals(a.id)) {
                 a.needRoot = needRoot;
                 a.partialMode = false;
@@ -2875,11 +3111,6 @@ public class FloatingMonitorService extends Service {
                 a.partialMode = false;
                 a.active = visualFilterMode > 0;
                 a.subtitle = VISUAL_FILTER_NAMES[Math.max(0, Math.min(VISUAL_FILTER_NAMES.length - 1, visualFilterMode))];
-            } else if ("ping".equals(a.id)) {
-                a.needRoot = false;
-                a.partialMode = false;
-                a.active = pingActive;
-                a.subtitle = pingActive ? (lastPingMs > 0 ? (lastPingMs + " ms") : "Cek...") : "Mati";
             } else if ("edgeguard".equals(a.id)) {
                 a.needRoot = false;
                 a.partialMode = false;
@@ -3460,7 +3691,7 @@ public class FloatingMonitorService extends Service {
 
     @SuppressLint("ClickableViewAccessibility")
     private void openGameSidebarPanel() {
-        if (sidebarOpen || sidebarScrimView != null) return;
+        if (sidebarOpen || sidebarScrimView != null || !canDrawOverlayNow()) return;
         removeMacWindowBar();
         sidebarOpen = true;
         brightnessOpen = false;
@@ -3477,7 +3708,10 @@ public class FloatingMonitorService extends Service {
             }
         });
 
-        boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        int[] screenSz = getRealScreenSize();
+        int screenW = screenSz[0];
+        int screenH = screenSz[1];
+        boolean landscape = screenW > screenH;
         currentAccentColor = accentForSlot(activeModeSlot());
         buildWheelActions();
 
@@ -3485,13 +3719,18 @@ public class FloatingMonitorService extends Service {
             WindowManager.LayoutParams.MATCH_PARENT,
             WindowManager.LayoutParams.MATCH_PARENT,
             overlayType(),
-            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
             PixelFormat.TRANSLUCENT
         );
+        panelParams.gravity = Gravity.TOP | Gravity.START;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            panelParams.setFitInsetsTypes(0);
+        }
         applyCutoutEdge(panelParams);
 
         FrameLayout scrim = new FrameLayout(this);
-        scrim.setBackgroundColor(0x00000000);
+        scrim.setBackgroundColor(Color.TRANSPARENT);
         scrim.setAlpha(1f);
         scrim.setOnClickListener(v -> {
             if (activeAudioPicker != null || appTrayOpen) {
@@ -3501,22 +3740,34 @@ public class FloatingMonitorService extends Service {
             }
         });
 
-        int screenH = getResources().getDisplayMetrics().heightPixels;
-        int bladeW = dp(landscape ? 248 : 252);
+        int[] cutoutIns = getDisplayCutoutInsets();
+        int edgeCutout = landscape ? (dockRight ? cutoutIns[2] : cutoutIns[0]) : 0;
+        int edgeMargin = edgeCutout > 0 ? Math.max(dp(6), Math.min(edgeCutout, dp(10))) : dp(6);
+        int vMargin = landscape ? dp(6) : 0;
+        int bladeW = landscape
+            ? Math.min(dp(264), Math.max(dp(248), Math.round(screenW * 0.34f)))
+            : Math.min(dp(260), Math.max(dp(240), Math.round(screenW * 0.68f)));
         int bladeH = landscape
             ? ViewGroup.LayoutParams.MATCH_PARENT
-            : Math.min(dp(452), Math.round(screenH * 0.65f));
+            : Math.min(dp(440), Math.round(screenH * 0.62f));
+
+        int safeTop = dp(11);
+        int safeBottom = dp(11);
 
         bladeRoot = new BeveledBladeContainer(this, dockRight);
         bladeRoot.setAccentColor(currentAccentColor);
         bladeRoot.setClickable(true);
         FrameLayout.LayoutParams blp = new FrameLayout.LayoutParams(bladeW, bladeH);
         blp.gravity = Gravity.CENTER_VERTICAL | (dockRight ? Gravity.END : Gravity.START);
+        blp.leftMargin = dockRight ? 0 : edgeMargin;
+        blp.rightMargin = dockRight ? edgeMargin : 0;
+        blp.topMargin = vMargin;
+        blp.bottomMargin = vMargin;
         bladeRoot.setLayoutParams(blp);
 
         LinearLayout stack = new LinearLayout(this);
         stack.setOrientation(LinearLayout.VERTICAL);
-        stack.setPadding(dp(12), dp(landscape ? 15 : 13), dp(12), dp(landscape ? 15 : 13));
+        stack.setPadding(dp(12), safeTop, dp(12), safeBottom);
         stack.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout header = new LinearLayout(this);
@@ -3526,53 +3777,15 @@ public class FloatingMonitorService extends Service {
         hlp.bottomMargin = dp(9);
         header.setLayoutParams(hlp);
 
-        MiniTermonLogoView tmLogo = new MiniTermonLogoView(this);
-        LinearLayout.LayoutParams tmlp = new LinearLayout.LayoutParams(dp(22), dp(22));
-        tmlp.rightMargin = dp(7);
-        tmLogo.setLayoutParams(tmlp);
-        header.addView(tmLogo);
-
-        TextView brandTv = new TextView(this);
-        brandTv.setText("TERMON");
-        brandTv.setLetterSpacing(0.08f);
-        brandTv.setTextColor(COL_TEXT_PRI);
-        brandTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-        brandTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        brandTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-        header.addView(brandTv);
-
-        sbBatPill = new TextView(this);
-        sbBatPill.setText("--° · --%");
-        sbBatPill.setTextColor(COL_TEXT_SEC);
-        sbBatPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-        sbBatPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        sbBatPill.setPadding(dp(6), dp(3f), dp(6), dp(3f));
-        sbBatPill.setBackground(roundedBox(COL_SURFACE, 0x2AFFFFFF, 5f));
-        LinearLayout.LayoutParams batLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        batLp.rightMargin = dp(4);
-        sbBatPill.setLayoutParams(batLp);
-        header.addView(sbBatPill);
-
-        sbPingPill = new TextView(this);
-        sbPingPill.setText(lastPingMs > 0 ? (lastPingMs + "ms") : "--ms");
-        sbPingPill.setTextColor(lastPingMs > 0 ? (lastPingMs < 60 ? 0xFF22C55E : (lastPingMs < 120 ? COL_WARN_AMBER : 0xFFEF4444)) : COL_TEXT_DIM);
-        sbPingPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-        sbPingPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
-        sbPingPill.setPadding(dp(6), dp(3f), dp(6), dp(3f));
-        sbPingPill.setBackground(roundedBox(COL_SURFACE, 0x2AFFFFFF, 5f));
-        LinearLayout.LayoutParams pingLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        pingLp.rightMargin = dp(4);
-        sbPingPill.setLayoutParams(pingLp);
-        header.addView(sbPingPill);
-        startSidebarPing();
-
         TextView btnSide = new TextView(this);
         btnSide.setText("⇄");
         btnSide.setTextColor(COL_TEXT_SEC);
-        btnSide.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        btnSide.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         btnSide.setGravity(Gravity.CENTER);
-        btnSide.setBackground(roundedBox(COL_SURFACE, 0x2AFFFFFF, 5f));
-        btnSide.setLayoutParams(new LinearLayout.LayoutParams(dp(24), dp(24)));
+        btnSide.setBackground(roundedBox(COL_SURFACE, 0x2AFFFFFF, 6f));
+        LinearLayout.LayoutParams sideLp = new LinearLayout.LayoutParams(dp(26), dp(26));
+        if (dockRight) sideLp.rightMargin = dp(5);
+        btnSide.setLayoutParams(sideLp);
         attachBounce(btnSide);
         btnSide.setOnClickListener(v -> {
             HapticFeedback.tap(v);
@@ -3581,9 +3794,64 @@ public class FloatingMonitorService extends Service {
             getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).edit().putBoolean("dock_right", dockRight).apply();
             updateHandleGravity();
             closeGameSidebarPanel();
-            
         });
-        header.addView(btnSide);
+
+        MiniTermonLogoView tmLogo = new MiniTermonLogoView(this);
+        LinearLayout.LayoutParams tmlp = new LinearLayout.LayoutParams(dp(20), dp(20));
+        tmlp.rightMargin = dp(5);
+        tmLogo.setLayoutParams(tmlp);
+
+        TextView brandTv = new TextView(this);
+        brandTv.setText("TERMON");
+        brandTv.setSingleLine(true);
+        brandTv.setMaxLines(1);
+        brandTv.setEllipsize(TextUtils.TruncateAt.END);
+        brandTv.setLetterSpacing(0.05f);
+        brandTv.setTextColor(COL_TEXT_PRI);
+        brandTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        brandTv.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        brandTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        sbBatPill = new TextView(this);
+        sbBatPill.setText("--° · --%");
+        sbBatPill.setSingleLine(true);
+        sbBatPill.setMaxLines(1);
+        sbBatPill.setTextColor(COL_TEXT_SEC);
+        sbBatPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        sbBatPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        sbBatPill.setPadding(dp(5), dp(3f), dp(5), dp(3f));
+        sbBatPill.setBackground(roundedBox(COL_SURFACE, 0x2AFFFFFF, 5f));
+        LinearLayout.LayoutParams batLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        batLp.rightMargin = dp(4);
+        sbBatPill.setLayoutParams(batLp);
+
+        sbPingPill = new TextView(this);
+        sbPingPill.setText(lastPingMs > 0 ? (lastPingMs + "ms") : "--ms");
+        sbPingPill.setSingleLine(true);
+        sbPingPill.setMaxLines(1);
+        sbPingPill.setTextColor(lastPingMs > 0 ? (lastPingMs < 60 ? 0xFF22C55E : (lastPingMs < 120 ? COL_WARN_AMBER : 0xFFEF4444)) : COL_TEXT_DIM);
+        sbPingPill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9f);
+        sbPingPill.setTypeface(Typeface.MONOSPACE, Typeface.BOLD);
+        sbPingPill.setPadding(dp(5), dp(3f), dp(5), dp(3f));
+        sbPingPill.setBackground(roundedBox(COL_SURFACE, 0x2AFFFFFF, 5f));
+        LinearLayout.LayoutParams pingLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        if (!dockRight) pingLp.rightMargin = dp(4);
+        sbPingPill.setLayoutParams(pingLp);
+        startSidebarPing();
+
+        if (dockRight) {
+            header.addView(btnSide);
+            header.addView(tmLogo);
+            header.addView(brandTv);
+            header.addView(sbBatPill);
+            header.addView(sbPingPill);
+        } else {
+            header.addView(tmLogo);
+            header.addView(brandTv);
+            header.addView(sbBatPill);
+            header.addView(sbPingPill);
+            header.addView(btnSide);
+        }
         stack.addView(header);
 
         telemetryView = new TelemetryStripView(this);
@@ -3792,10 +4060,10 @@ public class FloatingMonitorService extends Service {
         floatingAppRail.setGravity(Gravity.CENTER_HORIZONTAL);
         floatingAppRail.setPadding(dp(6), dp(9), dp(6), dp(9));
         floatingAppRail.setClickable(true);
-        FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(dp(50), ViewGroup.LayoutParams.WRAP_CONTENT);
+        FrameLayout.LayoutParams rlp = new FrameLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.WRAP_CONTENT);
         rlp.gravity = Gravity.CENTER_VERTICAL | (dockRight ? Gravity.END : Gravity.START);
-        if (dockRight) rlp.rightMargin = bladeW + dp(8);
-        else rlp.leftMargin = bladeW + dp(8);
+        if (dockRight) rlp.rightMargin = edgeMargin + bladeW + dp(6);
+        else rlp.leftMargin = edgeMargin + bladeW + dp(6);
         floatingAppRail.setLayoutParams(rlp);
 
         int resolvedBladeH = landscape ? Math.round(screenH * 0.82f) : bladeH;
@@ -3853,7 +4121,8 @@ public class FloatingMonitorService extends Service {
         appTrayPopup.setPadding(dp(15), dp(13), dp(15), dp(13));
         appTrayPopup.setVisibility(View.GONE);
         appTrayPopup.setClickable(true);
-        FrameLayout.LayoutParams aplp = new FrameLayout.LayoutParams(dp(landscape ? 286 : 292), ViewGroup.LayoutParams.WRAP_CONTENT);
+        int trayW = Math.min(dp(landscape ? 280 : 288), Math.round(screenW * (landscape ? 0.56f : 0.86f)));
+        FrameLayout.LayoutParams aplp = new FrameLayout.LayoutParams(trayW, ViewGroup.LayoutParams.WRAP_CONTENT);
         aplp.gravity = Gravity.CENTER;
         appTrayPopup.setLayoutParams(aplp);
 
@@ -3982,7 +4251,8 @@ public class FloatingMonitorService extends Service {
         trayScroll.setVerticalScrollBarEnabled(false);
         trayScroll.setVerticalFadingEdgeEnabled(true);
         trayScroll.setFadingEdgeLength(dp(18));
-        trayScroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(landscape ? 210 : 230)));
+        int trayScrollH = Math.min(dp(landscape ? 200 : 220), Math.round(screenH * (landscape ? 0.50f : 0.40f)));
+        trayScroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, trayScrollH));
         LinearLayout gridHost = new LinearLayout(this);
         gridHost.setOrientation(LinearLayout.VERTICAL);
         gridHost.setTag("app_grid_host");
@@ -3998,7 +4268,14 @@ public class FloatingMonitorService extends Service {
 
         syncWheelStates();
         syncModeAndBrightUi(false);
-        try { windowManager.addView(sidebarScrimView, panelParams); } catch (Throwable ignored) { unregisterBrightnessObserver(); sidebarScrimView = null; sidebarOpen = false; return; }
+        try {
+            windowManager.addView(sidebarScrimView, panelParams);
+        } catch (Throwable ignored) {
+            unregisterBrightnessObserver();
+            clearSidebarPanelRefs();
+            sidebarOpen = false;
+            return;
+        }
 
         bladeRoot.setPivotX(dockRight ? bladeW : 0f);
         bladeRoot.setPivotY(landscape ? (screenH * 0.5f) : (bladeH * 0.5f));
@@ -4010,7 +4287,6 @@ public class FloatingMonitorService extends Service {
         floatingAppRail.setTranslationX(dockRight ? dp(36) : -dp(36));
         floatingAppRail.setAlpha(0f);
 
-        scrim.animate().alpha(1f).setDuration(190L).start();
         bladeRoot.animate().alpha(1f).setDuration(180L).start();
         SpringAnimation bladeTx = new SpringAnimation(bladeRoot, DynamicAnimation.TRANSLATION_X, 0f);
         bladeTx.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(0.76f);
@@ -4021,7 +4297,7 @@ public class FloatingMonitorService extends Service {
         SpringAnimation bladeSy = new SpringAnimation(bladeRoot, DynamicAnimation.SCALE_Y, 1f);
         bladeSy.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(0.78f);
         bladeSy.start();
-        View[] animTargets = {telemetryView, modeTrack, rotaryWheel};
+        View[] animTargets = {telemetryView, modeTrack, brightnessPopup, rotaryWheel};
         for (int ai = 0; ai < animTargets.length; ai++) {
             View av = animTargets[ai];
             if (av == null) continue;
@@ -4055,8 +4331,9 @@ public class FloatingMonitorService extends Service {
         tv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.MATCH_PARENT, 1f));
         tv.setGravity(Gravity.CENTER);
         tv.setText(label);
-        tv.setMaxLines(1);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.8f);
+        tv.setSingleLine(true);
+        tv.setEllipsize(TextUtils.TruncateAt.END);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         tv.setTypeface(null, Typeface.BOLD);
         tv.setOnClickListener(v -> {
             HapticFeedback.tap(v);
@@ -4157,11 +4434,15 @@ public class FloatingMonitorService extends Service {
             modeIndicator.setLayoutParams(lp);
         }
         float targetX = slot * segW;
+        if (modeIndicatorAnim != null) {
+            modeIndicatorAnim.cancel();
+            modeIndicatorAnim = null;
+        }
         if (animate) {
-            ObjectAnimator anim = ObjectAnimator.ofFloat(modeIndicator, "translationX", modeIndicator.getTranslationX(), targetX);
-            anim.setDuration(250L);
-            anim.setInterpolator(MAC_SPRING);
-            anim.start();
+            modeIndicatorAnim = ObjectAnimator.ofFloat(modeIndicator, "translationX", modeIndicator.getTranslationX(), targetX);
+            modeIndicatorAnim.setDuration(250L);
+            modeIndicatorAnim.setInterpolator(MAC_SPRING);
+            modeIndicatorAnim.start();
         } else {
             modeIndicator.setTranslationX(targetX);
         }
@@ -4204,10 +4485,18 @@ public class FloatingMonitorService extends Service {
         }
         positionModeIndicator(slot, animateMode);
 
-        if (sbModeSmart != null) sbModeSmart.setTextColor(slot == 0 ? COL_TEXT_PRI : COL_TEXT_SEC);
-        if (sbModeEco != null) sbModeEco.setTextColor(slot == 1 ? COL_TEXT_PRI : COL_TEXT_SEC);
+                if (sbModeSmart != null) sbModeSmart.setTextColor(slot == 0 ? COL_TEXT_PRI : COL_TEXT_SEC);
+        if (sbModeEco != null) {
+            sbModeEco.setText("Hemat");
+            sbModeEco.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            sbModeEco.setTextColor(slot == 1 ? COL_TEXT_PRI : COL_TEXT_SEC);
+        }
         if (sbModeBal != null) sbModeBal.setTextColor(slot == 2 ? COL_TEXT_PRI : COL_TEXT_SEC);
-        if (sbModeTurbo != null) sbModeTurbo.setTextColor(slot == 3 ? COL_TEXT_PRI : COL_TEXT_SEC);
+        if (sbModeTurbo != null) {
+            sbModeTurbo.setText("Turbo");
+            sbModeTurbo.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            sbModeTurbo.setTextColor(slot == 3 ? COL_TEXT_PRI : COL_TEXT_SEC);
+        }
 
         boolean autoOn = !brightLocked && !sliderLocked;
         if (sbBrightAutoBtn != null) {
@@ -4282,32 +4571,36 @@ public class FloatingMonitorService extends Service {
                 .scaleX(0.86f)
                 .scaleY(0.88f)
                 .alpha(0f)
-                .setDuration(300L)
+                .setDuration(260L)
                 .setInterpolator(MAC_CLOSE_EASE)
                 .withLayer()
                 .start();
         }
         if (blade != null) {
-            scrim.animate().alpha(0f).setDuration(190L).setInterpolator(new DecelerateInterpolator()).start();
+            closingSidebarScrimView = scrim;
+            scrim.animate().alpha(0f).setDuration(220L).setInterpolator(new DecelerateInterpolator()).start();
             blade.animate()
                 .translationX(dockRight ? dp(58) : -dp(58))
                 .scaleX(0.92f)
                 .scaleY(0.94f)
                 .alpha(0f)
-                .setDuration(280L)
+                .setDuration(260L)
                 .setInterpolator(MAC_CLOSE_EASE)
                 .withEndAction(() -> {
-                    try { windowManager.removeView(scrim); } catch (Throwable ignored) {}
-                    if (edgeHandleView != null && wantSidebar) {
+                    if (closingSidebarScrimView == scrim) closingSidebarScrimView = null;
+                    try { if (windowManager != null && scrim.isAttachedToWindow()) windowManager.removeView(scrim); } catch (Throwable ignored) {}
+                    if (edgeHandleView != null && wantSidebar && !serviceDestroyed) {
                         edgeHandleView.setVisibility(View.VISIBLE);
+                        updateHandleGravity();
                         scheduleHandleIdleFade();
                     }
                 })
                 .start();
         } else {
-            try { windowManager.removeView(scrim); } catch (Throwable ignored) {}
-            if (edgeHandleView != null && wantSidebar) {
+            try { if (windowManager != null && scrim.isAttachedToWindow()) windowManager.removeView(scrim); } catch (Throwable ignored) {}
+            if (edgeHandleView != null && wantSidebar && !serviceDestroyed) {
                 edgeHandleView.setVisibility(View.VISIBLE);
+                updateHandleGravity();
                 scheduleHandleIdleFade();
             }
         }
@@ -4315,7 +4608,7 @@ public class FloatingMonitorService extends Service {
 
     @SuppressLint("ClickableViewAccessibility")
     private void openAfkOverlay() {
-        if (afkOverlayView != null) return;
+        if (afkOverlayView != null || !canDrawOverlayNow()) return;
         int flags = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
             | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
             | WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON
@@ -4377,6 +4670,9 @@ public class FloatingMonitorService extends Service {
         afkClockView.setTextColor(0xFFF4F6FA);
         afkClockView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 58f);
         afkClockView.setTypeface(Typeface.create("sans-serif-light", Typeface.NORMAL));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            afkClockView.setFontFeatureSettings("tnum");
+        }
         afkClockView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams clkLp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clkLp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -4387,6 +4683,9 @@ public class FloatingMonitorService extends Service {
         afkBatView.setText("--% · --°C");
         afkBatView.setTextColor(0xFF8A94A6);
         afkBatView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+            afkBatView.setFontFeatureSettings("tnum");
+        }
         afkBatView.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         blp.gravity = Gravity.CENTER_HORIZONTAL;
@@ -4403,6 +4702,7 @@ public class FloatingMonitorService extends Service {
             private final Paint strokeP = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint txtP = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final RectF r = new RectF();
+            private final Path clipPath = new Path();
             {
                 bgP.setColor(0xFF12151C);
                 fillP.setColor(withAlpha(currentAccentColor, 200));
@@ -4423,9 +4723,9 @@ public class FloatingMonitorService extends Service {
                 c.drawRoundRect(r, rad, rad, bgP);
                 if (holdProg[0] > 0.01f) {
                     c.save();
-                    android.graphics.Path clip = new android.graphics.Path();
-                    clip.addRoundRect(r, rad, rad, android.graphics.Path.Direction.CW);
-                    c.clipPath(clip);
+                    clipPath.reset();
+                    clipPath.addRoundRect(r, rad, rad, Path.Direction.CW);
+                    c.clipPath(clipPath);
                     c.drawRect(0f, 0f, w * holdProg[0], h, fillP);
                     c.restore();
                 }
@@ -4453,6 +4753,10 @@ public class FloatingMonitorService extends Service {
                     holdProg[0] = (float) a.getAnimatedValue();
                     v.invalidate();
                     if (holdProg[0] >= 0.999f) {
+                        if (holdAnim[0] != null) {
+                            holdAnim[0].cancel();
+                            holdAnim[0] = null;
+                        }
                         HapticFeedback.tap(v);
                         closeAfkOverlay();
                     }
@@ -4460,11 +4764,11 @@ public class FloatingMonitorService extends Service {
                 holdAnim[0].start();
                 return true;
             } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
-                v.animate().scaleX(1f).scaleY(1f).setDuration(140L).start();
+                v.animate().scaleX(1f).scaleY(1f).setDuration(180L).setInterpolator(MAC_SPRING).start();
                 if (holdAnim[0] != null) holdAnim[0].cancel();
                 holdAnim[0] = ValueAnimator.ofFloat(holdProg[0], 0f);
-                holdAnim[0].setDuration(200L);
-                holdAnim[0].setInterpolator(new DecelerateInterpolator());
+                holdAnim[0].setDuration(220L);
+                holdAnim[0].setInterpolator(MAC_SPRING);
                 holdAnim[0].addUpdateListener(a -> {
                     holdProg[0] = (float) a.getAnimatedValue();
                     v.invalidate();
@@ -4477,13 +4781,82 @@ public class FloatingMonitorService extends Service {
         center.addView(unlockCapsule);
         overlay.addView(center);
 
+        final int[][] shiftSteps = {{0, 0}, {6, -4}, {-5, 5}, {4, 6}, {-6, -3}};
+        final int[] shiftIdx = {0};
+        if (afkPixelShiftRunnable != null) handler.removeCallbacks(afkPixelShiftRunnable);
+        afkPixelShiftRunnable = new Runnable() {
+            @Override
+            public void run() {
+                if (afkOverlayView != overlay) return;
+                shiftIdx[0] = (shiftIdx[0] + 1) % shiftSteps.length;
+                center.animate()
+                    .translationX(dp(shiftSteps[shiftIdx[0]][0]))
+                    .translationY(dp(shiftSteps[shiftIdx[0]][1]))
+                    .setDuration(600L)
+                    .setInterpolator(MAC_SPRING)
+                    .start();
+                handler.postDelayed(this, 60_000L);
+            }
+        };
+
         afkOverlayView = overlay;
         try {
             windowManager.addView(afkOverlayView, afkParams);
             overlay.animate().alpha(1f).setDuration(220L).start();
+            handler.postDelayed(afkPixelShiftRunnable, 60_000L);
         } catch (Throwable ignored) {
             afkOverlayView = null;
+            afkClockView = null;
+            afkBatView = null;
         }
+    }
+
+    private void removeScreenshotFlashOverlay() {
+        View fv = screenshotFlashView;
+        screenshotFlashView = null;
+        if (fv != null) {
+            try { fv.animate().cancel(); } catch (Throwable ignored) {}
+            try { if (windowManager != null && fv.isAttachedToWindow()) windowManager.removeView(fv); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void removeAfkOverlayImmediate() {
+        if (afkDimBackRunnable != null) {
+            handler.removeCallbacks(afkDimBackRunnable);
+            afkDimBackRunnable = null;
+        }
+        if (afkPixelShiftRunnable != null) {
+            handler.removeCallbacks(afkPixelShiftRunnable);
+            afkPixelShiftRunnable = null;
+        }
+        View ov = afkOverlayView;
+        afkOverlayView = null;
+        afkClockView = null;
+        afkBatView = null;
+        if (ov != null) {
+            try { ov.animate().cancel(); } catch (Throwable ignored) {}
+            try { if (windowManager != null && ov.isAttachedToWindow()) windowManager.removeView(ov); } catch (Throwable ignored) {}
+        }
+        View closingOv = closingAfkOverlayView;
+        closingAfkOverlayView = null;
+        if (closingOv != null && closingOv != ov) {
+            try { closingOv.animate().cancel(); } catch (Throwable ignored) {}
+            try { if (windowManager != null && closingOv.isAttachedToWindow()) windowManager.removeView(closingOv); } catch (Throwable ignored) {}
+        }
+    }
+
+    private void clearSidebarPanelRefs() {
+        sidebarScrimView = null;
+        bladeRoot = null;
+        floatingAppRail = null;
+        telemetryView = null;
+        sbBatPill = null;
+        sbPingPill = null;
+        sbBrightSeek = null;
+        rotaryWheel = null;
+        brightnessPopup = null;
+        appTrayPopup = null;
+        activeAudioPicker = null;
     }
 
     private void closeAfkOverlay() {
@@ -4491,36 +4864,47 @@ public class FloatingMonitorService extends Service {
             handler.removeCallbacks(afkDimBackRunnable);
             afkDimBackRunnable = null;
         }
+        if (afkPixelShiftRunnable != null) {
+            handler.removeCallbacks(afkPixelShiftRunnable);
+            afkPixelShiftRunnable = null;
+        }
         if (afkOverlayView == null) return;
         final View ov = afkOverlayView;
         afkOverlayView = null;
+        afkClockView = null;
+        afkBatView = null;
+        closingAfkOverlayView = ov;
+        ov.animate().cancel();
         ov.animate().alpha(0f).setDuration(160L).withEndAction(() -> {
-            try { windowManager.removeView(ov); } catch (Throwable ignored) {}
+            if (closingAfkOverlayView == ov) closingAfkOverlayView = null;
+            try { if (windowManager != null && ov.isAttachedToWindow()) windowManager.removeView(ov); } catch (Throwable ignored) {}
         }).start();
     }
 
     private void removeSidebarAll() {
-        closeAfkOverlay();
+        removeAfkOverlayImmediate();
+        removeScreenshotFlashOverlay();
         removeMacWindowBar();
-        if (sidebarScrimView != null) {
-            try { windowManager.removeView(sidebarScrimView); } catch (Throwable ignored) {}
-            sidebarScrimView = null;
-            bladeRoot = null;
-            telemetryView = null;
-            unregisterBrightnessObserver();
-            sbBrightSeek = null;
-            rotaryWheel = null;
-            brightnessPopup = null;
-            appTrayPopup = null;
-            activeAudioPicker = null;
-            sidebarOpen = false;
-        } else {
-            unregisterBrightnessObserver();
+        View scrim = sidebarScrimView;
+        clearSidebarPanelRefs();
+        unregisterBrightnessObserver();
+        sidebarOpen = false;
+        if (scrim != null) {
+            try { scrim.animate().cancel(); } catch (Throwable ignored) {}
+            try { if (windowManager != null && scrim.isAttachedToWindow()) windowManager.removeView(scrim); } catch (Throwable ignored) {}
         }
-        if (edgeHandleView != null) {
-            try { windowManager.removeView(edgeHandleView); } catch (Throwable ignored) {}
-            edgeHandleView = null;
-            edgeHandlePill = null;
+        View closingScrim = closingSidebarScrimView;
+        closingSidebarScrimView = null;
+        if (closingScrim != null && closingScrim != scrim) {
+            try { closingScrim.animate().cancel(); } catch (Throwable ignored) {}
+            try { if (windowManager != null && closingScrim.isAttachedToWindow()) windowManager.removeView(closingScrim); } catch (Throwable ignored) {}
+        }
+        View eh = edgeHandleView;
+        edgeHandleView = null;
+        edgeHandlePill = null;
+        if (eh != null) {
+            try { eh.animate().cancel(); } catch (Throwable ignored) {}
+            try { if (windowManager != null && eh.isAttachedToWindow()) windowManager.removeView(eh); } catch (Throwable ignored) {}
         }
         sSidebarActive = false;
         ProfileState.syncAllSurfaces(this);
@@ -4558,11 +4942,26 @@ public class FloatingMonitorService extends Service {
                 if (curFgAny != null && !curFgAny.isEmpty()) {
                     String lowFg = curFgAny.toLowerCase(Locale.US);
                     boolean isTransientSys = curFgAny.equals(getPackageName())
+                        || sidebarOpen
+                        || appTrayOpen
+                        || (activeFloatingPkg != null && !activeFloatingPkg.isEmpty())
                         || lowFg.contains("systemui")
                         || lowFg.contains("inputmethod")
                         || lowFg.contains("keyboard")
                         || lowFg.contains("permissioncontroller")
                         || lowFg.contains("packageinstaller")
+                        || lowFg.contains("incallui")
+                        || lowFg.contains("telecom")
+                        || lowFg.startsWith("com.transsion.")
+                        || lowFg.startsWith("com.mediatek.")
+                        || lowFg.startsWith("com.miui.")
+                        || lowFg.startsWith("com.coloros.")
+                        || lowFg.startsWith("com.oplus.")
+                        || lowFg.startsWith("com.vivo.")
+                        || lowFg.startsWith("com.samsung.android.")
+                        || lowFg.startsWith("com.google.android.ext.")
+                        || lowFg.equals("com.android.shell")
+                        || lowFg.startsWith("moe.shizuku.")
                         || lowFg.equals("android")
                         || lowFg.equals("com.google.android.gms");
                     if (!isTransientSys && !lowFg.contains("launcher") && !lowFg.contains("trebuchet") && !lowFg.contains("home") && !curFgAny.equals(lastShieldedFgPkg)) {
@@ -4601,8 +5000,8 @@ public class FloatingMonitorService extends Service {
                             final long[] bgRam = AntiFpsDropEngine.readRamInfo(FloatingMonitorService.this);
                             final int bgRamPct = (int) bgRam[2];
                             long nowBannerMs = android.os.SystemClock.uptimeMillis();
-                            boolean samePkgRecent = gPkg.equals(lastGameBannerShownPkg) && (nowBannerMs - lastGameBannerShownMs) < 120_000L;
-                            if (!samePkgRecent) {
+                            boolean samePkgRecent = gPkg.equals(lastGameBannerShownPkg) && (nowBannerMs - lastGameBannerShownMs) < 600_000L;
+                            if (!samePkgRecent && !sidebarOpen && !appTrayOpen) {
                                 lastGameBannerShownPkg = gPkg;
                                 lastGameBannerShownMs = nowBannerMs;
                                 handler.post(() -> showCyberGameLaunchBanner(gPkg, bgCpuPct, bgRamPct));
@@ -4616,10 +5015,11 @@ public class FloatingMonitorService extends Service {
                             || lowFg.contains("trebuchet")
                             || lowFg.contains("home");
                         if ((isHomeOrTermon || bannerNonGameTicks >= 2)
-                                && getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("ratio43_active", false)) {
+                                && getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("ratio43_active", false)
+                                && !com.ilmi.termon.core.ShizukuBridge.isWithinDisplayGraceWindow(FloatingMonitorService.this)) {
                             com.ilmi.termon.core.ShizukuBridge.applyDisplayMode(FloatingMonitorService.this, com.ilmi.termon.core.ShizukuBridge.DISPLAY_MODE_NORMAL);
                         }
-                        if (bannerNonGameTicks >= 6 && !lastGameBannerPkg.isEmpty()) {
+                        if (bannerNonGameTicks >= 10 && !lastGameBannerPkg.isEmpty()) {
                             final String endedPkg = lastGameBannerPkg;
                             lastGameBannerPkg = "";
                             com.ilmi.termon.core.ShizukuBridge.applyDisplayMode(FloatingMonitorService.this, com.ilmi.termon.core.ShizukuBridge.DISPLAY_MODE_NORMAL);
@@ -4692,6 +5092,7 @@ public class FloatingMonitorService extends Service {
                         cTemp = AntiFpsDropEngine.readCpuTempViaShizuku();
                     }
                     final int cpu = cTemp > 0 ? cTemp : 0;
+                    if (cpu > 0) maybeNotifyThermalAlert(cpu);
                     int gTemp = ThermalMap.gpuTemp();
                     if (gTemp <= 0) {
                         try { gTemp = NativeBridge.readGPUTemp(); } catch (Throwable ignored) {}
@@ -4849,10 +5250,11 @@ public class FloatingMonitorService extends Service {
             workerThread.quitSafely();
             workerThread = null;
         }
-        Choreographer.getInstance().removeFrameCallback(frameCallback);
         removeGameLaunchBanner();
         if (gameSessionSummary != null) gameSessionSummary.dismiss();
         removeHud();
+        removeAfkOverlayImmediate();
+        removeScreenshotFlashOverlay();
         removeSidebarAll();
         removeCrosshairOverlay();
         releaseAudioEq();
@@ -5112,9 +5514,6 @@ public class FloatingMonitorService extends Service {
         private final Paint dotPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint bracketPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint lightbarPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint railPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final RectF lightRect = new RectF();
         private final Path chamferPath = new Path();
         private int accent = COL_ACCENT_BAL;
 
@@ -5127,9 +5526,16 @@ public class FloatingMonitorService extends Service {
             bgPaint.setStyle(Paint.Style.FILL);
 
             topWashPaint.setStyle(Paint.Style.FILL);
+            topWashPaint.setColorFilter(new PorterDuffColorFilter(withAlpha(accent, 255), PorterDuff.Mode.SRC_IN));
 
-            dotPaint.setColor(0x0EFFFFFF);
-            dotPaint.setStyle(Paint.Style.FILL);
+            int tileStep = Math.max(4, dp(14));
+            Bitmap dotTile = Bitmap.createBitmap(tileStep, tileStep, Bitmap.Config.ARGB_8888);
+            Canvas tileCanvas = new Canvas(dotTile);
+            Paint tileDotP = new Paint(Paint.ANTI_ALIAS_FLAG);
+            tileDotP.setColor(0x0EFFFFFF);
+            tileDotP.setStyle(Paint.Style.FILL);
+            tileCanvas.drawCircle(tileStep * 0.5f, tileStep * 0.5f, Math.max(1f, dp(0.75f)), tileDotP);
+            dotPaint.setShader(new BitmapShader(dotTile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT));
 
             rimPaint.setStyle(Paint.Style.STROKE);
             rimPaint.setStrokeWidth(dp(1.1f));
@@ -5138,26 +5544,13 @@ public class FloatingMonitorService extends Service {
             bracketPaint.setStrokeWidth(dp(1.8f));
             bracketPaint.setStrokeCap(Paint.Cap.SQUARE);
             bracketPaint.setStrokeJoin(Paint.Join.MITER);
-
-            lightbarPaint.setStyle(Paint.Style.FILL);
         }
 
         void setAccentColor(int col) {
+            if (accent == col) return;
             accent = col;
-            rebuildGradients(getWidth(), getHeight());
+            topWashPaint.setColorFilter(new PorterDuffColorFilter(withAlpha(accent, 255), PorterDuff.Mode.SRC_IN));
             invalidate();
-        }
-
-        private void rebuildGradients(int w, int h) {
-            if (w <= 0 || h <= 0) return;
-            topWashPaint.setShader(new LinearGradient(
-                0f, 0f, 0f, Math.min(h * 0.22f, dp(90)),
-                new int[]{withAlpha(accent, 14), Color.TRANSPARENT},
-                new float[]{0f, 1f},
-                Shader.TileMode.CLAMP
-            ));
-            lightbarPaint.setShader(null);
-            lightbarPaint.setColor(Color.TRANSPARENT);
         }
 
         @Override
@@ -5175,7 +5568,14 @@ public class FloatingMonitorService extends Service {
             chamferPath.lineTo(m, h - m - c);
             chamferPath.lineTo(m, m + c);
             chamferPath.close();
-            rebuildGradients(w, h);
+            if (w > 0 && h > 0) {
+                topWashPaint.setShader(new LinearGradient(
+                    0f, 0f, 0f, Math.min(h * 0.22f, dp(90)),
+                    new int[]{0x0EFFFFFF, Color.TRANSPARENT},
+                    new float[]{0f, 1f},
+                    Shader.TileMode.CLAMP
+                ));
+            }
         }
 
         @Override
@@ -5184,7 +5584,7 @@ public class FloatingMonitorService extends Service {
             float h = getHeight();
             if (w <= 0f || h <= 0f) return;
             float m = dp(1);
-            float c = dp(14);
+            float c = dp(13);
             float leg = dp(6);
 
             canvas.drawPath(chamferPath, bgPaint);
@@ -5192,19 +5592,7 @@ public class FloatingMonitorService extends Service {
             canvas.save();
             canvas.clipPath(chamferPath);
             canvas.drawRect(0f, 0f, w, Math.min(h * 0.36f, dp(150)), topWashPaint);
-
-            float step = dp(14);
-            float dotR = dp(0.75f);
-            for (float y = step; y < h - step * 0.5f; y += step) {
-                for (float x = step; x < w - step * 0.5f; x += step) {
-                    canvas.drawCircle(x, y, dotR, dotPaint);
-                }
-            }
-
-            float barW = Math.min(w * 0.42f, dp(76));
-            float bx = (w - barW) * 0.5f;
-            lightRect.set(bx, dp(1.5f), bx + barW, dp(4f));
-            canvas.drawRect(lightRect, lightbarPaint);
+            canvas.drawRect(0f, 0f, w, h, dotPaint);
             canvas.restore();
 
             rimPaint.setColor(0x1CFFFFFF);
@@ -5239,7 +5627,7 @@ public class FloatingMonitorService extends Service {
 
         private final int[] fpsHist = new int[14];
         private int accentColor = COL_ACCENT_BAL;
-        private int displayFps = 60;
+        private int displayFps = 0;
         private float cpuRatio = 0.35f, targetCpu = 0.35f;
         private float gpuRatio = 0.30f, targetGpu = 0.30f;
         private float ramRatio = 0.55f, targetRam = 0.55f;
@@ -5280,7 +5668,7 @@ public class FloatingMonitorService extends Service {
             textVal.setTextSize(dp(9f));
 
             segPaint.setStyle(Paint.Style.FILL);
-            for (int i = 0; i < fpsHist.length; i++) fpsHist[i] = 60;
+            for (int i = 0; i < fpsHist.length; i++) fpsHist[i] = 0;
         }
 
         void setAccentColor(int col) {
@@ -5295,9 +5683,10 @@ public class FloatingMonitorService extends Service {
         }
 
         void pushSample(int fps, int cpuPct, int cpuCurKhz, int cpuMaxKhz, int cpuTemp, int gpuPct, int gpuCurMhz, int gpuMaxMhz, int gpuTemp, int ramPct, long usedMb, long totalMb) {
-            displayFps = fps;
+            int honestFps = (fpsIsKernelReal && fps > 0) ? fps : 0;
+            displayFps = honestFps;
             System.arraycopy(fpsHist, 1, fpsHist, 0, fpsHist.length - 1);
-            fpsHist[fpsHist.length - 1] = fps;
+            fpsHist[fpsHist.length - 1] = honestFps;
 
             targetCpuPct = cpuPct;
             targetGpuPct = gpuPct;
@@ -5420,7 +5809,8 @@ public class FloatingMonitorService extends Service {
             float splitX = w * 0.39f;
             canvas.drawLine(splitX, dp(11), splitX, h - dp(11), divPaint);
 
-            int fpsCol = displayFps >= 50 ? COL_ACCENT_ECO : (displayFps >= 30 ? COL_WARN_AMBER : 0xFFF87171);
+            boolean hasRealFps = fpsIsKernelReal && displayFps > 0;
+            int fpsCol = !hasRealFps ? COL_TEXT_DIM : (displayFps >= 50 ? COL_ACCENT_ECO : (displayFps >= 30 ? COL_WARN_AMBER : 0xFFF87171));
 
             float eqL = dp(9);
             float eqR = splitX - dp(9);
@@ -5429,11 +5819,17 @@ public class FloatingMonitorService extends Service {
             float barGap = dp(2f);
             float barW = (eqR - eqL - barGap * (fpsHist.length - 1)) / fpsHist.length;
             for (int i = 0; i < fpsHist.length; i++) {
-                float norm = Math.max(0.15f, Math.min(1f, fpsHist[i] / 120f));
-                float bh = norm * eqMaxH;
+                int sampleFps = fpsHist[i];
                 float bx = eqL + i * (barW + barGap);
-                eqPaint.setColor(withAlpha(fpsCol, 34 + Math.round((i / (float) fpsHist.length) * 58)));
-                boxRect.set(bx, eqB - bh, bx + barW, eqB);
+                if (sampleFps > 0) {
+                    float norm = Math.max(0.15f, Math.min(1f, sampleFps / 120f));
+                    float bh = norm * eqMaxH;
+                    eqPaint.setColor(withAlpha(fpsCol, 34 + Math.round((i / (float) fpsHist.length) * 58)));
+                    boxRect.set(bx, eqB - bh, bx + barW, eqB);
+                } else {
+                    eqPaint.setColor(0x1EFFFFFF);
+                    boxRect.set(bx, eqB - dp(2f), bx + barW, eqB);
+                }
                 canvas.drawRoundRect(boxRect, dp(1.4f), dp(1.4f), eqPaint);
             }
 
@@ -5488,9 +5884,15 @@ public class FloatingMonitorService extends Service {
         private float downX, downY, lastY;
         private boolean dragging = false;
         private int pressedIdx = -1;
+        private int pressAnimIdx = -1;
+        private float pressScale = 1f;
         private boolean longPressFired = false;
         private Runnable longPressTask;
         private float rowStep;
+        private ValueAnimator introSpinAnim;
+        private ValueAnimator bounceBackAnim;
+        private ValueAnimator itemPopAnim;
+        private ValueAnimator pressScaleAnim;
 
         MedallionWheelView(Context ctx, boolean rightEdge) {
             super(ctx);
@@ -5509,12 +5911,15 @@ public class FloatingMonitorService extends Service {
             scrollThumbPaint.setStyle(Paint.Style.FILL);
 
             titlePaint.setTypeface(Typeface.DEFAULT_BOLD);
-            titlePaint.setTextSize(dp(10.6f));
+            titlePaint.setTextSize(sp(10.6f));
             titlePaint.setTextAlign(Paint.Align.LEFT);
 
             subPaint.setTypeface(Typeface.DEFAULT);
-            subPaint.setTextSize(dp(8.8f));
+            subPaint.setTextSize(sp(9.0f));
             subPaint.setTextAlign(Paint.Align.LEFT);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                subPaint.setFontFeatureSettings("tnum");
+            }
         }
 
         void setAccentColor(int col) {
@@ -5528,42 +5933,78 @@ public class FloatingMonitorService extends Service {
             return Math.max(0f, contentH - Math.max(dp(120), getHeight()));
         }
 
-        void playIntroSpin() {
-            scrollOffset = dp(18);
-            ValueAnimator va = ValueAnimator.ofFloat(scrollOffset, 0f);
-            va.setDuration(240L);
-            va.setInterpolator(MAC_SPRING);
-            va.addUpdateListener(a -> {
-                scrollOffset = (float) a.getAnimatedValue();
-                invalidate();
+        private void cancelScrollAnims() {
+            if (introSpinAnim != null) {
+                introSpinAnim.cancel();
+                introSpinAnim = null;
+            }
+            if (bounceBackAnim != null) {
+                bounceBackAnim.cancel();
+                bounceBackAnim = null;
+            }
+        }
+
+        private void animatePressScale(int idx, float targetScale, long durationMs) {
+            if (pressScaleAnim != null) {
+                pressScaleAnim.cancel();
+                pressScaleAnim = null;
+            }
+            if (idx >= 0) pressAnimIdx = idx;
+            pressScaleAnim = ValueAnimator.ofFloat(pressScale, targetScale);
+            pressScaleAnim.setDuration(durationMs);
+            pressScaleAnim.setInterpolator(MAC_SPRING);
+            pressScaleAnim.addUpdateListener(a -> {
+                pressScale = (float) a.getAnimatedValue();
+                if (Math.abs(pressScale - 1f) < 0.002f && pressedIdx < 0) {
+                    pressAnimIdx = -1;
+                }
+                postInvalidateOnAnimation();
             });
-            va.start();
+            pressScaleAnim.start();
+        }
+
+        void playIntroSpin() {
+            cancelScrollAnims();
+            scrollOffset = dp(18);
+            introSpinAnim = ValueAnimator.ofFloat(scrollOffset, 0f);
+            introSpinAnim.setDuration(240L);
+            introSpinAnim.setInterpolator(MAC_SPRING);
+            introSpinAnim.addUpdateListener(a -> {
+                scrollOffset = (float) a.getAnimatedValue();
+                postInvalidateOnAnimation();
+            });
+            introSpinAnim.start();
         }
 
         private void bounceBackIfNeeded() {
+            cancelScrollAnims();
             float maxS = maxScroll();
             float target = Math.max(0f, Math.min(maxS, scrollOffset));
             if (Math.abs(target - scrollOffset) > 0.5f) {
-                ValueAnimator va = ValueAnimator.ofFloat(scrollOffset, target);
-                va.setDuration(220L);
-                va.setInterpolator(MAC_SPRING);
-                va.addUpdateListener(a -> {
+                bounceBackAnim = ValueAnimator.ofFloat(scrollOffset, target);
+                bounceBackAnim.setDuration(220L);
+                bounceBackAnim.setInterpolator(MAC_SPRING);
+                bounceBackAnim.addUpdateListener(a -> {
                     scrollOffset = (float) a.getAnimatedValue();
-                    invalidate();
+                    postInvalidateOnAnimation();
                 });
-                va.start();
+                bounceBackAnim.start();
             }
         }
 
         private void triggerItemPop(WheelAction act) {
-            ValueAnimator va = ValueAnimator.ofFloat(0f, 1f);
-            va.setDuration(240L);
-            va.setInterpolator(new DecelerateInterpolator(1.6f));
-            va.addUpdateListener(a -> {
+            if (itemPopAnim != null) {
+                itemPopAnim.cancel();
+                itemPopAnim = null;
+            }
+            itemPopAnim = ValueAnimator.ofFloat(0f, 1f);
+            itemPopAnim.setDuration(240L);
+            itemPopAnim.setInterpolator(new DecelerateInterpolator(1.6f));
+            itemPopAnim.addUpdateListener(a -> {
                 act.tapPop = (float) a.getAnimatedValue();
-                invalidate();
+                postInvalidateOnAnimation();
             });
-            va.start();
+            itemPopAnim.start();
         }
 
         @Override
@@ -5571,7 +6012,6 @@ public class FloatingMonitorService extends Service {
             if (scroller.computeScrollOffset()) {
                 float maxS = maxScroll();
                 scrollOffset = Math.max(0f, Math.min(maxS, scroller.getCurrY()));
-                invalidate();
                 postInvalidateOnAnimation();
             }
         }
@@ -5599,12 +6039,16 @@ public class FloatingMonitorService extends Service {
 
             switch (ev.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
+                    cancelScrollAnims();
                     scroller.forceFinished(true);
                     downX = ev.getX();
                     downY = ev.getY();
                     lastY = downY;
                     dragging = false;
                     pressedIdx = hitTestIndex(downX, downY);
+                    if (pressedIdx >= 0) {
+                        animatePressScale(pressedIdx, 0.95f, 90L);
+                    }
                     longPressFired = false;
                     if (longPressTask != null) handler.removeCallbacks(longPressTask);
                     if (pressedIdx >= 0 && pressedIdx < wheelActions.size() && wheelActions.get(pressedIdx).onLongClick != null) {
@@ -5613,7 +6057,7 @@ public class FloatingMonitorService extends Service {
                             if (pressedIdx == lpIdx && !dragging && lpIdx < wheelActions.size()) {
                                 longPressFired = true;
                                 pressedIdx = -1;
-                                invalidate();
+                                animatePressScale(lpIdx, 1f, 150L);
                                 HapticFeedback.tap(this);
                                 GameSpaceAudio.playUiClick(FloatingMonitorService.this, true);
                                 Runnable lc = wheelActions.get(lpIdx).onLongClick;
@@ -5622,14 +6066,16 @@ public class FloatingMonitorService extends Service {
                         };
                         handler.postDelayed(longPressTask, 450L);
                     }
-                    invalidate();
                     return true;
 
                 case MotionEvent.ACTION_MOVE: {
                     float dy = ev.getY() - lastY;
                     if (!dragging && Math.abs(ev.getY() - downY) > dp(14)) {
+                        cancelScrollAnims();
                         dragging = true;
+                        int prevP = pressedIdx;
                         pressedIdx = -1;
+                        if (prevP >= 0) animatePressScale(prevP, 1f, 140L);
                         if (longPressTask != null) handler.removeCallbacks(longPressTask);
                     }
                     if (dragging) {
@@ -5664,13 +6110,16 @@ public class FloatingMonitorService extends Service {
                         triggerItemPop(act);
                         if (act.onClick != null) act.onClick.run();
                     }
+                    int relIdx = pressedIdx;
                     pressedIdx = -1;
+                    if (relIdx >= 0 || pressAnimIdx >= 0) {
+                        animatePressScale(relIdx >= 0 ? relIdx : pressAnimIdx, 1f, 160L);
+                    }
                     dragging = false;
                     if (velocityTracker != null) {
                         velocityTracker.recycle();
                         velocityTracker = null;
                     }
-                    invalidate();
                     return true;
                 }
             }
@@ -5713,8 +6162,9 @@ public class FloatingMonitorService extends Service {
                 float y = dp(3) + row * rowStep - scrollOffset;
                 if (y + tileH < -dp(8) || y > h + dp(8)) continue;
 
-                boolean isPressed = (i == pressedIdx);
-                float sc = isPressed ? 0.95f : (act.tapPop > 0f && act.tapPop < 1f ? 1f + 0.03f * (float) Math.sin(act.tapPop * Math.PI) : 1f);
+                float sc = (i == pressAnimIdx && Math.abs(pressScale - 1f) > 0.002f)
+                    ? pressScale
+                    : (act.tapPop > 0f && act.tapPop < 1f ? 1f + 0.03f * (float) Math.sin(act.tapPop * Math.PI) : 1f);
                 int tileAccent = act.ringColor != 0 ? act.ringColor : accentColor;
 
                 canvas.save();
