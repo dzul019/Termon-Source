@@ -17,7 +17,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v5
+        uses: actions/setup-java@v4
         with:
           java-version: '17'
           distribution: 'temurin'
@@ -34,28 +34,41 @@ jobs:
       - name: Prepare Release Keystore
         env:
           KEYSTORE_B64: ${{ secrets.TERMON_KEYSTORE_B64 }}
+          TERMON_KEYSTORE_PASS: ${{ secrets.TERMON_KEYSTORE_PASS }}
+          TERMON_KEY_ALIAS: ${{ secrets.TERMON_KEY_ALIAS }}
+          TERMON_KEY_PASS: ${{ secrets.TERMON_KEY_PASS }}
         run: |
-          if [ -n "$KEYSTORE_B64" ]; then
-            echo "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/termon-release.p12"
-            echo "TERMON_KEYSTORE_PATH=$GITHUB_WORKSPACE/termon-release.p12" >> "$GITHUB_ENV"
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$TERMON_KEYSTORE_PASS" ] || [ -z "$TERMON_KEY_ALIAS" ] || [ -z "$TERMON_KEY_PASS" ]; then
+            echo "ERROR: Missing required release signing secrets (TERMON_KEYSTORE_B64, TERMON_KEYSTORE_PASS, TERMON_KEY_ALIAS, TERMON_KEY_PASS)" >&2
+            exit 1
           fi
+          echo "$KEYSTORE_B64" | base64 -d > "$GITHUB_WORKSPACE/termon-release.p12"
+          if [ ! -s "$GITHUB_WORKSPACE/termon-release.p12" ]; then
+            echo "ERROR: Decoded release keystore is empty" >&2
+            exit 1
+          fi
+          echo "TERMON_KEYSTORE_PATH=$GITHUB_WORKSPACE/termon-release.p12" >> "$GITHUB_ENV"
 
       - name: Build Signed Release APK
         env:
           TERMON_KEYSTORE_PASS: ${{ secrets.TERMON_KEYSTORE_PASS }}
           TERMON_KEY_ALIAS: ${{ secrets.TERMON_KEY_ALIAS }}
           TERMON_KEY_PASS: ${{ secrets.TERMON_KEY_PASS }}
+          TERMON_EXPECTED_SIG_HASH: ${{ secrets.TERMON_EXPECTED_SIG_HASH }}
         run: |
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon --stacktrace
           APK=$(find app/build/outputs/apk/release -name "*.apk" | head -n 1)
-          cp "$APK" Termon-v1.0.0-release.apk
+          cp "$APK" Termon-v1.0.1-release.apk
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -n 1)
-          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --print-certs Termon-v1.0.0-release.apk; fi
+          if [ -n "$APKSIGNER" ]; then "$APKSIGNER" verify --print-certs Termon-v1.0.1-release.apk; fi
+          sha256sum Termon-v1.0.1-release.apk | tee Termon-v1.0.1-release.apk.sha256
 
       - name: Upload Release APK Artifact
         uses: actions/upload-artifact@v4
         with:
           name: Termon-Release-APK
-          path: Termon-v1.0.0-release.apk
+          path: |
+            Termon-v1.0.1-release.apk
+            Termon-v1.0.1-release.apk.sha256
           if-no-files-found: error
