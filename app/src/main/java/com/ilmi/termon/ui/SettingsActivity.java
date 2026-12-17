@@ -23,11 +23,15 @@ public class SettingsActivity extends AppCompatActivity {
 
     private static final String PREFS_BEHAVIOR = "behavior_prefs";
     private static final String KEY_BG_OPTIMIZER = "bg_optimizer";
+    private static final int[] LIMIT_VALS = {42, 45, 48, 52};
+    private static final String[] LIMIT_LABELS = {"42°C (Ketat)", "45°C (Standar)", "48°C (Gaming)", "52°C (Tinggi)"};
 
     private ActivityResultLauncher<String> importLauncher;
     private ActivityResultLauncher<String> bootPhotoLauncher;
     private ActivityResultLauncher<String> bootZipLauncher;
     private TextView tvBootAnimRef;
+    private TextView tvThemeVal;
+    private TextView tvLimitVal;
     private Runnable refreshBootAnimStatusRef;
     private SwitchCompat switchSmartBehavior;
     private SwitchCompat switchBgOptimizer;
@@ -46,22 +50,19 @@ public class SettingsActivity extends AppCompatActivity {
                 return insets;
             });
         }
-        overridePendingTransition(R.anim.tab_enter_left, R.anim.tab_exit_right);
         ViewGroup root = findViewById(R.id.settingsRootContainer);
         AnimationHelper.welcomePage(root);
         AnimationHelper.attachInteractiveTree(root);
 
         View backBtn = findViewById(R.id.btnBackSettings);
         if (backBtn != null) {
-            AnimationHelper.attachPressScale(backBtn);
             backBtn.setOnClickListener(v -> finish());
         }
 
-        TextView tvThemeVal = findViewById(R.id.tvThemeValue);
+        tvThemeVal = findViewById(R.id.tvThemeValue);
         if (tvThemeVal != null) tvThemeVal.setText(ProfileState.getThemeLabel(ProfileState.getThemeMode(this)));
         View themeCard = findViewById(R.id.card_theme_mode);
         if (themeCard != null) {
-            AnimationHelper.attachPressScale(themeCard);
             themeCard.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 String[] opts = {"Ikuti Sistem", "Terang", "Gelap"};
@@ -79,20 +80,22 @@ public class SettingsActivity extends AppCompatActivity {
             });
         }
 
-        TextView tvLimitVal = findViewById(R.id.tvThermalLimitValue);
-        final int[] limitVals = {42, 45, 48, 52};
-        final String[] limitLabels = {"42°C (Ketat)", "45°C (Standar)", "48°C (Gaming)", "52°C (Tinggi)"};
-        int curLimit = ProfileState.getThermalAlertLimit(this);
-        if (tvLimitVal != null) tvLimitVal.setText(limitLabelFor(curLimit, limitVals, limitLabels));
+        tvLimitVal = findViewById(R.id.tvThermalLimitValue);
+        if (tvLimitVal != null) tvLimitVal.setText(limitLabelFor(ProfileState.getThermalAlertLimit(this)));
 
         View bgKeepAlive = findViewById(R.id.card_bg_keepalive);
         if (bgKeepAlive != null) {
-            AnimationHelper.attachPressScale(bgKeepAlive);
             bgKeepAlive.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 new Thread(() -> {
-                    if (com.ilmi.termon.core.RootHandler.isRooted() || com.ilmi.termon.core.ShizukuBridge.isReady()) {
+                    boolean hasPriv = com.ilmi.termon.core.RootHandler.isRooted() || com.ilmi.termon.core.ShizukuBridge.isReady();
+                    if (hasPriv) {
                         com.ilmi.termon.core.ShizukuBridge.whitelistBatteryAndBackground(SettingsActivity.this);
+                        runOnUiThread(() -> {
+                            if (!isFinishing() && !isDestroyed()) {
+                                Toast.makeText(SettingsActivity.this, "Whitelist baterai latar belakang diterapkan", Toast.LENGTH_SHORT).show();
+                            }
+                        });
                     }
                 }).start();
                 String[][] oemTargets = {
@@ -143,6 +146,7 @@ public class SettingsActivity extends AppCompatActivity {
                 st = "Nonaktif · Bawaan, foto, atau ZIP (" + fps + "fps)";
             }
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 if (tvBootAnim != null) tvBootAnim.setText(st);
             });
         }).start();
@@ -154,6 +158,7 @@ public class SettingsActivity extends AppCompatActivity {
             new Thread(() -> {
                 String res = com.ilmi.termon.utils.BootAnimationManager.installFromPhoto(SettingsActivity.this, uri);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     Toast.makeText(SettingsActivity.this, res, Toast.LENGTH_LONG).show();
                     if (refreshBootAnimStatusRef != null) refreshBootAnimStatusRef.run();
                 });
@@ -166,6 +171,7 @@ public class SettingsActivity extends AppCompatActivity {
             new Thread(() -> {
                 String res = com.ilmi.termon.utils.BootAnimationManager.installFromZip(SettingsActivity.this, uri);
                 runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
                     Toast.makeText(SettingsActivity.this, res, Toast.LENGTH_LONG).show();
                     if (refreshBootAnimStatusRef != null) refreshBootAnimStatusRef.run();
                 });
@@ -174,7 +180,6 @@ public class SettingsActivity extends AppCompatActivity {
 
         refreshBootAnimStatus.run();
         if (bootAnimCard != null) {
-            AnimationHelper.attachPressScale(bootAnimCard);
             bootAnimCard.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 new Thread(() -> {
@@ -216,6 +221,7 @@ public class SettingsActivity extends AppCompatActivity {
                                     new Thread(() -> {
                                         String res = com.ilmi.termon.utils.BootAnimationManager.install(SettingsActivity.this);
                                         runOnUiThread(() -> {
+                                            if (isFinishing() || isDestroyed()) return;
                                             Toast.makeText(SettingsActivity.this, res, Toast.LENGTH_LONG).show();
                                             refreshBootAnimStatus.run();
                                         });
@@ -229,6 +235,7 @@ public class SettingsActivity extends AppCompatActivity {
                                     new Thread(() -> {
                                         String res = com.ilmi.termon.utils.BootAnimationManager.uninstall(SettingsActivity.this);
                                         runOnUiThread(() -> {
+                                            if (isFinishing() || isDestroyed()) return;
                                             Toast.makeText(SettingsActivity.this, res, Toast.LENGTH_LONG).show();
                                             refreshBootAnimStatus.run();
                                         });
@@ -243,23 +250,22 @@ public class SettingsActivity extends AppCompatActivity {
 
         View limitCard = findViewById(R.id.card_thermal_limit);
         if (limitCard != null) {
-            AnimationHelper.attachPressScale(limitCard);
             limitCard.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 int cur = ProfileState.getThermalAlertLimit(this);
                 int sel = 1;
-                for (int i = 0; i < limitVals.length; i++) {
-                    if (limitVals[i] == cur) { sel = i; break; }
+                for (int i = 0; i < LIMIT_VALS.length; i++) {
+                    if (LIMIT_VALS[i] == cur) { sel = i; break; }
                 }
                 BottomSheetHelper.showOptions(
                     this,
                     "Batas Peringatan Suhu",
-                    "Notifikasi termal aktif saat suhu CPU melewati batas ini.",
-                    limitLabels,
+                    "Notifikasi peringatan muncul saat suhu CPU melewati batas ini selama layanan pemantau aktif.",
+                    LIMIT_LABELS,
                     sel,
                     idx -> {
-                        ProfileState.setThermalAlertLimit(this, limitVals[idx]);
-                        if (tvLimitVal != null) tvLimitVal.setText(limitLabels[idx]);
+                        ProfileState.setThermalAlertLimit(this, LIMIT_VALS[idx]);
+                        if (tvLimitVal != null) tvLimitVal.setText(LIMIT_LABELS[idx]);
                     }
                 );
             });
@@ -267,7 +273,6 @@ public class SettingsActivity extends AppCompatActivity {
 
         View secNetCard = findViewById(R.id.card_security_network);
         if (secNetCard != null) {
-            AnimationHelper.attachPressScale(secNetCard);
             secNetCard.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 startActivity(new Intent(this, SecurityNetworkActivity.class));
@@ -277,7 +282,6 @@ public class SettingsActivity extends AppCompatActivity {
 
         View diagCard = findViewById(R.id.card_device_diagnostics);
         if (diagCard != null) {
-            AnimationHelper.attachPressScale(diagCard);
             diagCard.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 startActivity(new Intent(this, StatsActivity.class));
@@ -295,13 +299,13 @@ public class SettingsActivity extends AppCompatActivity {
         loadPrefs();
 
         switchSmartBehavior.setOnCheckedChangeListener((btn, checked) -> {
+            if (bindingPrefs) return;
             ProfileState.setSmartModeEnabled(this, checked);
             AgentBrain.setEnabled(checked);
             ProfileState.syncAllSurfaces(this);
         });
 
         View cardSmart = findViewById(R.id.card_smart_behavior);
-        AnimationHelper.attachPressScale(cardSmart);
         cardSmart.setOnClickListener(v -> {
             HapticFeedback.tap(v);
             switchSmartBehavior.setChecked(!switchSmartBehavior.isChecked());
@@ -313,7 +317,7 @@ public class SettingsActivity extends AppCompatActivity {
                 bindingPrefs = true;
                 switchBgOptimizer.setChecked(false);
                 bindingPrefs = false;
-                android.widget.Toast.makeText(this, "Aktifkan Shizuku atau Root untuk Optimasi Latar Belakang", android.widget.Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Aktifkan Shizuku atau Root untuk Optimasi Latar Belakang", Toast.LENGTH_SHORT).show();
                 return;
             }
             com.ilmi.termon.core.DailyPerfEngine.setAntiFcEnabled(this, checked);
@@ -322,18 +326,16 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         View cardBg = findViewById(R.id.card_bg_optimizer);
-        AnimationHelper.attachPressScale(cardBg);
         cardBg.setOnClickListener(v -> {
             HapticFeedback.tap(v);
             if (!com.ilmi.termon.core.RootHandler.isRooted() && !com.ilmi.termon.core.ShizukuBridge.isReady()) {
-                android.widget.Toast.makeText(this, "Aktifkan Shizuku atau Root untuk Optimasi Latar Belakang", android.widget.Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, "Aktifkan Shizuku atau Root untuk Optimasi Latar Belakang", Toast.LENGTH_SHORT).show();
                 return;
             }
             switchBgOptimizer.setChecked(!switchBgOptimizer.isChecked());
         });
 
         View cardAi = findViewById(R.id.card_ai_settings);
-        AnimationHelper.attachPressScale(cardAi);
         cardAi.setOnClickListener(v -> {
             HapticFeedback.tap(v);
             startActivity(new Intent(this, AISettingsActivity.class));
@@ -341,7 +343,6 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         View cardLogs = findViewById(R.id.card_logs);
-        AnimationHelper.attachPressScale(cardLogs);
         cardLogs.setOnClickListener(v -> {
             HapticFeedback.tap(v);
             startActivity(new Intent(this, LogsActivity.class));
@@ -349,7 +350,6 @@ public class SettingsActivity extends AppCompatActivity {
         });
 
         View cardProfiles = findViewById(R.id.card_profiles);
-        AnimationHelper.attachPressScale(cardProfiles);
         cardProfiles.setOnClickListener(v -> {
             HapticFeedback.tap(v);
             startActivity(new Intent(this, ProfilesActivity.class));
@@ -359,12 +359,16 @@ public class SettingsActivity extends AppCompatActivity {
         View cardExport = findViewById(R.id.card_export_logs);
         AnimationHelper.attachPressScale(cardExport);
         cardExport.setOnClickListener(v -> {
-            HapticFeedback.success(v);
+            HapticFeedback.tap(v);
             new Thread(() -> {
                 File file = BackupManager.exportLogs(SettingsActivity.this);
                 runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed() && file != null) {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (file != null) {
+                        HapticFeedback.success(v);
                         BackupManager.shareFile(SettingsActivity.this, file);
+                    } else {
+                        Toast.makeText(SettingsActivity.this, "Gagal mengekspor log", Toast.LENGTH_SHORT).show();
                     }
                 });
             }).start();
@@ -386,8 +390,12 @@ public class SettingsActivity extends AppCompatActivity {
                         new Thread(() -> {
                             File file = BackupManager.exportSettings(SettingsActivity.this);
                             runOnUiThread(() -> {
-                                if (!isFinishing() && !isDestroyed() && file != null) {
+                                if (isFinishing() || isDestroyed()) return;
+                                if (file != null) {
+                                    HapticFeedback.success(cardBackup);
                                     BackupManager.shareFile(SettingsActivity.this, file);
+                                } else {
+                                    Toast.makeText(SettingsActivity.this, "Gagal mengekspor pengaturan", Toast.LENGTH_SHORT).show();
                                 }
                             });
                         }).start();
@@ -399,9 +407,9 @@ public class SettingsActivity extends AppCompatActivity {
         });
     }
 
-    private String limitLabelFor(int val, int[] vals, String[] labels) {
-        for (int i = 0; i < vals.length; i++) {
-            if (vals[i] == val) return labels[i];
+    private String limitLabelFor(int val) {
+        for (int i = 0; i < LIMIT_VALS.length; i++) {
+            if (LIMIT_VALS[i] == val) return LIMIT_LABELS[i];
         }
         return val + "°C";
     }
@@ -417,6 +425,8 @@ public class SettingsActivity extends AppCompatActivity {
         bindingPrefs = false;
         switchBgOptimizer.setAlpha(hasPriv ? 1f : 0.55f);
         AgentBrain.setEnabled(smartEnabled);
+        if (tvThemeVal != null) tvThemeVal.setText(ProfileState.getThemeLabel(ProfileState.getThemeMode(this)));
+        if (tvLimitVal != null) tvLimitVal.setText(limitLabelFor(ProfileState.getThermalAlertLimit(this)));
     }
 
     @Override
@@ -432,6 +442,9 @@ public class SettingsActivity extends AppCompatActivity {
                 boolean success = BackupManager.importSettings(SettingsActivity.this, uri);
                 runOnUiThread(() -> {
                     if (!isFinishing() && !isDestroyed()) {
+                        if (success) {
+                            loadPrefs();
+                        }
                         Toast.makeText(SettingsActivity.this, success ? R.string.imported : R.string.import_failed, Toast.LENGTH_SHORT).show();
                     }
                 });
@@ -442,6 +455,6 @@ public class SettingsActivity extends AppCompatActivity {
     @Override
     public void finish() {
         super.finish();
-        overridePendingTransition(R.anim.tab_enter_left, R.anim.tab_exit_right);
+        overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right);
     }
 }

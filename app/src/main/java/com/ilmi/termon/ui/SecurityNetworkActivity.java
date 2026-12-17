@@ -53,18 +53,9 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         }
         try { bgExec.shutdownNow(); } catch (Throwable ignored) {}
     }
-    private static final String[] AUDIT_STEPS = {
-        "Berkas mencurigakan",
-        "Proses latar belakang",
-        "Skrip mulai otomatis",
-        "Aplikasi & izin berisiko tinggi",
-        "Layanan aksesibilitas & admin",
-        "Proteksi sistem & port lokal"
-    };
-
-    private TextView tvSummary, tvDetail, tvRootModeChip, tvScanPhase, tvScanBadge, tvScanSummaryBox, tvAdblockSub, tvPingResult, tvSecurityScore, tvScoreBreakdown;
+    private TextView tvSummary, tvDetail, tvRootModeChip, tvScanPhase, tvScanBadge, tvScanSummaryBox, tvAdblockSub, tvPingResult, tvSecurityScore;
     private TextView tabSecAll, tabSecPrivacy, tabSecNetwork, tabSecRoot;
-    private View sectionAudit, sectionNetwork, sectionRoot, skeletonSecurity, secNetRootView, secStatusDot;
+    private View sectionAudit, sectionNetwork, sectionRoot, skeletonSecurity, secNetRootView;
     private AnimatorSet secDotPulse;
     private boolean firstRevealDone = false;
     private LinearLayout scanChecklistContainer;
@@ -72,9 +63,6 @@ public class SecurityNetworkActivity extends AppCompatActivity {
     private MaterialButton btnScanMalware, btnCleanThreats;
     private View btnScanPorts, btnAuditPermissions, btnAuditSideloadCa, btnAddWhitelist, btnPingTest, btnOpenPrivateDns;
     private SwitchMaterial switchAdblock;
-    private final TextView[] stepIcons = new TextView[AUDIT_STEPS.length];
-    private final TextView[] stepLabels = new TextView[AUDIT_STEPS.length];
-    private final TextView[] stepStates = new TextView[AUDIT_STEPS.length];
     private boolean binding = false;
     private boolean scanning = false;
     private String lastAuditContext = "";
@@ -122,7 +110,6 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             });
         });
 
-        overridePendingTransition(R.anim.tab_enter_left, R.anim.tab_exit_right);
         NetworkMonitor.getInstance().init(this);
         skeletonSecurity = findViewById(R.id.skeleton_security);
         secNetRootView = findViewById(R.id.secNetRoot);
@@ -144,7 +131,6 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         tvAdblockSub = findViewById(R.id.tvAdblockSub);
         tvPingResult = findViewById(R.id.tvPingResult);
         tvSecurityScore = findViewById(R.id.tvSecurityScore);
-        tvScoreBreakdown = null;
         scanChecklistContainer = findViewById(R.id.scanChecklistContainer);
         scanProgressBar = findViewById(R.id.scanProgressBar);
 
@@ -406,23 +392,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
 
         btnPingTest.setOnClickListener(v -> {
             HapticFeedback.tap(v);
-            btnPingTest.setEnabled(false);
-            tvPingResult.setText("Mengukur latensi ke 1.1.1.1 dan 8.8.8.8...");
-            runBg(() -> {
-                NetworkMonitor nm = NetworkMonitor.getInstance();
-                long p1 = nm.pingHost("1.1.1.1");
-                long p2 = nm.pingHost("8.8.8.8");
-                boolean online = nm.isInternetReachable();
-                String res = "Status Internet: " + (online ? "Terhubung" : "Offline")
-                    + "\nCloudflare (1.1.1.1): " + formatPing(p1)
-                    + "\nGoogle DNS (8.8.8.8): " + formatPing(p2);
-                runUi(() -> {
-                    btnPingTest.setEnabled(true);
-                    tvPingResult.setText(res);
-                    lastAuditContext = res;
-                    refreshSummary();
-                });
-            });
+            runDnsSslAudit();
         });
     }
 
@@ -457,8 +427,10 @@ public class SecurityNetworkActivity extends AppCompatActivity {
 
         if (firstRevealDone) {
             View target = idx == 1 ? sectionAudit : (idx == 2 ? sectionNetwork : (idx == 3 ? sectionRoot : secNetRootView));
-            if (target instanceof ViewGroup) {
-                AnimationHelper.welcomePage((ViewGroup) target);
+            if (target != null && target.getVisibility() == View.VISIBLE) {
+                target.animate().cancel();
+                target.setAlpha(0f);
+                target.animate().alpha(1f).setDuration(150L).start();
             }
         }
     }
@@ -592,7 +564,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                     Toast.makeText(this, "Tidak ada aplikasi pengguna ditemukan", Toast.LENGTH_SHORT).show();
                     return;
                 }
-                int limit = Math.min(40, apps.size());
+                int limit = apps.size();
                 String[] labels = new String[limit];
                 for (int i = 0; i < limit; i++) {
                     SecurityToolkit.AppEntry a = apps.get(i);
@@ -621,7 +593,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             List<SecurityToolkit.AppEntry> apps = SecurityToolkit.listUserAppsForFirewall(this);
             runUi(() -> {
                 if (apps.isEmpty()) return;
-                int limit = Math.min(40, apps.size());
+                int limit = apps.size();
                 String[] labels = new String[limit];
                 for (int i = 0; i < limit; i++) labels[i] = apps.get(i).label;
                 BottomSheetHelper.showOptions(this, "Karantina Aplikasi (Root)", "Pilih aplikasi untuk dibekukan (suspend) atau diaktifkan lagi.", labels, -1, idx -> {
@@ -666,6 +638,10 @@ public class SecurityNetworkActivity extends AppCompatActivity {
     private void runSideloadAndCaAudit() {
         scanning = true;
         setScanControlsEnabled(false);
+        if (scanChecklistContainer != null) {
+            scanChecklistContainer.removeAllViews();
+            scanChecklistContainer.setVisibility(View.GONE);
+        }
         scanProgressBar.setVisibility(View.VISIBLE);
         scanProgressBar.setIndeterminate(true);
         updateScanBadge("MEMINDAI", R.color.blue);
@@ -689,59 +665,13 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         });
     }
 
-    private void buildChecklistRows() {
-        scanChecklistContainer.setVisibility(View.VISIBLE);
-        scanChecklistContainer.removeAllViews();
-        int padV = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 5, getResources().getDisplayMetrics()));
-        int iconW = Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 20, getResources().getDisplayMetrics()));
-        for (int i = 0; i < AUDIT_STEPS.length; i++) {
-            LinearLayout row = new LinearLayout(this);
-            row.setOrientation(LinearLayout.HORIZONTAL);
-            row.setGravity(Gravity.CENTER_VERTICAL);
-            row.setPadding(0, padV, 0, padV);
-
-            TextView icon = new TextView(this);
-            icon.setLayoutParams(new LinearLayout.LayoutParams(iconW, ViewGroup.LayoutParams.WRAP_CONTENT));
-            icon.setText("•");
-            icon.setTextColor(ContextCompat.getColor(this, R.color.text_tertiary));
-            icon.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13);
-            icon.setTypeface(null, Typeface.BOLD);
-
-            TextView label = new TextView(this);
-            label.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
-            label.setText(AUDIT_STEPS[i]);
-            label.setTextColor(ContextCompat.getColor(this, R.color.text_secondary));
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
-
-            TextView state = new TextView(this);
-            state.setText("Menunggu");
-            state.setTextColor(ContextCompat.getColor(this, R.color.text_tertiary));
-            state.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
-
-            row.addView(icon);
-            row.addView(label);
-            row.addView(state);
-            scanChecklistContainer.addView(row);
-
-            stepIcons[i] = icon;
-            stepLabels[i] = label;
-            stepStates[i] = state;
-        }
-    }
-
-    private void setStepState(int idx, String iconChar, String stateText, int iconColorRes, int labelColorRes, boolean bold) {
-        if (idx < 0 || idx >= AUDIT_STEPS.length || stepIcons[idx] == null) return;
-        stepIcons[idx].setText(iconChar);
-        stepIcons[idx].setTextColor(ContextCompat.getColor(this, iconColorRes));
-        stepLabels[idx].setTextColor(ContextCompat.getColor(this, labelColorRes));
-        stepLabels[idx].setTypeface(null, bold ? Typeface.BOLD : Typeface.NORMAL);
-        stepStates[idx].setText(stateText);
-        stepStates[idx].setTextColor(ContextCompat.getColor(this, iconColorRes));
-    }
-
     private void runDeepSecurityScan() {
         scanning = true;
         setScanControlsEnabled(false);
+        if (scanChecklistContainer != null) {
+            scanChecklistContainer.removeAllViews();
+            scanChecklistContainer.setVisibility(View.GONE);
+        }
         btnCleanThreats.setVisibility(View.GONE);
         tvScanSummaryBox.setVisibility(View.GONE);
         scanProgressBar.setVisibility(View.VISIBLE);
@@ -768,22 +698,19 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 if (tvSecurityScore != null) {
                     AnimationHelper.animateNumber(tvSecurityScore, 0, report.score, "/100");
                 }
-                if (tvScoreBreakdown != null) {
-                    tvScoreBreakdown.setText(
-                        "Kernel " + (report.kernelIssues == 0 ? "OK" : report.kernelIssues + " isu")
-                        + " · Proses " + (report.processIssues == 0 ? "OK" : report.processIssues + " isu")
-                        + " · Jaringan " + (report.networkIssues == 0 ? "OK" : report.networkIssues + " isu")
-                        + " · Privasi " + (report.privacyIssues == 0 ? "OK" : report.privacyIssues + " isu")
-                    );
-                }
 
                 renderForensicItems(report.items);
 
-                boolean clean = report.score >= 85;
-                updateScanBadge(clean ? "AMAN" : (report.score >= 65 ? "TINJAU" : "WASPADA"),
-                    clean ? R.color.accent : (report.score >= 65 ? R.color.orange : R.color.red));
-                tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Audit selesai (" + (report.rooted ? "Mode Root" : "Mode Non-Root") + ") · Ketuk item untuk bukti teknis");
-                btnCleanThreats.setVisibility((report.rooted && (report.processIssues > 0 || report.networkIssues > 0)) ? View.VISIBLE : View.GONE);
+                if (report.hasRestrictedChecks && report.kernelIssues == 0 && report.processIssues == 0 && report.networkIssues == 0) {
+                    updateScanBadge("TERBATAS", R.color.orange);
+                } else {
+                    boolean clean = report.score >= 85;
+                    updateScanBadge(clean ? "AMAN" : (report.score >= 65 ? "TINJAU" : "WASPADA"),
+                        clean ? R.color.accent : (report.score >= 65 ? R.color.orange : R.color.red));
+                }
+                tvScanPhase.setVisibility(View.VISIBLE);
+                tvScanPhase.setText("Audit selesai (" + (report.rooted ? "Mode Root" : "Mode Non-Root · Sebagian cek terbatas") + ") · Ketuk item untuk bukti teknis");
+                btnCleanThreats.setVisibility((report.rooted && report.hasAutoRemediable) ? View.VISIBLE : View.GONE);
                 AnimationHelper.pulse(tvScanBadge);
             });
         });
@@ -800,9 +727,10 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(0, padV, 0, padV);
 
+            boolean isRestricted = item.status != null && item.status.startsWith("TERBATAS");
             boolean isOk = "AMAN".equals(item.status) || "INFO".equals(item.status);
             boolean isWarn = "WASPADA".equals(item.status);
-            int colRes = isWarn ? R.color.red : ("TINJAU".equals(item.status) ? R.color.orange : R.color.accent);
+            int colRes = isWarn ? R.color.red : (("TINJAU".equals(item.status) || isRestricted) ? R.color.orange : R.color.accent);
 
             TextView icon = new TextView(this);
             icon.setLayoutParams(new LinearLayout.LayoutParams(iconW, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -846,28 +774,34 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         scanning = true;
         setScanControlsEnabled(false);
         btnCleanThreats.setVisibility(View.GONE);
+        if (scanChecklistContainer != null) {
+            scanChecklistContainer.removeAllViews();
+            scanChecklistContainer.setVisibility(View.GONE);
+        }
         scanProgressBar.setVisibility(View.VISIBLE);
-        scanProgressBar.setIndeterminate(false);
-        scanProgressBar.setProgress(35);
+        scanProgressBar.setIndeterminate(true);
         updateScanBadge("MEMINDAI", R.color.blue);
-        tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Memeriksa 15 port lokal berisiko...");
-        setStepState(5, "›", "Memeriksa...", R.color.blue, R.color.text, true);
+        tvScanPhase.setVisibility(View.VISIBLE);
+        tvScanPhase.setText("Memeriksa 15 port lokal berisiko...");
 
         runBg(() -> {
             List<SecurityScanner.PortInfo> ports = SecurityScanner.scanPorts(this);
+            final boolean restricted = SecurityScanner.lastPortScanRestricted;
             List<SecurityScanner.PortInfo> openList = new ArrayList<>();
             int checked = ports != null ? ports.size() : 0;
-            if (ports != null) {
+            if (!restricted && ports != null) {
                 for (SecurityScanner.PortInfo p : ports) {
                     if ("LISTENING".equals(p.status)) {
                         openList.add(p);
                     }
                 }
             }
-            try { Thread.sleep(160); } catch (InterruptedException ignored) {}
+            final boolean canAutoClean = !restricted && SecurityScanner.hasAutoRemediableFindings(null, ports);
 
             StringBuilder sb = new StringBuilder();
-            if (openList.isEmpty()) {
+            if (restricted) {
+                sb.append("TERBATAS (Butuh Root): Android membatasi akses baca /proc/net/tcp pada mode non-root, sehingga status 15 port lokal tidak dapat diverifikasi.");
+            } else if (openList.isEmpty()) {
                 sb.append("Semua ").append(checked).append(" port berisiko (SSH, ADB-WiFi, Frida, Backdoor) dalam kondisi tertutup.");
             } else {
                 sb.append("Ditemukan ").append(openList.size()).append(" port berisiko dalam status terbuka:");
@@ -877,24 +811,31 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             }
             final String out = sb.toString().trim();
             lastAuditContext = out;
-            final boolean isClean = openList.isEmpty();
+            final boolean isClean = !restricted && openList.isEmpty();
             runUi(() -> {
                 scanning = false;
                 setScanControlsEnabled(true);
+                scanProgressBar.setIndeterminate(false);
                 AnimationHelper.animateProgress(scanProgressBar, 100);
-                setStepState(5, isClean ? "✓" : "!", isClean ? "Aman" : openList.size() + " terbuka", isClean ? R.color.accent : R.color.red, R.color.text, !isClean);
                 tvScanSummaryBox.setVisibility(View.VISIBLE);
                 tvScanSummaryBox.setText(out);
-                if (isClean) {
+                if (restricted) {
+                    updateScanBadge("TERBATAS", R.color.orange);
+                    tvScanPhase.setVisibility(View.VISIBLE);
+                    tvScanPhase.setText("Akses /proc/net/tcp dibatasi (Butuh Root)");
+                } else if (isClean) {
                     updateScanBadge("AMAN", R.color.accent);
-                    tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Pemindaian port selesai · 0 port berisiko");
+                    tvScanPhase.setVisibility(View.VISIBLE);
+                    tvScanPhase.setText("Pemindaian port selesai · 0 port berisiko");
                 } else {
                     updateScanBadge("WASPADA", R.color.red);
-                    tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Ditemukan " + openList.size() + " port berisiko terbuka");
-                    if (RootHandler.isRooted()) btnCleanThreats.setVisibility(View.VISIBLE);
+                    tvScanPhase.setVisibility(View.VISIBLE);
+                    tvScanPhase.setText("Ditemukan " + openList.size() + " port berisiko terbuka");
+                    if (RootHandler.isRooted() && canAutoClean) btnCleanThreats.setVisibility(View.VISIBLE);
                 }
                 AnimationHelper.pulse(tvScanBadge);
-                BottomSheetHelper.showConfirm(SecurityNetworkActivity.this, isClean ? "Port Lokal Aman" : "Port Berisiko Terbuka", out, "Tutup", false, null);
+                String dlgTitle = restricted ? "Pemindaian Port Terbatas" : (isClean ? "Port Lokal Aman" : "Port Berisiko Terbuka");
+                BottomSheetHelper.showConfirm(SecurityNetworkActivity.this, dlgTitle, out, "Tutup", false, null);
             });
         });
     }
@@ -938,12 +879,9 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                     tvRootModeChip.setText(rooted ? "ROOT" : "STANDAR");
                     tvRootModeChip.setTextColor(ContextCompat.getColor(this, rooted ? R.color.accent : R.color.text_secondary));
                 }
-                if (!firstRevealDone && skeletonSecurity != null && secNetRootView != null) {
+                if (!firstRevealDone && skeletonSecurity != null && secNetRootView instanceof ViewGroup) {
                     firstRevealDone = true;
-                    AnimationHelper.crossFade(skeletonSecurity, secNetRootView);
-                    if (secNetRootView instanceof ViewGroup) {
-                        AnimationHelper.welcomePage((ViewGroup) secNetRootView);
-                    }
+                    AnimationHelper.revealFromSkeleton(skeletonSecurity, (ViewGroup) secNetRootView);
                 }
             });
         });
@@ -958,7 +896,6 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         AnimationHelper.animateProgress(scanProgressBar, 30);
         updateScanBadge("MEMINDAI", R.color.blue);
         tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Mengaudit izin kamera, mikrofon, lokasi & SMS...");
-        setStepState(3, "›", "Memeriksa...", R.color.blue, R.color.text, true);
 
         runBg(() -> {
             List<String> riskyApps = new ArrayList<>();
@@ -1014,7 +951,6 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 scanning = false;
                 setScanControlsEnabled(true);
                 AnimationHelper.animateProgress(scanProgressBar, 100);
-                setStepState(3, isClean ? "✓" : "!", isClean ? "Aman" : riskyApps.size() + " izin", isClean ? R.color.accent : R.color.orange, R.color.text, !isClean);
                 tvScanSummaryBox.setVisibility(View.VISIBLE);
                 tvScanSummaryBox.setText(out);
                 updateScanBadge(isClean ? "AMAN" : "TINJAU", isClean ? R.color.accent : R.color.orange);
@@ -1024,10 +960,24 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         });
     }
 
+    private long measureTcpConnectMs(String host, int port) {
+        long start = android.os.SystemClock.elapsedRealtime();
+        try (java.net.Socket s = new java.net.Socket()) {
+            s.connect(new java.net.InetSocketAddress(host, port), 3500);
+            return Math.max(1L, android.os.SystemClock.elapsedRealtime() - start);
+        } catch (Exception ignored) {
+            return -1L;
+        }
+    }
+
     private void runDnsSslAudit() {
-        
-        tvPingResult.setText("Memeriksa Private DNS, resolusi IP, dan enkripsi TLS...");
+        if (btnPingTest != null) btnPingTest.setEnabled(false);
+        tvPingResult.setText("Mengukur TCP 1.1.1.1:443, DNS & enkripsi TLS...");
         runBg(() -> {
+            long cfMs = measureTcpConnectMs("1.1.1.1", 443);
+            long ggMs = measureTcpConnectMs("8.8.8.8", 443);
+            boolean online = cfMs >= 0 || ggMs >= 0;
+
             String pDnsMode = "otomatis/nonaktif";
             String pDnsHost = "-";
             try {
@@ -1046,8 +996,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             try {
                 javax.net.ssl.SSLSocketFactory sf = (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault();
                 try (javax.net.ssl.SSLSocket sock = (javax.net.ssl.SSLSocket) sf.createSocket()) {
-                    sock.connect(new java.net.InetSocketAddress("1.1.1.1", 443), 5000);
-                    sock.setSoTimeout(5000);
+                    sock.connect(new java.net.InetSocketAddress("1.1.1.1", 443), 4500);
+                    sock.setSoTimeout(4500);
                     sock.startHandshake();
                     javax.net.ssl.SSLSession sess = sock.getSession();
                     tlsInfo = sess.getProtocol() + " (Aman)";
@@ -1056,12 +1006,13 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 tlsInfo = "Gagal: " + e.getClass().getSimpleName();
             }
 
-            final String res = "Private DNS : " + pDnsMode + ("hostname".equals(pDnsMode) ? (" (" + pDnsHost + ")") : "")
-                + "\nResolusi DNS: one.one.one.one -> " + dnsIp
-                + "\nEnkripsi TLS: " + tlsInfo;
+            final String res = "Status: " + (online ? "Terhubung" : "Offline")
+                + " · 1.1.1.1: " + formatPing(cfMs) + " · 8.8.8.8: " + formatPing(ggMs)
+                + "\nPrivate DNS: " + pDnsMode + ("hostname".equals(pDnsMode) ? (" (" + pDnsHost + ")") : "")
+                + "\nDNS one.one.one.one -> " + dnsIp + " · TLS: " + tlsInfo;
             lastAuditContext = res;
             runUi(() -> {
-                
+                if (btnPingTest != null) btnPingTest.setEnabled(true);
                 tvPingResult.setText(res);
                 refreshSummary();
             });
@@ -1077,6 +1028,6 @@ public class SecurityNetworkActivity extends AppCompatActivity {
     @Override
     public void finish() {
         super.finish();
-        overridePendingTransition(R.anim.tab_enter_left, R.anim.tab_exit_right);
+        overridePendingTransition(R.anim.slide_in_left, R.anim.slide_out_right);
     }
 }

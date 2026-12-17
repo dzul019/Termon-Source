@@ -10,7 +10,6 @@ import android.os.Handler;
 import android.os.Looper;
 import android.view.ViewGroup;
 import android.widget.TextView;
-import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -19,7 +18,8 @@ import com.ilmi.termon.NativeBridge;
 import com.ilmi.termon.R;
 import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.core.RootHandler;
-import com.ilmi.termon.core.SystemInstaller;
+import com.ilmi.termon.core.ShizukuBridge;
+import com.ilmi.termon.core.TermonModuleManager;
 import com.ilmi.termon.core.ThermalMap;
 import com.ilmi.termon.ui.adapter.StatsAdapter;
 import com.ilmi.termon.utils.HapticFeedback;
@@ -34,6 +34,9 @@ public class StatsActivity extends AppCompatActivity {
     private StatsAdapter statsAdapter;
     private TextView tvDeviceModelTitle, tvDeviceKernelDetail;
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final java.util.concurrent.ExecutorService statsExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private volatile boolean statsStopped = false;
+    private volatile boolean deviceRooted = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,7 +52,6 @@ public class StatsActivity extends AppCompatActivity {
             });
         }
 
-        overridePendingTransition(R.anim.fade_scale_in, R.anim.fade_scale_out);
         ViewGroup root = findViewById(R.id.statsRootContainer);
         if (root != null) AnimationHelper.welcomePage(root);
         AnimationHelper.attachInteractiveTree(root);
@@ -66,7 +68,6 @@ public class StatsActivity extends AppCompatActivity {
         MaterialButton btnDaemon = findViewById(R.id.btnInstallDaemon);
 
         if (btnSense != null) {
-            AnimationHelper.attachPressScale(btnSense);
             btnSense.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 android.hardware.SensorManager sm = (android.hardware.SensorManager) getSystemService(SENSOR_SERVICE);
@@ -127,7 +128,6 @@ public class StatsActivity extends AppCompatActivity {
         }
 
         if (btnDaemon != null) {
-            AnimationHelper.attachPressScale(btnDaemon);
             btnDaemon.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 startActivity(new Intent(this, ModuleManagerActivity.class));
@@ -142,7 +142,21 @@ public class StatsActivity extends AppCompatActivity {
         statsList.setAdapter(statsAdapter);
 
         loadInitialStats();
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        statsStopped = false;
+        loadDeviceAndRootInfo();
+        handler.removeCallbacks(updateLoop);
         handler.post(updateLoop);
+    }
+
+    @Override
+    protected void onPause() {
+        handler.removeCallbacks(updateLoop);
+        super.onPause();
     }
 
     private void loadDeviceAndRootInfo() {
@@ -159,8 +173,9 @@ public class StatsActivity extends AppCompatActivity {
             boolean modReady = false;
             try {
                 rooted = RootHandler.isRooted();
-                modReady = SystemInstaller.isDaemonInstalled();
+                modReady = rooted && TermonModuleManager.isModuleInstalled();
             } catch (Throwable ignored) {}
+            deviceRooted = rooted;
             String abi = Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "-";
             final String detail = "Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ") · " + abi
                 + "\nHardware: " + Build.HARDWARE + " / " + Build.BOARD
@@ -168,6 +183,7 @@ public class StatsActivity extends AppCompatActivity {
                 + "\nAkses Root: " + (rooted ? "Aktif" : "Standar")
                 + (rooted ? (" · Modul: " + (modReady ? "Aktif" : "Belum Terpasang")) : "");
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 if (tvDeviceKernelDetail != null) tvDeviceKernelDetail.setText(detail);
             });
         }).start();
@@ -182,22 +198,51 @@ public class StatsActivity extends AppCompatActivity {
         items.add(new StatsAdapter.StatItem("Baterai", "--%", R.drawable.ic_tel_battery));
         items.add(new StatsAdapter.StatItem("Penggunaan RAM", "--", R.drawable.ic_gs_ram));
         items.add(new StatsAdapter.StatItem("Profil Aktif", ProfileState.getModeLabel(ProfileState.getMode(this)), R.drawable.ic_gs_hz));
-        items.add(new StatsAdapter.StatItem("Optimasi Jaringan", ProfileState.isTcpBbrEnabled(this) ? "Aktif" : "Nonaktif", R.drawable.ic_sec_port));
-        items.add(new StatsAdapter.StatItem("Bypass Charging", ProfileState.isBypassEnabled(this) ? "Aktif" : "Nonaktif", R.drawable.ic_gs_bypass));
+        items.add(new StatsAdapter.StatItem("Optimasi Jaringan", "--", R.drawable.ic_sec_port));
+        items.add(new StatsAdapter.StatItem("Bypass Charging", "--", R.drawable.ic_gs_bypass));
         items.add(new StatsAdapter.StatItem("Mode Smart", ProfileState.isSmartModeEnabled(this) ? "Aktif" : "Manual", R.drawable.ic_tile_smart));
         items.add(new StatsAdapter.StatItem("Batas Suhu Termal", ProfileState.getThermalAlertLimit(this) + "°C", R.drawable.ic_nav_thermal));
         statsAdapter.setStats(items);
     }
 
+    private String parseFreqKhz(String raw) {
+        if (raw == null) return null;
+        String clean = raw.trim().replaceAll("[^0-9]", "");
+        if (clean.isEmpty()) return null;
+        try {
+            long khz = Long.parseLong(clean);
+            if (khz > 0) return (khz / 1000L) + " MHz";
+        } catch (NumberFormatException ignored) {}
+        return null;
+    }
+
     private String readCpuFreq() {
         try (BufferedReader br = new BufferedReader(new FileReader("/sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq"))) {
-            String line = br.readLine();
-            if (line != null && !line.trim().isEmpty()) {
-                long mhz = Long.parseLong(line.trim()) / 1000L;
-                return mhz + " MHz";
-            }
+            String parsed = parseFreqKhz(br.readLine());
+            if (parsed != null) return parsed;
         } catch (Exception ignored) {}
-        return "Butuh Root";
+        if (RootHandler.isRooted()) {
+            String out = RootHandler.executeCommand("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null");
+            String parsed = parseFreqKhz(out);
+            if (parsed != null) return parsed;
+        } else if (ShizukuBridge.isReady()) {
+            String out = ShizukuBridge.exec("cat /sys/devices/system/cpu/cpu0/cpufreq/scaling_cur_freq 2>/dev/null");
+            String parsed = parseFreqKhz(out);
+            if (parsed != null) return parsed;
+        }
+        return "Tidak terbaca";
+    }
+
+    private String readTcpCc() {
+        try (BufferedReader br = new BufferedReader(new FileReader("/proc/sys/net/ipv4/tcp_congestion_control"))) {
+            String line = br.readLine();
+            if (line != null && !line.trim().isEmpty()) return line.trim();
+        } catch (Exception ignored) {}
+        if (RootHandler.isRooted()) {
+            String out = RootHandler.executeCommand("cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null");
+            if (out != null && !out.trim().isEmpty()) return out.trim();
+        }
+        return null;
     }
 
     private String readRamUsage() {
@@ -214,9 +259,6 @@ public class StatsActivity extends AppCompatActivity {
         return "--";
     }
 
-    private final java.util.concurrent.ExecutorService statsExec = java.util.concurrent.Executors.newSingleThreadExecutor();
-    private volatile boolean statsStopped = false;
-
     private final Runnable updateLoop = new Runnable() {
         @Override
         public void run() {
@@ -225,9 +267,13 @@ public class StatsActivity extends AppCompatActivity {
                 statsExec.execute(() -> {
                     if (statsStopped) return;
                     final int cpuTemp = ThermalMap.cpuTemp();
-                    final int nativeGpu = NativeBridge.readGPUTemp();
-                    final int gpuTemp = nativeGpu > 0 ? nativeGpu : Math.max(0, cpuTemp - 2);
-                    int bTemp = NativeBridge.readBatteryTemp();
+                    int gTemp = ThermalMap.gpuTemp();
+                    if (gTemp <= 0) {
+                        try { gTemp = NativeBridge.readGPUTemp(); } catch (Throwable ignored) {}
+                    }
+                    final int gpuTemp = gTemp;
+                    int bTemp = 0;
+                    try { bTemp = NativeBridge.readBatteryTemp(); } catch (Throwable ignored) {}
                     int bPct = -1;
                     try {
                         Intent bi = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
@@ -239,22 +285,39 @@ public class StatsActivity extends AppCompatActivity {
                             if (lvl >= 0 && scl > 0) bPct = (lvl * 100) / scl;
                         }
                     } catch (Throwable ignored) {}
-                    if (bTemp <= 0) bTemp = Math.max(0, cpuTemp - 3);
                     final int batTemp = bTemp;
                     final int batPct = bPct;
                     final String freqStr = readCpuFreq();
                     final String ramStr = readRamUsage();
+                    final boolean rootedNow = deviceRooted || RootHandler.isRooted();
+                    final boolean bbrPref = ProfileState.isTcpBbrEnabled(StatsActivity.this);
+                    final String tcpCc = readTcpCc();
+                    final String netStatus;
+                    if (!bbrPref) {
+                        netStatus = tcpCc != null ? ("Standar (" + tcpCc + ")") : "Nonaktif";
+                    } else if ("bbr".equalsIgnoreCase(tcpCc)) {
+                        netStatus = "Aktif (BBR)";
+                    } else if (rootedNow) {
+                        netStatus = tcpCc != null ? ("Preferensi (" + tcpCc + ")") : "Preferensi aktif";
+                    } else {
+                        netStatus = "Preferensi (butuh root)";
+                    }
+                    final boolean bypassPref = ProfileState.isBypassEnabled(StatsActivity.this);
+                    final String bypassStatus = !bypassPref
+                        ? "Nonaktif"
+                        : (rootedNow ? "Preferensi aktif" : "Preferensi (butuh root)");
+
                     runOnUiThread(() -> {
                         if (statsStopped || isFinishing() || isDestroyed()) return;
-                        statsAdapter.updateStat(0, cpuTemp + "°C");
-                        statsAdapter.updateStat(1, gpuTemp + "°C");
-                        statsAdapter.updateStat(2, batTemp + "°C");
+                        statsAdapter.updateStat(0, cpuTemp > 0 ? (cpuTemp + "°C") : "N/A");
+                        statsAdapter.updateStat(1, gpuTemp > 0 ? (gpuTemp + "°C") : "N/A");
+                        statsAdapter.updateStat(2, batTemp > 0 ? (batTemp + "°C") : "N/A");
                         statsAdapter.updateStat(3, freqStr);
                         statsAdapter.updateStat(4, batPct >= 0 ? (batPct + "%") : "--");
                         statsAdapter.updateStat(5, ramStr);
                         statsAdapter.updateStat(6, ProfileState.getModeLabel(ProfileState.getMode(StatsActivity.this)));
-                        statsAdapter.updateStat(7, ProfileState.isTcpBbrEnabled(StatsActivity.this) ? "Aktif" : "Nonaktif");
-                        statsAdapter.updateStat(8, ProfileState.isBypassEnabled(StatsActivity.this) ? "Aktif" : "Nonaktif");
+                        statsAdapter.updateStat(7, netStatus);
+                        statsAdapter.updateStat(8, bypassStatus);
                         statsAdapter.updateStat(9, ProfileState.isSmartModeEnabled(StatsActivity.this) ? "Aktif" : "Manual");
                         statsAdapter.updateStat(10, ProfileState.getThermalAlertLimit(StatsActivity.this) + "°C");
                         handler.postDelayed(updateLoop, 2000);

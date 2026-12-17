@@ -10,13 +10,14 @@
         <item name="colorOnSecondary">@color/bg</item>
         <item name="colorTertiary">@color/orange</item>
         <item name="colorError">@color/red</item>
-        <item name="colorOnError">@color/white</item>
+        <item name="colorOnError">@color/on_error</item>
         <item name="colorSurface">@color/bg</item>
         <item name="colorOnSurface">@color/text</item>
         <item name="colorOnSurfaceVariant">@color/text_secondary</item>
         <item name="colorOutline">@color/outline</item>
         <item name="colorSurfaceContainerLow">@color/card</item>
         <item name="colorSurfaceContainer">@color/card2</item>
+        <item name="colorSurfaceContainerHigh">@color/card3</item>
         <item name="android:windowBackground">@color/bg</item>
         <item name="android:colorBackground">@color/bg</item>
         <item name="android:windowShowWallpaper">false</item>
@@ -34,6 +35,8 @@
         <item name="borderlessButtonStyle">@style/Thermald.Button.Ghost</item>
         <item name="switchStyle">@style/Thermald.Switch</item>
         <item name="android:switchStyle">@style/Thermald.Switch</item>
+        <item name="bottomSheetDialogTheme">@style/ThemeOverlay.Thermald.BottomSheetDialog</item>
+        <item name="android:windowAnimationStyle">@style/TermonWindowAnimation</item>
     </style>
 
 </resources>
