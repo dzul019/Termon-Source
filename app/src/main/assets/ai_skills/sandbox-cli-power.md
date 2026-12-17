@@ -1,5 +1,6 @@
+SKILL: sandbox-cli-power
+TRIGGERS: @sandbox-cli-power, grep, find, diff, hash, sha256, json, base64, cli, terminal, sandbox, zip
 # Sandbox CLI Power Tools
-triggers: grep, find, diff, hash, sha256, json, base64, cli, terminal, sandbox, zip
 Gunakan alat CLI bawaan di ruang sandbox:
 - `[[RUN]] find <pola>` untuk mencari file/folder.
 - `[[RUN]] grep <pola> [path]` untuk mencari teks & nomor baris.

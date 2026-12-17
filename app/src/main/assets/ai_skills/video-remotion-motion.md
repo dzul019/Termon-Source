@@ -1,3 +1,6 @@
+SKILL: video-remotion-motion
+TRIGGERS: @remotion, @storyboard, @motion-html, video-remotion-motion, remotion, motion graphics, kinetic typography, video react
+
 # Video Creation, Remotion & Motion Graphics Skills
 
 ## @remotion (Programmatic React/TSX Video)

@@ -1,3 +1,6 @@
+SKILL: termon-device-guide
+TRIGGERS: @termon-device-guide, termon-device-guide, mode performa, sidebar game, baterai, hemat, turbo, seimbang, termon
+
 # Termon Device, Gaming & Battery Guide
 Panduan khusus asisten Termon AI untuk membantu pengguna mengoptimalkan perangkat Android di aplikasi Termon:
 - 4 Mode Performa (tersinkron di tab Game & Sidebar Game):

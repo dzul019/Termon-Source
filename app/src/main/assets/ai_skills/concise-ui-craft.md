@@ -1,3 +1,6 @@
+SKILL: concise-ui-craft
+TRIGGERS: @concise-ui-craft, concise-ui-craft, concise code, clean ui, scroll motion, native-first, micro-motion
+
 # Concise Code, Clean UI & Scroll Motion
 
 ## 1. Minimal Native-First Code

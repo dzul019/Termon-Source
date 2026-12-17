@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <time.h>
 #include <dirent.h>
+#include <limits.h>
 
 #define DAEMON_DIR "/data/adb/termon"
 #define LOG_FILE "/data/adb/termon/thermald_daemon.log"
@@ -88,7 +89,7 @@ void start_thermal_service() {
         execl("/system/bin/am", "am", "start-foreground-service",
               "--user", "0",
               "-n", "com.ilmi.termon/.service.ThermalDaemonService", NULL);
-        exit(0);
+        _exit(127);
     }
 }
 
@@ -100,7 +101,7 @@ void start_security_service() {
         execl("/system/bin/am", "am", "start-foreground-service",
               "--user", "0",
               "-n", "com.ilmi.termon/.service.SystemManagerService", NULL);
-        exit(0);
+        _exit(127);
     }
 }
 
@@ -143,6 +144,24 @@ static void setup_signal_handlers() {
     sigaction(SIGCHLD, &sa_chld, NULL);
 }
 
+static void resolve_self_exe(char* out, size_t out_size, const char* fallback_argv0) {
+    ssize_t len = readlink("/proc/self/exe", out, out_size - 1);
+    if (len > 0) {
+        out[len] = '\0';
+        const char* suffix = " (deleted)";
+        size_t slen = strlen(suffix);
+        if ((size_t)len > slen && strcmp(out + len - slen, suffix) == 0) {
+            out[len - slen] = '\0';
+        }
+        return;
+    }
+    if (fallback_argv0 && fallback_argv0[0] != '\0') {
+        snprintf(out, out_size, "%s", fallback_argv0);
+    } else {
+        snprintf(out, out_size, "/proc/self/exe");
+    }
+}
+
 int main(int argc, char* argv[]) {
     log_msg("=== Termon Native Daemon Starting ===");
 
@@ -151,14 +170,17 @@ int main(int argc, char* argv[]) {
     set_oom_score(-1000);
 
     int restart_count = 0;
+    const char* self_argv0 = (argc > 0 && argv && argv[0]) ? argv[0] : NULL;
 
     while (1) {
         if (g_restart_flag) {
             g_restart_flag = 0;
             log_msg("Daemon received shutdown signal, restarting...");
             sleep(2);
-            char* args[] = {"/system/bin/thermald_daemon", NULL};
-            execv(args[0], args);
+            char exe_path[PATH_MAX];
+            resolve_self_exe(exe_path, sizeof(exe_path), self_argv0);
+            char* args[] = {exe_path, NULL};
+            execv(exe_path, args);
             break;
         }
 

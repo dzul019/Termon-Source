@@ -1,3 +1,6 @@
+SKILL: security-audit-6phase
+TRIGGERS: @security-audit-6phase, security-audit-6phase, 6-phase audit, audit keamanan, vulnerability, owasp, red team
+
 # Security Audit Skill (6-Phase Methodology)
 
 Audit source code systematically instead of returning a generic checklist.

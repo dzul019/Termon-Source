@@ -2,6 +2,8 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cstdint>
+#include <cinttypes>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -35,8 +37,31 @@ static std::vector<std::string> g_whitelist;
 static std::vector<std::string> g_chat_whitelist;
 static std::string g_device_id;
 
+static bool parseKbLine(const char* line, const char* key, int64_t& out) {
+    size_t klen = strlen(key);
+    if(strncmp(line, key, klen) != 0) return false;
+    const char* p = line + klen;
+    while(*p == ' ' || *p == '\t') p++;
+    char* endptr = nullptr;
+    long long val = strtoll(p, &endptr, 10);
+    if(endptr == p) return false;
+    out = static_cast<int64_t>(val);
+    return true;
+}
+
+static bool parseStateChar(const char* line, char& out) {
+    if(strncmp(line, "State:", 6) != 0) return false;
+    if(strlen(line) <= 7) return false;
+    char parsed = '\0';
+    if(sscanf(line + 6, " %c", &parsed) == 1) {
+        out = parsed;
+        return true;
+    }
+    return false;
+}
+
 void sysman::writeSys(const char* path, const char* val) {
-    int fd = open(path, O_WRONLY);
+    int fd = open(path, O_WRONLY | O_CLOEXEC);
     if(fd >= 0) {
         size_t len = strlen(val);
         ssize_t written = write(fd, val, len);
@@ -92,7 +117,7 @@ static ProcessInfo getProcessByPidWithFg(int pid, int fgPid) {
     if(f) {
         char line[256];
         while(fgets(line, sizeof(line), f)) {
-            if(sscanf(line, "VmRSS: %ld kB", &info.rss_kb) == 1) break;
+            if(parseKbLine(line, "VmRSS:", info.rss_kb)) break;
             if(sscanf(line, "Uid: %d", &info.uid) == 1) continue;
         }
         fclose(f);
@@ -141,14 +166,38 @@ std::vector<ProcessInfo> sysman::scanProcesses() {
     return procs;
 }
 
+static bool isExcludedForegroundProcess(int pid) {
+    if(pid <= 1) return true;
+
+    char path[256];
+    snprintf(path, sizeof(path), "/proc/%d/status", pid);
+    FILE* sf = fopen(path, "r");
+    if(!sf) return true;
+    int uid = -1;
+    char line[256];
+    while(fgets(line, sizeof(line), sf)) {
+        if(sscanf(line, "Uid: %d", &uid) == 1) break;
+    }
+    fclose(sf);
+    if(uid < 10000) return true;
+
+    snprintf(path, sizeof(path), "/proc/%d/cmdline", pid);
+    FILE* cf = fopen(path, "r");
+    if(!cf) return true;
+    char cmdline[256];
+    cmdline[0] = '\0';
+    size_t n = fread(cmdline, 1, sizeof(cmdline) - 1, cf);
+    fclose(cf);
+    cmdline[n] = '\0';
+    if(cmdline[0] == '\0') return true;
+    if(strcmp(cmdline, "init") == 0 || strcmp(cmdline, "/init") == 0 ||
+       strcmp(cmdline, "system_server") == 0 || strstr(cmdline, "system_server") != nullptr) {
+        return true;
+    }
+    return false;
+}
+
 int sysman::findForegroundPid() {
-    FILE* f = fopen("/proc/self/oom_score_adj", "r");
-    if(!f) return 0;
-
-    int current = 0;
-    fscanf(f, "%d", &current);
-    fclose(f);
-
     DIR* dir = opendir("/proc");
     if(!dir) return 0;
 
@@ -158,14 +207,16 @@ int sysman::findForegroundPid() {
     while((entry = readdir(dir))) {
         if(entry->d_type != DT_DIR) continue;
         int pid = atoi(entry->d_name);
-        if(pid <= 0) continue;
+        if(pid <= 1) continue;
 
         char path[256];
         snprintf(path, sizeof(path), "/proc/%d/oom_score_adj", pid);
         int score = readIntFromFile(path);
         if(score >= 0 && score < best_score) {
+            if(isExcludedForegroundProcess(pid)) continue;
             best_score = score;
             best_pid = pid;
+            if(best_score == 0) break;
         }
     }
     closedir(dir);
@@ -321,7 +372,7 @@ void sysman::freezeBackground() {
         if(p.rss_kb < 1024) continue;
 
         freezePid(p.pid);
-        LOGI("Frozen: %s (PID %d, RSS %ld KB)", p.name, p.pid, p.rss_kb);
+        LOGI("Frozen: %s (PID %d, RSS %" PRId64 " KB)", p.name, p.pid, p.rss_kb);
     }
 }
 
@@ -449,11 +500,11 @@ void sysman::reclaimFromFrozen() {
         if(!f) continue;
 
         char state = '\0';
-        long rss = 0;
+        int64_t rss = 0;
         char line[128];
         while(fgets(line, sizeof(line), f)) {
-            if(strstr(line, "State:")) state = line[7];
-            if(sscanf(line, "VmRSS: %ld kB", &rss) == 1) break;
+            parseStateChar(line, state);
+            if(parseKbLine(line, "VmRSS:", rss)) break;
         }
         fclose(f);
 
@@ -462,7 +513,7 @@ void sysman::reclaimFromFrozen() {
             snprintf(reclaim_path, sizeof(reclaim_path), "/proc/%d/reclaim", pid);
             if(fileExists(reclaim_path)) {
                 writeSys(reclaim_path, "1");
-                LOGI("Reclaimed from PID %d (%ld KB)", pid, rss);
+                LOGI("Reclaimed from PID %d (%" PRId64 " KB)", pid, rss);
             }
         }
     }
@@ -728,8 +779,8 @@ static pthread_t g_uinput_thread = 0;
 static volatile bool g_uinput_running = false;
 
 static int openUinput() {
-    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
-    if(fd < 0) fd = open("/dev/input/uinput", O_WRONLY | O_NONBLOCK);
+    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+    if(fd < 0) fd = open("/dev/input/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
     if(fd < 0) {
         return -1;
     }
@@ -901,15 +952,15 @@ void sysman::executeShell(const char* cmd) {
 }
 
 struct MemInfo {
-    long total_kb;
-    long free_kb;
-    long avail_kb;
-    long cached_kb;
-    long swap_total_kb;
-    long swap_free_kb;
-    long buffers_kb;
-    long shmem_kb;
-    long sreclaimable_kb;
+    int64_t total_kb;
+    int64_t free_kb;
+    int64_t avail_kb;
+    int64_t cached_kb;
+    int64_t swap_total_kb;
+    int64_t swap_free_kb;
+    int64_t buffers_kb;
+    int64_t shmem_kb;
+    int64_t sreclaimable_kb;
 };
 
 static MemInfo readMemInfo() {
@@ -919,23 +970,23 @@ static MemInfo readMemInfo() {
     if(!f) return mi;
     char line[128];
     while(fgets(line, sizeof(line), f)) {
-        sscanf(line, "MemTotal: %ld kB", &mi.total_kb);
-        sscanf(line, "MemFree: %ld kB", &mi.free_kb);
-        sscanf(line, "MemAvailable: %ld kB", &mi.avail_kb);
-        sscanf(line, "Cached: %ld kB", &mi.cached_kb);
-        sscanf(line, "SwapTotal: %ld kB", &mi.swap_total_kb);
-        sscanf(line, "SwapFree: %ld kB", &mi.swap_free_kb);
-        sscanf(line, "Buffers: %ld kB", &mi.buffers_kb);
-        sscanf(line, "Shmem: %ld kB", &mi.shmem_kb);
-        sscanf(line, "SReclaimable: %ld kB", &mi.sreclaimable_kb);
+        parseKbLine(line, "MemTotal:", mi.total_kb);
+        parseKbLine(line, "MemFree:", mi.free_kb);
+        parseKbLine(line, "MemAvailable:", mi.avail_kb);
+        parseKbLine(line, "Cached:", mi.cached_kb);
+        parseKbLine(line, "SwapTotal:", mi.swap_total_kb);
+        parseKbLine(line, "SwapFree:", mi.swap_free_kb);
+        parseKbLine(line, "Buffers:", mi.buffers_kb);
+        parseKbLine(line, "Shmem:", mi.shmem_kb);
+        parseKbLine(line, "SReclaimable:", mi.sreclaimable_kb);
     }
     fclose(f);
     return mi;
 }
 
 struct CPUStats {
-    long user, nice, system, idle, iowait, irq, softirq, steal;
-    long total_prev, idle_prev;
+    uint64_t user, nice, system, idle, iowait, irq, softirq, steal;
+    uint64_t total_prev, idle_prev;
 };
 
 static CPUStats readCPUStats() {
@@ -943,27 +994,44 @@ static CPUStats readCPUStats() {
     memset(&cs, 0, sizeof(cs));
     FILE* f = fopen("/proc/stat", "r");
     if(!f) return cs;
-    char line[128];
-    if(fgets(line, sizeof(line), f)) {
-        sscanf(line, "cpu  %ld %ld %ld %ld %ld %ld %ld %ld",
-            &cs.user, &cs.nice, &cs.system, &cs.idle,
-            &cs.iowait, &cs.irq, &cs.softirq, &cs.steal);
+    char line[256];
+    if(fgets(line, sizeof(line), f) && strncmp(line, "cpu", 3) == 0) {
+        const char* p = line + 3;
+        uint64_t vals[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+        for(int i = 0; i < 8; i++) {
+            while(*p == ' ' || *p == '\t') p++;
+            if(*p == '\0' || *p == '\n') break;
+            char* endptr = nullptr;
+            unsigned long long v = strtoull(p, &endptr, 10);
+            if(endptr == p) break;
+            vals[i] = static_cast<uint64_t>(v);
+            p = endptr;
+        }
+        cs.user = vals[0];
+        cs.nice = vals[1];
+        cs.system = vals[2];
+        cs.idle = vals[3];
+        cs.iowait = vals[4];
+        cs.irq = vals[5];
+        cs.softirq = vals[6];
+        cs.steal = vals[7];
     }
     fclose(f);
     return cs;
 }
 
 static int calcCPUPercent(const CPUStats& prev, const CPUStats& curr) {
-    long prev_idle = prev.idle + prev.iowait;
-    long curr_idle = curr.idle + curr.iowait;
-    long prev_total = prev.user + prev.nice + prev.system + prev.idle +
-                      prev.iowait + prev.irq + prev.softirq + prev.steal;
-    long curr_total = curr.user + curr.nice + curr.system + curr.idle +
-                      curr.iowait + curr.irq + curr.softirq + curr.steal;
-    long total_delta = curr_total - prev_total;
-    long idle_delta = curr_idle - prev_idle;
-    if(total_delta == 0) return 0;
-    return (int)((total_delta - idle_delta) * 100 / total_delta);
+    uint64_t prev_idle = prev.idle + prev.iowait;
+    uint64_t curr_idle = curr.idle + curr.iowait;
+    uint64_t prev_total = prev.user + prev.nice + prev.system + prev.idle +
+                          prev.iowait + prev.irq + prev.softirq + prev.steal;
+    uint64_t curr_total = curr.user + curr.nice + curr.system + curr.idle +
+                          curr.iowait + curr.irq + curr.softirq + curr.steal;
+    if(curr_total <= prev_total) return 0;
+    uint64_t total_delta = curr_total - prev_total;
+    uint64_t idle_delta = (curr_idle > prev_idle) ? (curr_idle - prev_idle) : 0;
+    if(total_delta == 0 || idle_delta >= total_delta) return 0;
+    return static_cast<int>((total_delta - idle_delta) * 100 / total_delta);
 }
 
 static pthread_mutex_t g_stats_mutex = PTHREAD_MUTEX_INITIALIZER;
@@ -971,19 +1039,21 @@ static pthread_mutex_t g_stats_mutex = PTHREAD_MUTEX_INITIALIZER;
 std::string sysman::getSystemStats() {
     MemInfo mi = readMemInfo();
     CPUStats cs = readCPUStats();
-    static CPUStats prev = {0};
+    static CPUStats prev = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
     pthread_mutex_lock(&g_stats_mutex);
     int cpu_pct = calcCPUPercent(prev, cs);
     prev = cs;
     pthread_mutex_unlock(&g_stats_mutex);
 
+    int frozen_count = getFrozenCount();
+
     char json[1024];
     snprintf(json, sizeof(json),
-        "{\"cpu_pct\":%d,\"mem_total_mb\":%ld,\"mem_avail_mb\":%ld,"
-        "\"mem_free_mb\":%ld,\"mem_cached_mb\":%ld,"
-        "\"swap_total_mb\":%ld,\"swap_free_mb\":%ld,"
-        "\"cpu_temp\":%d,\"gpu_temp\":%d,\"bat_temp\":%d}",
+        "{\"cpu_pct\":%d,\"mem_total_mb\":%" PRId64 ",\"mem_avail_mb\":%" PRId64 ","
+        "\"mem_free_mb\":%" PRId64 ",\"mem_cached_mb\":%" PRId64 ","
+        "\"swap_total_mb\":%" PRId64 ",\"swap_free_mb\":%" PRId64 ","
+        "\"cpu_temp\":%d,\"gpu_temp\":%d,\"bat_temp\":%d,\"frozen\":%d}",
         cpu_pct,
         mi.total_kb / 1024,
         mi.avail_kb / 1024,
@@ -993,7 +1063,8 @@ std::string sysman::getSystemStats() {
         mi.swap_free_kb / 1024,
         readCPUTemp(),
         readGPUTemp(),
-        readBatteryTemp());
+        readBatteryTemp(),
+        frozen_count);
 
     return std::string(json);
 }
@@ -1011,11 +1082,11 @@ int sysman::getProcessCount() {
 }
 
 int sysman::getTotalRAM() {
-    return (int)(readMemInfo().total_kb / 1024);
+    return static_cast<int>(readMemInfo().total_kb / 1024);
 }
 
 int sysman::getAvailRAM() {
-    return (int)(readMemInfo().avail_kb / 1024);
+    return static_cast<int>(readMemInfo().avail_kb / 1024);
 }
 
 int sysman::getFrozenCount() {
@@ -1036,7 +1107,7 @@ int sysman::getFrozenCount() {
         char state = 0;
         char line[64];
         while(fgets(line, sizeof(line), f)) {
-            if(strstr(line, "State:")) { state = line[7]; break; }
+            if(parseStateChar(line, state)) break;
         }
         fclose(f);
 

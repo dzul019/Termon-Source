@@ -10,10 +10,12 @@ android {
         applicationId "com.ilmi.termon"
         minSdk 26
         targetSdk 34
-        versionCode 22
-        versionName "1.0.0"
+        versionCode 23
+        versionName "1.0.1"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+
+        buildConfigField "String", "EXPECTED_SIG_HASH", "\"${System.getenv('TERMON_EXPECTED_SIG_HASH') ?: ''}\""
 
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
@@ -38,7 +40,9 @@ android {
         }
         release {
             debuggable false
-            signingConfig System.getenv("TERMON_KEYSTORE_PATH") ? signingConfigs.release : signingConfigs.debug
+            if (System.getenv("TERMON_KEYSTORE_PATH")) {
+                signingConfig signingConfigs.release
+            }
             minifyEnabled false
             buildConfigField "boolean", "ENABLE_ROOT", "true"
         }
@@ -62,8 +66,23 @@ android {
     }
 
     packagingOptions {
+        jniLibs {
+            useLegacyPackaging = true
+        }
         pickFirst 'lib/armeabi-v7a/libc++_shared.so'
         pickFirst 'lib/arm64-v8a/libc++_shared.so'
+    }
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    boolean isReleaseTask = taskGraph.allTasks.any { task ->
+        task.name.toLowerCase().contains("release")
+    }
+    if (isReleaseTask) {
+        def ksPath = System.getenv("TERMON_KEYSTORE_PATH")
+        if (!ksPath || !file(ksPath).exists()) {
+            throw new GradleException("TERMON_KEYSTORE_PATH must be set to an existing keystore file for release builds")
+        }
     }
 }
 

@@ -1,5 +1,6 @@
+SKILL: network-diagnostics
+TRIGGERS: @network-diagnostics, dns, ping, http, ssl, tls, header, port, jaringan, latency, domain
 # Network Diagnostics
-triggers: dns, ping, http, ssl, tls, header, port, jaringan, latency, domain
 Gunakan perintah sandbox non-root untuk diagnostik nyata:
 - `[[RUN]] dns_lookup <domain>` untuk cek resolusi IP DNS.
 - `[[RUN]] http_head <https://domain>` untuk cek status HTTP dan header keamanan (HSTS, CSP, X-Frame-Options).

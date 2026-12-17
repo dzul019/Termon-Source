@@ -19,7 +19,7 @@ bool startDaemon() {
         close(g_daemon_sock);
         g_daemon_sock = -1;
     }
-    int sock = socket(AF_UNIX, SOCK_STREAM, 0);
+    int sock = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (sock < 0) return false;
 
     struct sockaddr_un addr;

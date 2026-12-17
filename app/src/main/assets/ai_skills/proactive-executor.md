@@ -2,6 +2,8 @@
 name: proactive-executor
 description: Skill aktif untuk eksekusi mandiri, anti-pasif, anti-loop, dan verifikasi otomatis sebelum melapor selesai.
 ---
+SKILL: proactive-executor
+TRIGGERS: @proactive-executor, proactive-executor, eksekusi mandiri, langsung eksekusi, anti-pasif, self-verify
 
 # Proactive Executor Protocol
 

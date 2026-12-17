@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools"
-    package="com.ilmi.termon">
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
@@ -91,10 +90,6 @@
         <activity
             android:name=".ui.StatsActivity"
             android:exported="false"/>
-<activity
-            android:name=".ui.AIChatActivity"
-            android:windowSoftInputMode="adjustResize|stateHidden"
-            android:exported="false"/>
 
         <activity
             android:name=".ui.AgentActivity"
@@ -134,7 +129,8 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="System resource monitoring and ephemeral performance profile manager"/>
         </service>
-<service
+
+        <service
             android:name=".tile.BypassTile"
             android:enabled="false"
             android:icon="@drawable/ic_tile_bypass"
@@ -157,7 +153,8 @@
                 <action android:name="android.service.quicksettings.action.QS_TILE"/>
             </intent-filter>
         </service>
-<service
+
+        <service
             android:name=".tile.GamingTile"
             android:icon="@drawable/ic_tile_gaming"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE"
@@ -297,7 +294,7 @@
         <receiver
             android:name=".service.TermonReminderReceiver"
             android:exported="false"/>
-    
+
         <provider
             android:name="rikka.shizuku.ShizukuProvider"
             android:authorities="${applicationId}.shizuku"

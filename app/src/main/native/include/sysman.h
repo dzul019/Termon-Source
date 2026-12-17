@@ -1,6 +1,7 @@
 #ifndef SYSMAN_H
 #define SYSMAN_H
 
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -11,7 +12,7 @@ struct ProcessInfo {
     char name[256];
     int oom_score;
     int cpu_usage;
-    long rss_kb;
+    int64_t rss_kb;
     int uid;
     bool is_foreground;
     bool is_system;

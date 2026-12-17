@@ -99,7 +99,7 @@ std::vector<ScanResult> scanMalware() {
 }
 
 static bool checkPort(int port) {
-    int sock = socket(AF_INET, SOCK_STREAM, 0);
+    int sock = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (sock < 0) return false;
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));

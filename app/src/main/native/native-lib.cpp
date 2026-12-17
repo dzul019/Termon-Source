@@ -6,6 +6,7 @@
 #include "crypto.h"
 #include "security_scanner.h"
 #include "sysman.h"
+#include "jni_utils.h"
 
 extern "C" {
 
@@ -42,7 +43,7 @@ Java_com_ilmi_termon_NativeBridge_encryptData(
     if (!input) return env->NewStringUTF("");
     std::string encrypted = crypto::encryptString(input);
     env->ReleaseStringUTFChars(data, input);
-    return env->NewStringUTF(encrypted.c_str());
+    return jni_utils::newSafeStringUTF(env, encrypted);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -57,7 +58,7 @@ Java_com_ilmi_termon_NativeBridge_getThermalStatus(
         JNIEnv *env,
         jobject obj) {
     std::string status = getThermalNative();
-    return env->NewStringUTF(status.c_str());
+    return jni_utils::newSafeStringUTF(env, status);
 }
 
 JNIEXPORT jstring JNICALL
@@ -65,28 +66,7 @@ Java_com_ilmi_termon_NativeBridge_getGpuStatus(
         JNIEnv *env,
         jobject obj) {
     std::string status = getGpuNative();
-    return env->NewStringUTF(status.c_str());
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_ilmi_termon_NativeBridge_detectDebug(
-        JNIEnv *env,
-        jobject obj) {
-    return anti::detectDebug() ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_ilmi_termon_NativeBridge_detectFrida(
-        JNIEnv *env,
-        jobject obj) {
-    return anti::detectFrida() ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_ilmi_termon_NativeBridge_detectHook(
-        JNIEnv *env,
-        jobject obj) {
-    return anti::detectHook() ? JNI_TRUE : JNI_FALSE;
+    return jni_utils::newSafeStringUTF(env, status);
 }
 
 JNIEXPORT jstring JNICALL
@@ -96,12 +76,12 @@ Java_com_ilmi_termon_NativeBridge_scanMalwareNative(
     std::string json = "[";
     for (size_t i = 0; i < results.size(); i++) {
         if (i > 0) json += ",";
-        json += "{\"name\":\"" + results[i].threat_name +
-                "\",\"path\":\"" + results[i].threat_path +
+        json += "{\"name\":\"" + jni_utils::escapeJsonString(results[i].threat_name) +
+                "\",\"path\":\"" + jni_utils::escapeJsonString(results[i].threat_path) +
                 "\",\"severity\":" + std::to_string(results[i].severity) + "}";
     }
     json += "]";
-    return env->NewStringUTF(json.c_str());
+    return jni_utils::newSafeStringUTF(env, json);
 }
 
 JNIEXPORT jstring JNICALL
@@ -112,11 +92,11 @@ Java_com_ilmi_termon_NativeBridge_scanPortsNative(
     for (size_t i = 0; i < results.size(); i++) {
         if (i > 0) json += ",";
         json += "{\"port\":" + std::to_string(results[i].port) +
-                ",\"service\":\"" + results[i].service +
+                ",\"service\":\"" + jni_utils::escapeJsonString(results[i].service) +
                 "\",\"safe\":" + std::string(results[i].is_safe ? "true" : "false") + "}";
     }
     json += "]";
-    return env->NewStringUTF(json.c_str());
+    return jni_utils::newSafeStringUTF(env, json);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -135,7 +115,7 @@ JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_generateSecurityReportNative(
         JNIEnv *env, jobject obj) {
     std::string report = security::generateSecurityReport();
-    return env->NewStringUTF(report.c_str());
+    return jni_utils::newSafeStringUTF(env, report);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -155,27 +135,11 @@ Java_com_ilmi_termon_NativeBridge_verifyApkHash(
     return result ? JNI_TRUE : JNI_FALSE;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_ilmi_termon_NativeBridge_wasTampered(
-        JNIEnv *env, jobject obj) {
-    return anti::wasTampered() ? JNI_TRUE : JNI_FALSE;
-}
-
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_getNativeConfig(
         JNIEnv *env, jobject obj, jint keyIndex) {
     std::string value = anti::getConfigValue(keyIndex);
-    return env->NewStringUTF(value.c_str());
-}
-
-JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_triggerSelfDestruct(
-        JNIEnv *env, jobject obj, jstring reason) {
-    if (!reason) return;
-    const char* r = env->GetStringUTFChars(reason, nullptr);
-    if (!r) return;
-    anti::triggerSelfDestruct(r);
-    env->ReleaseStringUTFChars(reason, r);
+    return jni_utils::newSafeStringUTF(env, value);
 }
 
 JNIEXPORT jboolean JNICALL
@@ -338,7 +302,7 @@ JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanGetStats(
         JNIEnv *env, jobject obj) {
     std::string stats = sysman::getSystemStats();
-    return env->NewStringUTF(stats.c_str());
+    return jni_utils::newSafeStringUTF(env, stats);
 }
 
 JNIEXPORT jint JNICALL
@@ -369,7 +333,7 @@ Java_com_ilmi_termon_NativeBridge_analyzeScreenImage(
     std::string result = "{\"action\":\"wait\",\"reason\":\"vision analysis mode\"}";
     if (bytes) env->ReleaseByteArrayElements(rgba, bytes, JNI_ABORT);
     env->ReleaseStringUTFChars(goal, g);
-    return env->NewStringUTF(result.c_str());
+    return jni_utils::newSafeStringUTF(env, result);
 }
 
 }

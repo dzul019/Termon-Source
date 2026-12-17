@@ -2,11 +2,15 @@
 #include <string>
 #include <cstdio>
 #include <cstring>
+#include <cstdint>
+#include <cinttypes>
+#include <ctime>
 #include <vector>
 #include <map>
 #include <pthread.h>
 #include <unistd.h>
 #include <android/log.h>
+#include "jni_utils.h"
 
 #define LOG_TAG "AgentBridge"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -18,7 +22,7 @@ static std::map<std::string, std::string> g_agent_config;
 static std::vector<std::string> g_action_log;
 static int g_action_count = 0;
 static int g_error_count = 0;
-static long g_start_time = 0;
+static int64_t g_start_time = 0;
 
 static void addToActionLog(const char* action) {
     pthread_mutex_lock(&g_agent_mutex);
@@ -48,10 +52,10 @@ Java_com_ilmi_termon_NativeBridge_agentInit(JNIEnv *env, jobject obj, jstring co
     g_agent_config["state"] = "idle";
     g_agent_config["max_actions"] = "1000";
     g_agent_config["rate_limit"] = "8000";
+    g_start_time = static_cast<int64_t>(time(nullptr));
+    g_agent_initialized = true;
     pthread_mutex_unlock(&g_agent_mutex);
 
-    g_start_time = time(nullptr);
-    g_agent_initialized = true;
     return JNI_TRUE;
 }
 
@@ -84,7 +88,7 @@ Java_com_ilmi_termon_NativeBridge_agentGetConfig(JNIEnv *env, jobject obj, jstri
         pthread_mutex_unlock(&g_agent_mutex);
         env->ReleaseStringUTFChars(key, k);
     }
-    return env->NewStringUTF(value.c_str());
+    return jni_utils::newSafeStringUTF(env, value);
 }
 
 JNIEXPORT void JNICALL
@@ -129,8 +133,11 @@ Java_com_ilmi_termon_NativeBridge_agentGetErrorCount(JNIEnv *env, jobject obj) {
 
 JNIEXPORT jlong JNICALL
 Java_com_ilmi_termon_NativeBridge_agentGetUptime(JNIEnv *env, jobject obj) {
-    if (g_start_time == 0) return 0;
-    return time(nullptr) - g_start_time;
+    pthread_mutex_lock(&g_agent_mutex);
+    int64_t start = g_start_time;
+    pthread_mutex_unlock(&g_agent_mutex);
+    if (start == 0) return 0;
+    return static_cast<jlong>(static_cast<int64_t>(time(nullptr)) - start);
 }
 
 JNIEXPORT jstring JNICALL
@@ -141,26 +148,27 @@ Java_com_ilmi_termon_NativeBridge_agentGetActionLog(JNIEnv *env, jobject obj, ji
     size_t start = (lim > 0 && g_action_log.size() > lim) ? (g_action_log.size() - lim) : 0;
     for (size_t i = start; i < g_action_log.size(); i++) {
         if (i > start) json += ",";
-        json += "\"" + g_action_log[i] + "\"";
+        json += "\"" + jni_utils::escapeJsonString(g_action_log[i]) + "\"";
     }
     json += "]";
     pthread_mutex_unlock(&g_agent_mutex);
-    return env->NewStringUTF(json.c_str());
+    return jni_utils::newSafeStringUTF(env, json);
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_agentGetStatus(JNIEnv *env, jobject obj) {
     pthread_mutex_lock(&g_agent_mutex);
+    int64_t uptime = g_start_time > 0 ? (static_cast<int64_t>(time(nullptr)) - g_start_time) : 0;
     char status[1024];
     snprintf(status, sizeof(status),
-        "{\"initialized\":%s,\"actionCount\":%d,\"errorCount\":%d,\"uptime\":%ld,\"logSize\":%zu}",
+        "{\"initialized\":%s,\"actionCount\":%d,\"errorCount\":%d,\"uptime\":%" PRId64 ",\"logSize\":%zu}",
         g_agent_initialized ? "true" : "false",
         g_action_count,
         g_error_count,
-        g_start_time > 0 ? (long)(time(nullptr) - g_start_time) : 0,
+        uptime,
         g_action_log.size());
     pthread_mutex_unlock(&g_agent_mutex);
-    return env->NewStringUTF(status);
+    return jni_utils::newSafeStringUTF(env, status);
 }
 
 JNIEXPORT void JNICALL
@@ -169,7 +177,7 @@ Java_com_ilmi_termon_NativeBridge_agentReset(JNIEnv *env, jobject obj) {
     g_action_log.clear();
     g_action_count = 0;
     g_error_count = 0;
-    g_start_time = time(nullptr);
+    g_start_time = static_cast<int64_t>(time(nullptr));
     pthread_mutex_unlock(&g_agent_mutex);
     LOGI("Agent bridge reset");
 }
