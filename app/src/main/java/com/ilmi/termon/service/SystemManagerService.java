@@ -8,15 +8,15 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 import androidx.core.app.NotificationCompat;
 import com.ilmi.termon.Logger;
 import com.ilmi.termon.NativeBridge;
-import com.ilmi.termon.core.ThermalMap;
 import com.ilmi.termon.R;
+import com.ilmi.termon.core.ThermalMap;
 
 public class SystemManagerService extends Service {
     private static final String CHANNEL_ID = "sysman";
@@ -26,23 +26,24 @@ public class SystemManagerService extends Service {
     private android.os.HandlerThread bgThread;
     private Handler handler;
     private volatile boolean running = false;
+    private volatile boolean receiverRegistered = false;
 
     private final Runnable loop = new Runnable() {
         @Override
         public void run() {
-            if(!running) return;
+            if (!running) return;
 
             int cpuTemp = NativeBridge.readCPUTemp();
-            if(cpuTemp == 0) cpuTemp = ThermalMap.cpuTemp();
+            if (cpuTemp == 0) cpuTemp = ThermalMap.cpuTemp();
             int gpuTemp = NativeBridge.readGPUTemp();
             int batTemp = NativeBridge.readBatteryTemp();
 
             boolean hudAlive = com.ilmi.termon.monitor.FloatingMonitorService.isServiceAlive();
-            if(cpuTemp > 75 || gpuTemp > 80 || batTemp > 45) {
+            if (cpuTemp > 75 || gpuTemp > 80 || batTemp > 45) {
                 NativeBridge.emergencyThrottle();
                 Logger.add("[SYSMAN] Emergency throttle: CPU=" + cpuTemp
                     + " GPU=" + gpuTemp + " BAT=" + batTemp);
-            } else if(!hudAlive && (cpuTemp > 55 || gpuTemp > 60)) {
+            } else if (!hudAlive && (cpuTemp > 55 || gpuTemp > 60)) {
                 NativeBridge.runAutoThermal();
             }
 
@@ -50,20 +51,29 @@ public class SystemManagerService extends Service {
         }
     };
 
+    private boolean startForegroundSafe() {
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, buildNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIF_ID, buildNotification());
+            }
+            return true;
+        } catch (Throwable t) {
+            Logger.add("[SYSMAN] FGS start failed: " + t.getClass().getSimpleName());
+            stopSelf();
+            return false;
+        }
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
+        createChannel();
+        if (!startForegroundSafe()) return;
         bgThread = new android.os.HandlerThread("termon-sysman");
         bgThread.start();
         handler = new Handler(bgThread.getLooper());
-        createChannel();
-        if(NativeBridge.startSystemManager()) {
-            NativeBridge.startAllServices();
-            NativeBridge.whitelistApp(getPackageName());
-            Logger.add("[SYSMAN] Native system manager started");
-        } else {
-            Logger.add("[SYSMAN] Fallback to Java-only mode");
-        }
 
         IntentFilter filter = new IntentFilter();
         filter.addAction(Intent.ACTION_SCREEN_ON);
@@ -73,17 +83,28 @@ public class SystemManagerService extends Service {
         } else {
             registerReceiver(screenReceiver, filter);
         }
+        receiverRegistered = true;
 
-        if (android.os.Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, buildNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIF_ID, buildNotification());
-        }
+        final String pkg = getPackageName();
+        handler.post(() -> {
+            try {
+                if (NativeBridge.startSystemManager()) {
+                    NativeBridge.startAllServices();
+                    NativeBridge.whitelistApp(pkg);
+                    Logger.add("[SYSMAN] Native system manager started");
+                } else {
+                    Logger.add("[SYSMAN] Fallback to Java-only mode");
+                }
+            } catch (Throwable e) {
+                Logger.add("[SYSMAN] Native init error: " + e.getMessage());
+            }
+        });
     }
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
-        if(!running) {
+        if (!startForegroundSafe()) return START_NOT_STICKY;
+        if (!running && handler != null) {
             running = true;
             handler.post(loop);
         }
@@ -98,9 +119,12 @@ public class SystemManagerService extends Service {
             try { bgThread.quitSafely(); } catch (Throwable ignored) {}
             bgThread = null;
         }
-        NativeBridge.stopAllServices();
-        try { unregisterReceiver(screenReceiver); } catch(Exception ignored) {}
-        stopForeground(STOP_FOREGROUND_REMOVE);
+        try { NativeBridge.stopAllServices(); } catch (Throwable ignored) {}
+        if (receiverRegistered) {
+            receiverRegistered = false;
+            try { unregisterReceiver(screenReceiver); } catch (Exception ignored) {}
+        }
+        try { stopForeground(STOP_FOREGROUND_REMOVE); } catch (Throwable ignored) {}
         super.onDestroy();
     }
 
@@ -129,12 +153,12 @@ public class SystemManagerService extends Service {
     };
 
     private void createChannel() {
-        if(Build.VERSION.SDK_INT >= 26) {
+        if (Build.VERSION.SDK_INT >= 26) {
             NotificationChannel ch = new NotificationChannel(CHANNEL_ID,
                 "System Manager", NotificationManager.IMPORTANCE_LOW);
             ch.setDescription("Termon system optimization service");
             NotificationManager nm = getSystemService(NotificationManager.class);
-            if(nm != null) nm.createNotificationChannel(ch);
+            if (nm != null) nm.createNotificationChannel(ch);
         }
     }
 

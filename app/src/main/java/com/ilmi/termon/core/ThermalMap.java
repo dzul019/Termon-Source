@@ -4,15 +4,18 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.os.BatteryManager;
+import android.os.SystemClock;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
 import java.util.Locale;
 
 public class ThermalMap {
+    private static final long RESCAN_COOLDOWN_MS = 15_000L;
     private static volatile String cachedCpuPath = null;
     private static volatile String cachedGpuPath = null;
     private static volatile boolean scanned = false;
+    private static volatile long lastScanAttemptMs = 0L;
 
     private static final String[] CPU_KEYWORDS = {
         "mtktscpu", "cpu_thermal", "cpu-0", "cpu0", "cpuss", "soc_thermal",
@@ -60,12 +63,15 @@ public class ThermalMap {
         }
     }
 
-    private static int matchPriority(String type, String[] keywords) {
-        if (type == null || type.isEmpty()) return -1;
+    private static boolean isExcludedZone(String type) {
+        if (type == null || type.isEmpty()) return false;
         String low = type.toLowerCase(Locale.US);
-        if (low.contains("batt") || low.contains("chg") || low.contains("usb") || low.contains("skin")) {
-            return -1;
-        }
+        return low.contains("batt") || low.contains("chg") || low.contains("usb") || low.contains("skin");
+    }
+
+    private static int matchPriority(String type, String[] keywords) {
+        if (type == null || type.isEmpty() || isExcludedZone(type)) return -1;
+        String low = type.toLowerCase(Locale.US);
         for (int i = 0; i < keywords.length; i++) {
             if (low.contains(keywords[i])) return i;
         }
@@ -73,8 +79,10 @@ public class ThermalMap {
     }
 
     private static synchronized void ensureScanned() {
-        if (scanned) return;
-        scanned = true;
+        long now = SystemClock.uptimeMillis();
+        if (scanned && cachedCpuPath != null) return;
+        if (lastScanAttemptMs > 0L && (now - lastScanAttemptMs) < RESCAN_COOLDOWN_MS) return;
+        lastScanAttemptMs = now;
 
         String bestCpu = null;
         int bestCpuScore = Integer.MAX_VALUE;
@@ -88,9 +96,11 @@ public class ThermalMap {
             int t = parseTempC(readFirstLine(tempPath));
             if (t <= 0) continue;
 
+            String type = readFirstLine(base + "/type");
+            if (isExcludedZone(type)) continue;
+
             if (firstReadableValid == null) firstReadableValid = tempPath;
 
-            String type = readFirstLine(base + "/type");
             int cpuScore = matchPriority(type, CPU_KEYWORDS);
             if (cpuScore >= 0 && cpuScore < bestCpuScore) {
                 bestCpuScore = cpuScore;
@@ -115,6 +125,7 @@ public class ThermalMap {
 
         cachedCpuPath = bestCpu;
         cachedGpuPath = bestGpu;
+        scanned = (bestCpu != null);
     }
 
     public static void warmUp() {
@@ -123,18 +134,33 @@ public class ThermalMap {
 
     public static int cpuTemp() {
         ensureScanned();
-        if (cachedCpuPath != null) {
-            int t = parseTempC(readFirstLine(cachedCpuPath));
+        String path = cachedCpuPath;
+        if (path != null) {
+            int t = parseTempC(readFirstLine(path));
             if (t > 0) return t;
+            scanned = false;
+        }
+        if (RootHandler.isRooted() && path != null && path.matches("^/sys/[a-zA-Z0-9._/-]+$")) {
+            int rt = parseTempC(RootHandler.executeCommand("cat '" + path + "' 2>/dev/null"));
+            if (rt > 0) return rt;
+        }
+        if (ShizukuBridge.isReady()) {
+            int st = AntiFpsDropEngine.readCpuTempViaShizuku();
+            if (st > 0) return st;
         }
         return 0;
     }
 
     public static int gpuTemp() {
         ensureScanned();
-        if (cachedGpuPath != null) {
-            int t = parseTempC(readFirstLine(cachedGpuPath));
+        String path = cachedGpuPath;
+        if (path != null) {
+            int t = parseTempC(readFirstLine(path));
             if (t > 0) return t;
+        }
+        if (ShizukuBridge.isReady()) {
+            int st = AntiFpsDropEngine.readGpuTempViaShizuku();
+            if (st > 0) return st;
         }
         return 0;
     }

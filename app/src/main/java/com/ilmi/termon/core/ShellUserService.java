@@ -121,6 +121,8 @@ public class ShellUserService extends IShellUserService.Stub {
         synchronized (LOCK) {
             closeShellLocked();
         }
+        try { WATCHDOG.shutdownNow(); } catch (Throwable ignored) {}
+        try { ERR_DRAIN.shutdownNow(); } catch (Throwable ignored) {}
         System.exit(0);
     }
 }

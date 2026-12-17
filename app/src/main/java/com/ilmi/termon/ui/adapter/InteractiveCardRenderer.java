@@ -4,8 +4,11 @@ import android.content.Context;
 import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.util.LruCache;
 import android.util.TypedValue;
+import android.os.Build;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
@@ -27,6 +30,25 @@ public class InteractiveCardRenderer {
         "\\[\\[(UI_FORM|UI_QUIZ|UI_CHECKLIST)\\]\\]([\\s\\S]*?)\\[\\[/\\1\\]\\]"
     );
 
+    private static final LruCache<String, CardState> STATE_CACHE = new LruCache<>(64);
+
+    private static final class CardState {
+        String[] selectedValues;
+        boolean submitted;
+        boolean answered;
+        int chosenOrigIdx = -1;
+        boolean[] checked;
+    }
+
+    private static CardState getOrCreateState(String key) {
+        CardState st = STATE_CACHE.get(key);
+        if (st == null) {
+            st = new CardState();
+            STATE_CACHE.put(key, st);
+        }
+        return st;
+    }
+
     public static String stripBlocks(String raw) {
         if (raw == null || raw.isEmpty()) return "";
         if (!raw.contains("[[UI_")) return raw;
@@ -45,13 +67,14 @@ public class InteractiveCardRenderer {
             String jsonBody = m.group(2) != null ? m.group(2).trim() : "";
             try {
                 JSONObject obj = new JSONObject(jsonBody);
+                String stateKey = type + ":" + jsonBody.hashCode() + ":" + jsonBody.length();
                 View card = null;
                 if ("UI_FORM".equals(type)) {
-                    card = buildFormCard(ctx, obj, onSubmit);
+                    card = buildFormCard(ctx, obj, onSubmit, stateKey);
                 } else if ("UI_QUIZ".equals(type)) {
-                    card = buildQuizCard(ctx, obj);
+                    card = buildQuizCard(ctx, obj, stateKey);
                 } else if ("UI_CHECKLIST".equals(type)) {
-                    card = buildChecklistCard(ctx, obj);
+                    card = buildChecklistCard(ctx, obj, stateKey);
                 }
                 if (card != null) {
                     container.setVisibility(View.VISIBLE);
@@ -80,7 +103,16 @@ public class InteractiveCardRenderer {
         return card;
     }
 
-    private static View buildFormCard(Context ctx, JSONObject obj, Consumer<String> onSubmit) {
+    private static void applySelectableRowStyle(Context ctx, View row, float d) {
+        row.setMinimumHeight(Math.round(48 * d));
+        TypedValue outVal = new TypedValue();
+        ctx.getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outVal, true);
+        row.setBackgroundResource(outVal.resourceId);
+        row.setClickable(true);
+        row.setFocusable(true);
+    }
+
+    private static View buildFormCard(Context ctx, JSONObject obj, Consumer<String> onSubmit, String stateKey) {
         JSONArray questions = obj.optJSONArray("questions");
         if (questions == null || questions.length() == 0) return null;
         float d = ctx.getResources().getDisplayMetrics().density;
@@ -114,7 +146,11 @@ public class InteractiveCardRenderer {
 
         final int qCount = questions.length();
         final String[] qTitles = new String[qCount];
-        final String[] selectedValues = new String[qCount];
+        final CardState state = getOrCreateState(stateKey);
+        if (state.selectedValues == null || state.selectedValues.length != qCount) {
+            state.selectedValues = new String[qCount];
+        }
+        final String[] selectedValues = state.selectedValues;
 
         for (int qi = 0; qi < qCount; qi++) {
             JSONObject qObj = questions.optJSONObject(qi);
@@ -157,6 +193,7 @@ public class InteractiveCardRenderer {
                 row.setOrientation(LinearLayout.HORIZONTAL);
                 row.setGravity(Gravity.CENTER_VERTICAL);
                 row.setPadding(Math.round(4 * d), Math.round(8 * d), Math.round(4 * d), Math.round(8 * d));
+                applySelectableRowStyle(ctx, row, d);
 
                 View radio = new View(ctx);
                 int rSize = Math.round(20 * d);
@@ -206,10 +243,13 @@ public class InteractiveCardRenderer {
         btnSubmit.setLayoutParams(blp);
         AnimationHelper.attachPressScale(btnSubmit);
 
-        final boolean[] sent = {false};
+        if (state.submitted) {
+            btnSubmit.setText("Pilihan terkirim");
+            btnSubmit.setAlpha(0.55f);
+        }
         btnSubmit.setOnClickListener(v -> {
-            if (sent[0]) return;
-            sent[0] = true;
+            if (state.submitted) return;
+            state.submitted = true;
             HapticFeedback.success(v);
             StringBuilder sb = new StringBuilder();
             for (int i = 0; i < qCount; i++) {
@@ -241,11 +281,11 @@ public class InteractiveCardRenderer {
         radio.setBackground(gd);
     }
 
-    private static View buildQuizCard(Context ctx, JSONObject obj) {
+    private static View buildQuizCard(Context ctx, JSONObject obj, String stateKey) {
         String question = obj.optString("question", "").trim();
         JSONArray opts = obj.optJSONArray("options");
         if (question.isEmpty() || opts == null || opts.length() == 0) return null;
-        final int answerIdx = obj.optInt("answer", 0);
+        final int rawAnswerIdx = obj.optInt("answer", 0);
         final String explanation = obj.optString("explanation", "").trim();
         float d = ctx.getResources().getDisplayMetrics().density;
         int colText = ContextCompat.getColor(ctx, R.color.text);
@@ -253,14 +293,32 @@ public class InteractiveCardRenderer {
         int colStroke = ContextCompat.getColor(ctx, R.color.stroke);
         int colCard2 = ContextCompat.getColor(ctx, R.color.card2);
 
+        final List<String> validOpts = new ArrayList<>();
+        final List<Integer> origIndices = new ArrayList<>();
+        for (int i = 0; i < opts.length(); i++) {
+            String optText = opts.optString(i, "").trim();
+            if (!optText.isEmpty()) {
+                validOpts.add(optText);
+                origIndices.add(i);
+            }
+        }
+        if (validOpts.isEmpty()) return null;
+
+        int resolvedAnsPos = origIndices.indexOf(rawAnswerIdx);
+        if (resolvedAnsPos < 0) {
+            resolvedAnsPos = Math.max(0, Math.min(rawAnswerIdx, validOpts.size() - 1));
+        }
+        final int correctPos = resolvedAnsPos;
+        final CardState state = getOrCreateState(stateKey);
+
         LinearLayout card = createCardShell(ctx);
 
         TextView badge = new TextView(ctx);
-        badge.setText(obj.optString("title", "LATIHAN SOAL").toUpperCase());
+        String rawBadge = obj.optString("title", "Latihan soal").trim();
+        badge.setText(rawBadge.isEmpty() ? "Latihan soal" : rawBadge);
         badge.setTextColor(colSec);
-        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
+        badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         badge.setTypeface(null, Typeface.BOLD);
-        badge.setLetterSpacing(0.08f);
         badge.setPadding(0, 0, 0, Math.round(6 * d));
         card.addView(badge);
 
@@ -290,15 +348,42 @@ public class InteractiveCardRenderer {
         tvExplain.setLayoutParams(elp);
 
         final List<TextView> optViews = new ArrayList<>();
-        final boolean[] answered = {false};
 
-        for (int i = 0; i < opts.length(); i++) {
-            final int idx = i;
-            String optText = opts.optString(i, "").trim();
-            if (optText.isEmpty()) continue;
+        Runnable applyQuizState = () -> {
+            int chosenPos = state.chosenOrigIdx;
+            if (chosenPos < 0 || chosenPos >= optViews.size()) return;
+            boolean correct = (chosenPos == correctPos);
+            for (int k = 0; k < optViews.size(); k++) {
+                TextView ov = optViews.get(k);
+                GradientDrawable gd = new GradientDrawable();
+                gd.setCornerRadius(12f * d);
+                if (k == correctPos) {
+                    gd.setColor(0x2222C55E);
+                    gd.setStroke(Math.round(1.5f * d), 0xFF22C55E);
+                    ov.setAlpha(1f);
+                } else if (k == chosenPos && !correct) {
+                    gd.setColor(0x22EF4444);
+                    gd.setStroke(Math.round(1.5f * d), 0xFFEF4444);
+                    ov.setAlpha(1f);
+                } else {
+                    gd.setColor(colCard2);
+                    gd.setStroke(Math.max(1, Math.round(1f * d)), colStroke);
+                    ov.setAlpha(0.55f);
+                }
+                ov.setBackground(gd);
+            }
+            String prefix = correct ? "Benar. " : "Kurang tepat. ";
+            char correctLetter = (char) ('A' + Math.min(correctPos, 25));
+            tvExplain.setText(prefix + (explanation.isEmpty() ? "Jawaban yang tepat adalah opsi " + correctLetter + "." : explanation));
+            tvExplain.setVisibility(View.VISIBLE);
+        };
+
+        for (int i = 0; i < validOpts.size(); i++) {
+            final int pos = i;
+            String optText = validOpts.get(i);
 
             TextView tvOpt = new TextView(ctx);
-            char letter = (char) ('A' + Math.min(idx, 25));
+            char letter = (char) ('A' + Math.min(pos, 25));
             tvOpt.setText(letter + ".  " + optText);
             tvOpt.setTextColor(colText);
             tvOpt.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
@@ -317,50 +402,56 @@ public class InteractiveCardRenderer {
             optViews.add(tvOpt);
 
             tvOpt.setOnClickListener(v -> {
-                if (answered[0]) return;
-                answered[0] = true;
-                boolean correct = (idx == answerIdx);
-                if (correct) HapticFeedback.success(v);
-                else HapticFeedback.tap(v);
-
-                for (int k = 0; k < optViews.size(); k++) {
-                    TextView ov = optViews.get(k);
-                    GradientDrawable gd = new GradientDrawable();
-                    gd.setCornerRadius(12f * d);
-                    if (k == answerIdx) {
-                        gd.setColor(0x2222C55E);
-                        gd.setStroke(Math.round(1.5f * d), 0xFF22C55E);
-                    } else if (k == idx && !correct) {
-                        gd.setColor(0x22EF4444);
-                        gd.setStroke(Math.round(1.5f * d), 0xFFEF4444);
-                    } else {
-                        gd.setColor(colCard2);
-                        gd.setStroke(Math.max(1, Math.round(1f * d)), colStroke);
-                        ov.setAlpha(0.55f);
-                    }
-                    ov.setBackground(gd);
+                if (state.answered) return;
+                state.answered = true;
+                state.chosenOrigIdx = pos;
+                boolean correct = (pos == correctPos);
+                if (correct) {
+                    HapticFeedback.success(v);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    v.performHapticFeedback(HapticFeedbackConstants.REJECT);
+                } else {
+                    HapticFeedback.error();
                 }
-
-                String prefix = correct ? "Benar. " : "Kurang tepat. ";
-                tvExplain.setText(prefix + (explanation.isEmpty() ? "Jawaban yang tepat adalah opsi " + ((char) ('A' + answerIdx)) + "." : explanation));
-                tvExplain.setVisibility(View.VISIBLE);
+                applyQuizState.run();
                 AnimationHelper.popView(tvExplain);
             });
             card.addView(tvOpt);
+        }
+
+        if (state.answered && state.chosenOrigIdx >= 0) {
+            applyQuizState.run();
         }
 
         card.addView(tvExplain);
         return card;
     }
 
-    private static View buildChecklistCard(Context ctx, JSONObject obj) {
+    private static View buildChecklistCard(Context ctx, JSONObject obj, String stateKey) {
         JSONArray items = obj.optJSONArray("items");
         if (items == null || items.length() == 0) return null;
+        final List<String> validItems = new ArrayList<>();
+        for (int i = 0; i < items.length(); i++) {
+            String itemText = items.optString(i, "").trim();
+            if (!itemText.isEmpty()) validItems.add(itemText);
+        }
+        if (validItems.isEmpty()) return null;
+
         float d = ctx.getResources().getDisplayMetrics().density;
         int colText = ContextCompat.getColor(ctx, R.color.text);
         int colSec = ContextCompat.getColor(ctx, R.color.text_secondary);
         int colStroke = ContextCompat.getColor(ctx, R.color.stroke);
         int colBg = ContextCompat.getColor(ctx, R.color.bg);
+
+        final int total = validItems.size();
+        final CardState state = getOrCreateState(stateKey);
+        if (state.checked == null || state.checked.length != total) {
+            state.checked = new boolean[total];
+        }
+        final boolean[] checked = state.checked;
+
+        int initialDone = 0;
+        for (boolean b : checked) if (b) initialDone++;
 
         LinearLayout card = createCardShell(ctx);
 
@@ -376,9 +467,8 @@ public class InteractiveCardRenderer {
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
 
-        final int total = items.length();
         final TextView tvCount = new TextView(ctx);
-        tvCount.setText("0/" + total);
+        tvCount.setText(initialDone + "/" + total);
         tvCount.setTextColor(colSec);
         tvCount.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         tvCount.setTypeface(null, Typeface.BOLD);
@@ -388,23 +478,22 @@ public class InteractiveCardRenderer {
 
         final ProgressBar pb = new ProgressBar(ctx, null, android.R.attr.progressBarStyleHorizontal);
         pb.setMax(100);
-        pb.setProgress(0);
+        pb.setProgress(Math.round((initialDone * 100f) / total));
         LinearLayout.LayoutParams pblp = new LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT, Math.round(5 * d));
         pblp.bottomMargin = Math.round(10 * d);
         pb.setLayoutParams(pblp);
         card.addView(pb);
 
-        final boolean[] checked = new boolean[total];
         for (int i = 0; i < total; i++) {
             final int idx = i;
-            String itemText = items.optString(i, "").trim();
-            if (itemText.isEmpty()) continue;
+            String itemText = validItems.get(i);
 
             LinearLayout row = new LinearLayout(ctx);
             row.setOrientation(LinearLayout.HORIZONTAL);
             row.setGravity(Gravity.CENTER_VERTICAL);
             row.setPadding(Math.round(2 * d), Math.round(7 * d), Math.round(2 * d), Math.round(7 * d));
+            applySelectableRowStyle(ctx, row, d);
 
             TextView box = new TextView(ctx);
             int bSize = Math.round(20 * d);
@@ -414,7 +503,7 @@ public class InteractiveCardRenderer {
             box.setGravity(Gravity.CENTER);
             box.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
             box.setTypeface(null, Typeface.BOLD);
-            applyCheckStyle(box, false, colText, colStroke, colBg, d);
+            applyCheckStyle(box, checked[idx], colText, colStroke, colBg, d);
 
             TextView tvItem = new TextView(ctx);
             tvItem.setText(itemText);
@@ -422,6 +511,10 @@ public class InteractiveCardRenderer {
             tvItem.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
             tvItem.setLineSpacing(0f, 1.24f);
             tvItem.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+            if (checked[idx]) {
+                tvItem.setPaintFlags(tvItem.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
+                tvItem.setAlpha(0.55f);
+            }
 
             row.addView(box);
             row.addView(tvItem);

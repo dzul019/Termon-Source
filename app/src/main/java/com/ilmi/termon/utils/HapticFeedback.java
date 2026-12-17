@@ -12,49 +12,97 @@ public class HapticFeedback {
     private static Vibrator vibrator;
 
     public static void init(Context context) {
+        if (context == null) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             VibratorManager vm = (VibratorManager) context.getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-            vibrator = vm.getDefaultVibrator();
+            vibrator = vm != null ? vm.getDefaultVibrator() : null;
         } else {
             vibrator = (Vibrator) context.getSystemService(Context.VIBRATOR_SERVICE);
         }
     }
 
     public static void tap(View view) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
-        } else {
-            vibrate(10);
+        if (view != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            } else {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            }
+            return;
         }
+        vibrateEffect(VibrationEffect.EFFECT_TICK, 10L);
+    }
+
+    public static void toggle(View view, boolean checked) {
+        if (view != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                view.performHapticFeedback(checked ? HapticFeedbackConstants.TOGGLE_ON : HapticFeedbackConstants.TOGGLE_OFF);
+            } else {
+                view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK);
+            }
+            return;
+        }
+        vibrateEffect(VibrationEffect.EFFECT_CLICK, checked ? 12L : 8L);
     }
 
     public static void success(View view) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            view.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
-        } else {
-            vibratePattern(new long[]{0, 30, 50, 30});
+        if (view != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                view.performHapticFeedback(HapticFeedbackConstants.CONFIRM);
+            } else {
+                view.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            }
+            return;
         }
+        vibrateEffect(VibrationEffect.EFFECT_CLICK, 18L);
+    }
+
+    public static void reject(View view) {
+        if (view != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                view.performHapticFeedback(HapticFeedbackConstants.REJECT);
+            } else {
+                view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            }
+            return;
+        }
+        vibrateEffect(VibrationEffect.EFFECT_DOUBLE_CLICK, 24L);
+    }
+
+    public static void warning(View view) {
+        reject(view);
     }
 
     public static void warning() {
-        vibratePattern(new long[]{0, 100, 50, 100, 50, 100});
+        vibrateEffect(VibrationEffect.EFFECT_DOUBLE_CLICK, 24L);
+    }
+
+    public static void error(View view) {
+        reject(view);
     }
 
     public static void error() {
-        vibratePattern(new long[]{0, 200, 100, 200});
+        vibrateEffect(VibrationEffect.EFFECT_DOUBLE_CLICK, 30L);
+    }
+
+    public static void longPress(View view) {
+        if (view != null) {
+            view.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);
+            return;
+        }
+        vibrateEffect(VibrationEffect.EFFECT_HEAVY_CLICK, 28L);
     }
 
     public static void longPress() {
-        vibrate(50);
+        vibrateEffect(VibrationEffect.EFFECT_HEAVY_CLICK, 28L);
     }
 
-    private static void vibrate(long ms) {
+    private static void vibrateEffect(int predefinedEffect, long fallbackMs) {
         if (vibrator == null || !vibrator.hasVibrator()) return;
-        vibrator.vibrate(VibrationEffect.createOneShot(ms, VibrationEffect.DEFAULT_AMPLITUDE));
-    }
-
-    private static void vibratePattern(long[] pattern) {
-        if (vibrator == null || !vibrator.hasVibrator()) return;
-        vibrator.vibrate(VibrationEffect.createWaveform(pattern, -1));
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            vibrator.vibrate(VibrationEffect.createPredefined(predefinedEffect));
+        } else {
+            vibrator.vibrate(VibrationEffect.createOneShot(fallbackMs, VibrationEffect.DEFAULT_AMPLITUDE));
+        }
     }
 }

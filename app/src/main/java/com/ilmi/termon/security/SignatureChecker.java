@@ -1,5 +1,6 @@
 package com.ilmi.termon.security;
 
+import android.annotation.SuppressLint;
 import android.content.Context;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
@@ -7,59 +8,89 @@ import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.os.Build;
 import android.util.Base64;
-import android.annotation.SuppressLint;
+import com.ilmi.termon.BuildConfig;
 import com.ilmi.termon.Logger;
+import java.lang.reflect.Field;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 
 @SuppressLint("InlinedApi")
 public class SignatureChecker {
-    private static final String EXPECTED_HASH = "YOUR_SIGNATURE_HASH_HERE";
-    private static boolean isValid = false;
-    private static boolean verified = false;
+    private static volatile boolean isValid = false;
+    private static volatile boolean verified = false;
 
-    public static boolean verify(Context context) {
-        if(verified) return isValid;
+    private static String getExpectedHash() {
         try {
-            PackageInfo packageInfo = context.getPackageManager()
-                .getPackageInfo(context.getPackageName(), PackageManager.GET_SIGNING_CERTIFICATES);
+            Field f = BuildConfig.class.getField("EXPECTED_SIG_HASH");
+            Object val = f.get(null);
+            if (val instanceof String) {
+                String s = ((String) val).trim();
+                if (!s.isEmpty() && !"YOUR_SIGNATURE_HASH_HERE".equals(s)) {
+                    return s;
+                }
+            }
+        } catch (Throwable ignored) {}
+        return "";
+    }
 
+    @SuppressWarnings("deprecation")
+    public static boolean verify(Context context) {
+        if (verified) return isValid;
+        if (context == null) return false;
+        String expectedHash = getExpectedHash();
+        if (expectedHash.isEmpty()) {
+            if (BuildConfig.DEBUG) {
+                isValid = true;
+                verified = true;
+                return true;
+            }
+            isValid = false;
+            verified = true;
+            Logger.add("Signature check failed: EXPECTED_SIG_HASH not configured in release");
+            return false;
+        }
+        try {
+            PackageManager pm = context.getPackageManager();
+            Signature[] signatures = null;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                PackageInfo packageInfo = pm.getPackageInfo(
+                    context.getPackageName(),
+                    PackageManager.GET_SIGNING_CERTIFICATES
+                );
                 SigningInfo signingInfo = packageInfo.signingInfo;
                 if (signingInfo != null) {
-                    Signature[] signatures = signingInfo.getApkContentsSigners();
-                    if (signatures.length > 0) {
-                        String signatureHash = calculateHash(signatures[0].toByteArray());
-                        if("YOUR_SIGNATURE_HASH_HERE".equals(EXPECTED_HASH)) {
-                            isValid = true;
-                            Logger.add("Signature check: placeholder hash, accepting current APK");
-                        } else {
-                            isValid = signatureHash.equals(EXPECTED_HASH);
-                            if(!isValid) {
-                                Logger.add("Signature MISMATCH! Expected=" + EXPECTED_HASH + " Actual=" + signatureHash);
-                            }
-                        }
-                        verified = true;
-                        return isValid;
-                    }
+                    signatures = signingInfo.hasMultipleSigners()
+                        ? signingInfo.getApkContentsSigners()
+                        : signingInfo.getSigningCertificateHistory();
                 }
             } else {
-                Signature[] signatures = packageInfo.signatures;
-                if (signatures.length > 0) {
-                    String signatureHash = calculateHash(signatures[0].toByteArray());
-                    if("YOUR_SIGNATURE_HASH_HERE".equals(EXPECTED_HASH)) {
-                        isValid = true;
-                        Logger.add("Signature check: placeholder hash, accepting current APK");
-                    } else {
-                        isValid = signatureHash.equals(EXPECTED_HASH);
-                    }
-                    verified = true;
-                    return isValid;
+                PackageInfo packageInfo = pm.getPackageInfo(
+                    context.getPackageName(),
+                    PackageManager.GET_SIGNATURES
+                );
+                signatures = packageInfo.signatures;
+            }
+
+            if (signatures != null && signatures.length > 0 && signatures[0] != null) {
+                String signatureHash = calculateHash(signatures[0].toByteArray());
+                boolean matched = !signatureHash.isEmpty()
+                    && MessageDigest.isEqual(
+                        signatureHash.getBytes(StandardCharsets.UTF_8),
+                        expectedHash.getBytes(StandardCharsets.UTF_8)
+                    );
+                isValid = matched;
+                if (!matched) {
+                    Logger.add("Signature MISMATCH! Expected=" + expectedHash + " Actual=" + signatureHash);
                 }
+                verified = true;
+                return isValid;
             }
         } catch (Exception e) {
             Logger.add("Signature verification error: " + e.getMessage());
         }
+        isValid = false;
+        verified = true;
         return false;
     }
 

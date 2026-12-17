@@ -13,6 +13,11 @@ import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import javax.net.ssl.HostnameVerifier;
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
+import javax.net.ssl.SSLParameters;
+import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
 import javax.net.ssl.SSLSocketFactory;
@@ -42,6 +47,8 @@ public class KernelSecurityAuditor {
         public int networkIssues = 0;
         public int privacyIssues = 0;
         public boolean rooted = false;
+        public boolean hasRestrictedChecks = false;
+        public boolean hasAutoRemediable = false;
         public final List<AuditItem> items = new ArrayList<>();
     }
 
@@ -77,7 +84,8 @@ public class KernelSecurityAuditor {
         }
         int totalPenalty = 0;
         for (AuditItem it : r.items) totalPenalty += it.penalty;
-        r.score = Math.max(0, Math.min(100, 100 - totalPenalty));
+        int rawScore = Math.max(0, Math.min(100, 100 - totalPenalty));
+        r.score = r.hasRestrictedChecks ? Math.min(rawScore, 80) : rawScore;
         return r;
     }
 
@@ -159,7 +167,9 @@ public class KernelSecurityAuditor {
         }
 
         boolean fridaSocket = false;
+        boolean unixReadable = false;
         try (BufferedReader br = new BufferedReader(new FileReader("/proc/net/unix"))) {
+            unixReadable = true;
             String ln;
             while ((ln = br.readLine()) != null) {
                 String low = ln.toLowerCase(Locale.ROOT);
@@ -169,7 +179,20 @@ public class KernelSecurityAuditor {
                 }
             }
         } catch (Exception ignored) {}
-        if (fridaSocket) {
+        if (!unixReadable && r.rooted) {
+            String out = RootHandler.executeCommand("cat /proc/net/unix 2>/dev/null");
+            if (out != null && !out.trim().isEmpty()) {
+                unixReadable = true;
+                String low = out.toLowerCase(Locale.ROOT);
+                if (low.contains("frida") || low.contains("linjector")) {
+                    fridaSocket = true;
+                }
+            }
+        }
+        if (!unixReadable) {
+            r.hasRestrictedChecks = true;
+            r.items.add(new AuditItem("Proses", "Soket Unix & Anti-Frida", "TERBATAS (Butuh Root)", "Akses /proc/net/unix dibatasi oleh Android tanpa Root", 0));
+        } else if (fridaSocket) {
             r.processIssues++;
             r.items.add(new AuditItem("Proses", "Soket Hook Frida Terdeteksi", "WASPADA", "Ditemukan entri frida/linjector di /proc/net/unix", 25));
         } else {
@@ -177,8 +200,16 @@ public class KernelSecurityAuditor {
         }
 
         List<SecurityScanner.ScanResult> scan = SecurityScanner.scanMalware(ctx);
+        if (SecurityScanner.hasAutoRemediableFindings(scan, null)) {
+            r.hasAutoRemediable = true;
+        }
         if (scan.isEmpty()) {
-            r.items.add(new AuditItem("Proses", "Audit IOC, Memori & Skrip Boot", "AMAN", "0 anomali (cache ART JIT normal dikecualikan)", 0));
+            if (SecurityScanner.lastMalwareScanRestricted) {
+                r.hasRestrictedChecks = true;
+                r.items.add(new AuditItem("Proses", "Audit IOC, Memori & Skrip Boot", "TERBATAS (Butuh Root)", "Akses /data/local/tmp dan /proc/<pid> dibatasi tanpa Root; hanya audit paket & izin yang berjalan", 0));
+            } else {
+                r.items.add(new AuditItem("Proses", "Audit IOC, Memori & Skrip Boot", "AMAN", "0 anomali (cache ART JIT normal dikecualikan)", 0));
+            }
         } else {
             r.processIssues += scan.size();
             StringBuilder ev = new StringBuilder();
@@ -211,33 +242,52 @@ public class KernelSecurityAuditor {
         r.items.add(new AuditItem("Jaringan", "Private DNS Android", dnsOn ? "AMAN" : "INFO", "Mode: " + (pDns == null || pDns.isEmpty() ? "otomatis" : pDns), 0));
 
         List<SecurityScanner.PortInfo> ports = SecurityScanner.scanPorts(ctx);
-        int openCount = 0;
-        StringBuilder openEv = new StringBuilder();
-        if (ports != null) {
-            for (SecurityScanner.PortInfo p : ports) {
-                if ("LISTENING".equals(p.status)) {
-                    openCount++;
-                    openEv.append("Port ").append(p.port).append("/").append(p.protocol).append(" (").append(p.service).append(")\n");
+        if (SecurityScanner.hasAutoRemediableFindings(null, ports)) {
+            r.hasAutoRemediable = true;
+        }
+        if (SecurityScanner.lastPortScanRestricted) {
+            r.hasRestrictedChecks = true;
+            r.items.add(new AuditItem("Jaringan", "Port Lokal Berisiko", "TERBATAS (Butuh Root)", "Akses /proc/net/tcp dibatasi oleh Android tanpa Root", 0));
+        } else {
+            int openCount = 0;
+            StringBuilder openEv = new StringBuilder();
+            if (ports != null) {
+                for (SecurityScanner.PortInfo p : ports) {
+                    if ("LISTENING".equals(p.status)) {
+                        openCount++;
+                        openEv.append("Port ").append(p.port).append("/").append(p.protocol).append(" (").append(p.service).append(")\n");
+                    }
                 }
             }
-        }
-        if (openCount > 0) {
-            r.networkIssues += openCount;
-            r.items.add(new AuditItem("Jaringan", openCount + " Port Berisiko Terbuka", "WASPADA", openEv.toString().trim(), Math.min(24, openCount * 10)));
-        } else {
-            r.items.add(new AuditItem("Jaringan", "Port Lokal Berisiko", "AMAN", "0 dari 15 port target terbuka", 0));
+            if (openCount > 0) {
+                r.networkIssues += openCount;
+                r.items.add(new AuditItem("Jaringan", openCount + " Port Berisiko Terbuka", "WASPADA", openEv.toString().trim(), Math.min(24, openCount * 10)));
+            } else {
+                r.items.add(new AuditItem("Jaringan", "Port Lokal Berisiko", "AMAN", "0 dari 15 port target terbuka", 0));
+            }
         }
 
         try {
-            String ip = InetAddress.getByName("one.one.one.one").getHostAddress();
+            String host = "one.one.one.one";
+            String ip = InetAddress.getByName(host).getHostAddress();
             SSLSocketFactory sf = (SSLSocketFactory) SSLSocketFactory.getDefault();
             try (SSLSocket sock = (SSLSocket) sf.createSocket()) {
-                sock.connect(new InetSocketAddress("1.1.1.1", 443), 4000);
+                SSLParameters params = sock.getSSLParameters();
+                params.setEndpointIdentificationAlgorithm("HTTPS");
+                sock.setSSLParameters(params);
+                sock.connect(new InetSocketAddress(host, 443), 4000);
                 sock.setSoTimeout(4000);
                 sock.startHandshake();
                 SSLSession sess = sock.getSession();
-                r.items.add(new AuditItem("Jaringan", "Enkripsi TLS & DNS", "AMAN", "one.one.one.one -> " + ip + " · " + sess.getProtocol(), 0));
+                HostnameVerifier hv = HttpsURLConnection.getDefaultHostnameVerifier();
+                if (!hv.verify(host, sess)) {
+                    throw new SSLPeerUnverifiedException("Hostname verification failed for " + host);
+                }
+                r.items.add(new AuditItem("Jaringan", "Enkripsi TLS & DNS", "AMAN", host + " -> " + ip + " · " + sess.getProtocol(), 0));
             }
+        } catch (SSLException e) {
+            r.networkIssues++;
+            r.items.add(new AuditItem("Jaringan", "Verifikasi TLS Gagal", "WASPADA", "Sertifikat/hostname tidak valid: " + e.getMessage(), 20));
         } catch (Exception e) {
             r.items.add(new AuditItem("Jaringan", "Uji TLS Jaringan", "INFO", "Offline atau timeout: " + e.getClass().getSimpleName(), 0));
         }

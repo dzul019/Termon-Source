@@ -71,6 +71,12 @@ public class AISettingsActivity extends AppCompatActivity {
     private boolean filterFreeOnly = false;
     private boolean loadingFields = false;
     private List<String> liveModels = new ArrayList<>();
+    private final android.os.Handler debounceHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final java.util.concurrent.ExecutorService saveExecutor = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private Runnable pendingPromptSave;
+    private Runnable pendingGithubSave;
+    private Runnable pendingScreenSave;
+    private Runnable pendingApiKeySave;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -81,9 +87,9 @@ public class AISettingsActivity extends AppCompatActivity {
         View decorContent = findViewById(android.R.id.content);
         if (decorContent != null) {
             androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(decorContent, (v, insets) -> {
-                androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+                androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() | androidx.core.view.WindowInsetsCompat.Type.ime());
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return androidx.core.view.WindowInsetsCompat.CONSUMED;
+                return insets;
             });
         }
 
@@ -116,11 +122,19 @@ public class AISettingsActivity extends AppCompatActivity {
                         androidx.core.widget.TextViewCompat.setCompoundDrawableTintList(aiTabs[k], android.content.res.ColorStateList.valueOf(tc));
                     }
                     if (aiSecs[k] != null) {
-                        aiSecs[k].setVisibility(active ? View.VISIBLE : View.GONE);
+                        if (active) {
+                            if (aiSecs[k].getVisibility() != View.VISIBLE) {
+                                aiSecs[k].animate().cancel();
+                                aiSecs[k].setAlpha(0f);
+                                aiSecs[k].setVisibility(View.VISIBLE);
+                                aiSecs[k].animate().alpha(1f).setDuration(150L).start();
+                            }
+                        } else {
+                            aiSecs[k].animate().cancel();
+                            aiSecs[k].setVisibility(View.GONE);
+                            aiSecs[k].setAlpha(1f);
+                        }
                     }
-                }
-                if (aiSecs[selIdx] instanceof android.view.ViewGroup) {
-                    AnimationHelper.welcomePage((android.view.ViewGroup) aiSecs[selIdx]);
                 }
             });
         }
@@ -166,6 +180,20 @@ public class AISettingsActivity extends AppCompatActivity {
         modelAdapter.setOnModelSelectedListener(m -> {
             selectedModel = m;
             if (customModelInput != null) customModelInput.setText("");
+            final String provSnap = selectedProvider;
+            final String modelSnap = m;
+            if (provSnap.equals(AIConfig.USER_PROVIDER) || !AIConfig.getKeyForProvider(this, provSnap).trim().isEmpty()) {
+                AIConfig.USER_MODEL = modelSnap;
+            }
+            if (tvVaultHeroModel != null) tvVaultHeroModel.setText(AIConfig.getActiveModelLabel());
+            saveExecutor.execute(() -> {
+                android.content.Context appCtx = getApplicationContext();
+                AIConfig.setModelForProvider(appCtx, provSnap, modelSnap);
+                if (provSnap.equals(AIConfig.USER_PROVIDER)) {
+                    AIConfig.USER_MODEL = modelSnap;
+                    AIConfig.save(appCtx);
+                }
+            });
         });
         if (modelRecyclerView != null) {
             modelRecyclerView.setLayoutManager(new LinearLayoutManager(this));
@@ -184,10 +212,6 @@ public class AISettingsActivity extends AppCompatActivity {
             AnimationHelper.attachPressScale(btnBack);
             btnBack.setOnClickListener(v -> finish());
         }
-        AnimationHelper.attachPressScale(saveBtn);
-        AnimationHelper.attachPressScale(btnTestApi);
-        AnimationHelper.attachPressScale(clearMemBtn);
-        AnimationHelper.attachPressScale(clearPrefBtn);
         AnimationHelper.attachPressScale(btnPasteApiKey);
         AnimationHelper.attachPressScale(btnToggleApiVis);
         AnimationHelper.attachPressScale(btnPasteGhToken);
@@ -195,7 +219,17 @@ public class AISettingsActivity extends AppCompatActivity {
         AnimationHelper.attachPressScale(btnFilterFree);
 
         if (aiToggle != null) aiToggle.setChecked(true);
+        loadingFields = true;
         cortexToggle.setChecked(AIConfig.CORTEX_ENABLED);
+        loadingFields = false;
+        cortexToggle.setOnCheckedChangeListener((btn, isChecked) -> {
+            if (loadingFields) return;
+            AIConfig.CORTEX_ENABLED = isChecked;
+            saveExecutor.execute(() -> {
+                AIConfig.CORTEX_ENABLED = isChecked;
+                AIConfig.save(getApplicationContext());
+            });
+        });
         loadingFields = true;
         apiKeyInput.setText(AIConfig.getKeyForProvider(this, selectedProvider));
         baseUrlInput.setText(AIConfig.getBaseUrlForProvider(this, selectedProvider));
@@ -207,8 +241,14 @@ public class AISettingsActivity extends AppCompatActivity {
             systemPromptInput.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                    AIConfig.USER_SYSTEM_PROMPT = s != null ? s.toString().trim() : "";
-                    AIConfig.save(AISettingsActivity.this);
+                    final String val = s != null ? s.toString().trim() : "";
+                    AIConfig.USER_SYSTEM_PROMPT = val;
+                    if (pendingPromptSave != null) debounceHandler.removeCallbacks(pendingPromptSave);
+                    pendingPromptSave = () -> saveExecutor.execute(() -> {
+                        AIConfig.USER_SYSTEM_PROMPT = val;
+                        AIConfig.save(getApplicationContext());
+                    });
+                    debounceHandler.postDelayed(pendingPromptSave, 450L);
                 }
                 @Override public void afterTextChanged(Editable s) {}
             });
@@ -218,7 +258,10 @@ public class AISettingsActivity extends AppCompatActivity {
             githubTokenInput.addTextChangedListener(new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                    AIConfig.setGithubToken(AISettingsActivity.this, s != null ? s.toString().trim() : "");
+                    final String val = s != null ? s.toString().trim() : "";
+                    if (pendingGithubSave != null) debounceHandler.removeCallbacks(pendingGithubSave);
+                    pendingGithubSave = () -> saveExecutor.execute(() -> AIConfig.setGithubToken(getApplicationContext(), val));
+                    debounceHandler.postDelayed(pendingGithubSave, 450L);
                 }
                 @Override public void afterTextChanged(Editable s) {}
             });
@@ -233,12 +276,12 @@ public class AISettingsActivity extends AppCompatActivity {
             TextWatcher screenTw = new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                    com.ilmi.termon.config.ScreenApiConfig.save(
-                        AISettingsActivity.this,
-                        screenKeyEt.getText().toString(),
-                        screenUrlEt.getText().toString(),
-                        screenModelEt.getText().toString()
-                    );
+                    final String sk = screenKeyEt.getText().toString();
+                    final String su = screenUrlEt.getText().toString();
+                    final String sm = screenModelEt.getText().toString();
+                    if (pendingScreenSave != null) debounceHandler.removeCallbacks(pendingScreenSave);
+                    pendingScreenSave = () -> saveExecutor.execute(() -> com.ilmi.termon.config.ScreenApiConfig.save(getApplicationContext(), sk, su, sm));
+                    debounceHandler.postDelayed(pendingScreenSave, 450L);
                 }
                 @Override public void afterTextChanged(Editable s) {}
             };
@@ -260,6 +303,7 @@ public class AISettingsActivity extends AppCompatActivity {
                     screenKeyEt.setInputType(screenVis[0]
                         ? (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD)
                         : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD));
+                    screenKeyEt.setTypeface(Typeface.MONOSPACE);
                     screenKeyEt.setSelection(screenKeyEt.getText().length());
                     btnToggleScreenVis.setText(screenVis[0] ? "Tutup" : "Lihat");
                 });
@@ -269,7 +313,6 @@ public class AISettingsActivity extends AppCompatActivity {
             final TextView tvScreenStatusTop = findViewById(R.id.tvScreenModelStatus);
             final View hsvScreenTop = findViewById(R.id.hsvScreenModels);
             if (btnTestScreen != null) {
-                AnimationHelper.attachPressScale(btnTestScreen);
                 btnTestScreen.setOnClickListener(v -> {
                     String k = screenKeyEt.getText().toString().trim();
                     String u = screenUrlEt.getText().toString().trim();
@@ -297,7 +340,6 @@ public class AISettingsActivity extends AppCompatActivity {
                 });
             }
             if (btnClearScreen != null) {
-                AnimationHelper.attachPressScale(btnClearScreen);
                 btnClearScreen.setOnClickListener(v -> {
                     BottomSheetHelper.showConfirm(
                         AISettingsActivity.this,
@@ -322,7 +364,6 @@ public class AISettingsActivity extends AppCompatActivity {
             final View hsvScreenModels = findViewById(R.id.hsvScreenModels);
             final LinearLayout llScreenChips = findViewById(R.id.llScreenModelChips);
             if (btnFetchScreen != null) {
-                AnimationHelper.attachPressScale(btnFetchScreen);
                 btnFetchScreen.setOnClickListener(v -> {
                     String key = screenKeyEt.getText().toString().trim();
                     String base = screenUrlEt.getText().toString().trim();
@@ -442,6 +483,16 @@ public class AISettingsActivity extends AppCompatActivity {
                                     AnimationHelper.attachPressScale(chip);
                                     chip.setOnClickListener(cv -> {
                                         screenModelEt.setText(mId);
+                                        for (int ci = 0; ci < llScreenChips.getChildCount(); ci++) {
+                                            View child = llScreenChips.getChildAt(ci);
+                                            if (child instanceof TextView) {
+                                                TextView tvChip = (TextView) child;
+                                                boolean isSelChip = mId.equals(tvChip.getText().toString());
+                                                tvChip.setTypeface(null, isSelChip ? android.graphics.Typeface.BOLD : android.graphics.Typeface.NORMAL);
+                                                tvChip.setBackgroundResource(isSelChip ? R.drawable.active_pill_bg : R.drawable.input_field_bg);
+                                                tvChip.setTextColor(androidx.core.content.ContextCompat.getColor(AISettingsActivity.this, isSelChip ? R.color.bg : R.color.text));
+                                            }
+                                        }
                                         Toast.makeText(AISettingsActivity.this, "Model pendamping: " + mId, Toast.LENGTH_SHORT).show();
                                     });
                                     llScreenChips.addView(chip);
@@ -487,14 +538,20 @@ public class AISettingsActivity extends AppCompatActivity {
                 else if (k.startsWith("sk-ant-") && k.length() >= 20) detected = AIConfig.PROVIDER_CLAUDE;
                 else if (k.startsWith("sk-or-") && k.length() >= 20) detected = AIConfig.PROVIDER_OPENROUTER;
                 if (detected != null && !detected.equals(selectedProvider) && !AIConfig.PROVIDER_CUSTOM.equals(selectedProvider)) {
-                    AIConfig.setKeyForProvider(AISettingsActivity.this, detected, k);
+                    final String detectedProv = detected;
                     selectedProvider = detected;
+                    if (pendingApiKeySave != null) debounceHandler.removeCallbacks(pendingApiKeySave);
+                    pendingApiKeySave = () -> saveExecutor.execute(() -> AIConfig.setKeyForProvider(getApplicationContext(), detectedProv, k));
+                    debounceHandler.postDelayed(pendingApiKeySave, 450L);
                     renderProviders();
                     renderModels();
                     Toast.makeText(AISettingsActivity.this, "Provider otomatis terdeteksi: " + detected.toUpperCase(), Toast.LENGTH_SHORT).show();
                     return;
                 }
-                AIConfig.setKeyForProvider(AISettingsActivity.this, selectedProvider, k);
+                final String provSnap = selectedProvider;
+                if (pendingApiKeySave != null) debounceHandler.removeCallbacks(pendingApiKeySave);
+                pendingApiKeySave = () -> saveExecutor.execute(() -> AIConfig.setKeyForProvider(getApplicationContext(), provSnap, k));
+                debounceHandler.postDelayed(pendingApiKeySave, 450L);
             }
             @Override public void afterTextChanged(Editable s) {}
         });
@@ -577,21 +634,34 @@ public class AISettingsActivity extends AppCompatActivity {
                 Toast.makeText(this, "Tempel API Key untuk " + selectedProvider.toUpperCase() + " dulu ya", Toast.LENGTH_SHORT).show();
                 return;
             }
-            AIConfig.USER_PROVIDER = selectedProvider;
-            AIConfig.USER_API_KEY = key;
-            AIConfig.USER_BASE_URL = baseUrlInput.getText().toString().trim();
+            debounceHandler.removeCallbacksAndMessages(null);
+            final String prov = selectedProvider;
+            final String baseUrl = baseUrlInput.getText().toString().trim();
             String customM = customModelInput.getText().toString().trim();
-            AIConfig.USER_MODEL = !customM.isEmpty() ? customM : selectedModel;
-            AIConfig.setKeyForProvider(this, selectedProvider, key);
-            AIConfig.setModelForProvider(this, selectedProvider, AIConfig.USER_MODEL);
-            AIConfig.setBaseUrlForProvider(this, selectedProvider, AIConfig.USER_BASE_URL);
-            if (systemPromptInput != null) AIConfig.USER_SYSTEM_PROMPT = systemPromptInput.getText().toString().trim();
-            AIConfig.save(this);
-            if (githubTokenInput != null) {
-                AIConfig.setGithubToken(this, githubTokenInput.getText().toString().trim());
-            }
-            Toast.makeText(this, "Pengaturan AI tersimpan", Toast.LENGTH_SHORT).show();
-            finish();
+            final String model = !customM.isEmpty() ? customM : selectedModel;
+            final String sysPrompt = systemPromptInput != null ? systemPromptInput.getText().toString().trim() : AIConfig.USER_SYSTEM_PROMPT;
+            final String ghToken = githubTokenInput != null ? githubTokenInput.getText().toString().trim() : null;
+            AIConfig.USER_PROVIDER = prov;
+            AIConfig.USER_API_KEY = key;
+            AIConfig.USER_BASE_URL = baseUrl;
+            AIConfig.USER_MODEL = model;
+            AIConfig.USER_SYSTEM_PROMPT = sysPrompt;
+            saveBtn.setEnabled(false);
+            saveExecutor.execute(() -> {
+                android.content.Context appCtx = getApplicationContext();
+                AIConfig.setKeyForProvider(appCtx, prov, key);
+                AIConfig.setModelForProvider(appCtx, prov, model);
+                AIConfig.setBaseUrlForProvider(appCtx, prov, baseUrl);
+                AIConfig.save(appCtx);
+                if (ghToken != null) {
+                    AIConfig.setGithubToken(appCtx, ghToken);
+                }
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    Toast.makeText(AISettingsActivity.this, "Pengaturan AI tersimpan", Toast.LENGTH_SHORT).show();
+                    finish();
+                });
+            });
         });
 
         clearMemBtn.setOnClickListener(v -> {
@@ -789,7 +859,7 @@ public class AISettingsActivity extends AppCompatActivity {
         }
 
         if (modelAdapter != null) {
-            modelAdapter.submitList(filtered, selectedModel);
+            modelAdapter.submitList(filtered, selectedModel, AIConfig.PROVIDER_GROQ.equals(selectedProvider));
         }
         if (tvModelCount != null) {
             String suffix = filterFreeOnly ? " model gratis" : " model";
@@ -855,6 +925,13 @@ public class AISettingsActivity extends AppCompatActivity {
         } catch (Exception e) {
             Toast.makeText(this, "Buka di browser: " + url, Toast.LENGTH_LONG).show();
         }
+    }
+
+    @Override
+    protected void onDestroy() {
+        debounceHandler.removeCallbacksAndMessages(null);
+        saveExecutor.shutdown();
+        super.onDestroy();
     }
 
     @Override

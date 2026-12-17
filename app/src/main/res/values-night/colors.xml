@@ -1,22 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="white">#FFFFFF</color>
-    <color name="bg">#09090B</color>
-    <color name="card">#111115</color>
-    <color name="card2">#18181E</color>
-    <color name="stroke">#25252F</color>
-    <color name="accent">#FAFAFA</color>
-    <color name="on_accent">#09090B</color>
+    <color name="bg">#0B0B0D</color>
+    <color name="card">#141417</color>
+    <color name="card2">#1D1D22</color>
+    <color name="card3">#26262C</color>
+    <color name="stroke">#18FFFFFF</color>
+    <color name="stroke_specular">#22FFFFFF</color>
+    <color name="accent">#F4F4F5</color>
+    <color name="on_accent">#0B0B0D</color>
+    <color name="accent_signal">#38BDF8</color>
     <color name="accent_glow">#1CFAFAFA</color>
-    <color name="text">#FAFAFA</color>
+    <color name="positive">#4CC38A</color>
+    <color name="text">#EDEDEF</color>
     <color name="text_secondary">#A1A1AA</color>
-    <color name="text_tertiary">#8A8A96</color>
-    <color name="red">#F43F5E</color>
+    <color name="text_tertiary">#7F7F8A</color>
+    <color name="red">#E5484D</color>
+    <color name="on_error">#0B0B0D</color>
     <color name="orange">#F59E0B</color>
     <color name="yellow">#EAB308</color>
     <color name="blue">#38BDF8</color>
-    <color name="outline">#282832</color>
+    <color name="outline">#18FFFFFF</color>
     <color name="ic_launcher_background">#FF09090B</color>
-    <color name="gradient_start">#FAFAFA</color>
+    <color name="gradient_start">#F4F4F5</color>
     <color name="gradient_end">#D4D4D8</color>
+    <color name="splash_bg">#09090B</color>
+    <color name="splash_text_primary">#F8FAFC</color>
+    <color name="splash_divider">#334155</color>
+    <color name="splash_text_secondary">#94A3B8</color>
+    <color name="splash_text_muted">#7C8B9E</color>
+    <color name="scrim_dark">#66000000</color>
+    <color name="scrim_subtle">#1A000000</color>
 </resources>

@@ -14,12 +14,14 @@ import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Handler;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.animation.PathInterpolator;
 import android.widget.ImageView;
@@ -31,10 +33,13 @@ import java.util.Locale;
 
 public class GameLaunchBannerOverlay {
     private static final PathInterpolator SPRING = new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f);
+    private static final PathInterpolator EXIT_EASE = new PathInterpolator(0.4f, 0.0f, 1.0f, 1.0f);
     private final Context ctx;
     private final WindowManager wm;
     private final Handler mainHandler;
     private View bannerView;
+    private ValueAnimator shimmerAnim;
+    private Runnable autoDismissTask;
 
     public GameLaunchBannerOverlay(Context ctx, WindowManager wm, Handler mainHandler) {
         this.ctx = ctx;
@@ -46,6 +51,23 @@ public class GameLaunchBannerOverlay {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics()));
     }
 
+    private int getTopSafeInset() {
+        int top = 0;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+                WindowInsets wi = wm.getCurrentWindowMetrics().getWindowInsets();
+                top = Math.max(0, wi.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout() | WindowInsets.Type.statusBars()).top);
+            }
+        } catch (Throwable ignored) {}
+        if (top <= 0) {
+            try {
+                int resId = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+                if (resId > 0) top = ctx.getResources().getDimensionPixelSize(resId);
+            } catch (Throwable ignored) {}
+        }
+        return top;
+    }
+
     private GradientDrawable pillBg(int fill, int stroke, float rDp) {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(fill);
@@ -55,8 +77,17 @@ public class GameLaunchBannerOverlay {
     }
 
     public void dismiss() {
+        if (autoDismissTask != null && mainHandler != null) {
+            mainHandler.removeCallbacks(autoDismissTask);
+            autoDismissTask = null;
+        }
+        if (shimmerAnim != null) {
+            try { shimmerAnim.cancel(); } catch (Throwable ignored) {}
+            shimmerAnim = null;
+        }
         try {
             if (bannerView != null) {
+                bannerView.animate().cancel();
                 if (bannerView.isAttachedToWindow()) {
                     wm.removeView(bannerView);
                 }
@@ -112,13 +143,13 @@ public class GameLaunchBannerOverlay {
                         new int[]{0x00000000, (accent & 0x00FFFFFF) | 0x38000000, 0x00000000},
                         null, Shader.TileMode.CLAMP);
                     sweepP.setShader(sweepGrad);
-                    ValueAnimator va = ValueAnimator.ofFloat(-0.35f, 1.35f);
-                    va.setDuration(900L);
-                    va.addUpdateListener(a -> {
+                    shimmerAnim = ValueAnimator.ofFloat(-0.35f, 1.35f);
+                    shimmerAnim.setDuration(900L);
+                    shimmerAnim.addUpdateListener(a -> {
                         sweepFrac = (float) a.getAnimatedValue();
                         invalidate();
                     });
-                    va.start();
+                    shimmerAnim.start();
                 }
                 @Override
                 protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -173,7 +204,7 @@ public class GameLaunchBannerOverlay {
             TextView tag = new TextView(ctx);
             tag.setText("GAME SPACE · " + modeName);
             tag.setTextColor(accent);
-            tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
+            tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
             tag.setTypeface(null, Typeface.BOLD);
             tag.setLetterSpacing(0.08f);
             col.addView(tag);
@@ -191,8 +222,11 @@ public class GameLaunchBannerOverlay {
             TextView pill = new TextView(ctx);
             pill.setText(badgeTxt);
             pill.setTextColor(accent);
-            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+            pill.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
             pill.setTypeface(null, Typeface.BOLD);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                pill.setFontFeatureSettings("tnum");
+            }
             pill.setPadding(dp(8), dp(3.5f), dp(8), dp(3.5f));
             pill.setBackground(pillBg(0xFF141417, (accent & 0x00FFFFFF) | 0x66000000, 6f));
             LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -209,8 +243,11 @@ public class GameLaunchBannerOverlay {
                     | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             );
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            lp.y = dp(18);
+            lp.y = getTopSafeInset() + dp(12);
             capsule.setAlpha(0f);
             capsule.setScaleX(0.76f);
             capsule.setScaleY(0.86f);
@@ -219,11 +256,19 @@ public class GameLaunchBannerOverlay {
             wm.addView(capsule, lp);
             GameSpaceAudio.playGameLaunchSound(ctx);
             capsule.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(240L).setInterpolator(SPRING).start();
-            mainHandler.postDelayed(() -> {
+            autoDismissTask = () -> {
                 if (bannerView == capsule) {
-                    capsule.animate().alpha(0f).scaleX(0.84f).translationY(-dp(18)).setDuration(180L).withEndAction(this::dismiss).start();
+                    capsule.animate()
+                        .alpha(0f)
+                        .scaleX(0.84f)
+                        .translationY(-dp(18))
+                        .setDuration(180L)
+                        .setInterpolator(EXIT_EASE)
+                        .withEndAction(this::dismiss)
+                        .start();
                 }
-            }, 2200L);
+            };
+            mainHandler.postDelayed(autoDismissTask, 2200L);
         } catch (Throwable ignored) {}
     }
 }

@@ -257,12 +257,41 @@ public class ShizukuBridge {
         }
     }
 
-    public static boolean runPriv(String cmd) {
+    private static String resolveDispWatchdogPidPath(Context ctx) {
         if (RootHandler.isRooted()) {
-            RootHandler.executeCommand(cmd);
-            return true;
+            return "/data/adb/termon_disp_wd.pid";
         }
-        return exec(cmd) != null;
+        if (ctx != null) {
+            java.io.File ext = ctx.getExternalCacheDir();
+            if (ext != null) {
+                return new java.io.File(ext, "tm_disp_wd.pid").getAbsolutePath();
+            }
+        }
+        return "/data/adb/termon_disp_wd.pid";
+    }
+
+    private static String buildSafeKillDispWatchdogCmd(String pidPath) {
+        String q = "'" + pidPath.replace("'", "'\\''") + "'";
+        return "if [ -f " + q + " ]; then "
+            + "p=$(cat " + q + " 2>/dev/null); "
+            + "case \"$p\" in ''|*[!0-9]*) ;; *) "
+            + "if [ -r \"/proc/$p/cmdline\" ] && grep -qa 'sh' \"/proc/$p/cmdline\" 2>/dev/null; then kill \"$p\" 2>/dev/null; fi ;; esac; "
+            + "rm -f " + q + "; fi; ";
+    }
+
+    public static boolean runPriv(String cmd) {
+        if (cmd == null || cmd.trim().isEmpty()) return false;
+        String wrapped = "(" + cmd + "); echo __TM_RC=$?";
+        String out;
+        if (RootHandler.isRooted()) {
+            out = RootHandler.executeCommand(wrapped);
+        } else {
+            out = exec(wrapped);
+        }
+        if (out == null || out.startsWith("Root not available") || out.startsWith("Error:")) {
+            return false;
+        }
+        return out.contains("__TM_RC=0");
     }
 
     public static boolean applyGameDownscale(String pkg, float scale) {
@@ -271,35 +300,43 @@ public class ShizukuBridge {
         boolean reset = (scale >= 0.99f || scale < 0.30f);
         String sVal = String.format(Locale.US, "%.2f", scale);
         if (sVal.endsWith("0")) sVal = sVal.substring(0, sVal.length() - 1);
-        String cmd;
-        if (Build.VERSION.SDK_INT >= 34) {
-            cmd = reset
-                ? "cmd game reset " + pkg + " 2>/dev/null; device_config delete game_overlay " + pkg + " 2>/dev/null; cmd game mode standard " + pkg + " 2>/dev/null; true"
-                : "device_config put game_overlay " + pkg + " mode=2,downscaleFactor=" + sVal + " 2>/dev/null; "
-                    + "cmd game set --mode 2 --downscale " + sVal + " " + pkg + " 2>/dev/null; "
-                    + "cmd game set --downscale " + sVal + " " + pkg + " 2>/dev/null; "
-                    + "cmd game mode 2 " + pkg + " 2>/dev/null; true";
+        StringBuilder cmd = new StringBuilder();
+        cmd.append("ok=0; ");
+        if (reset) {
+            cmd.append("cmd game reset ").append(pkg).append(" 2>/dev/null && ok=1; ");
+            cmd.append("cmd game mode standard ").append(pkg).append(" 2>/dev/null && ok=1; ");
+            cmd.append("cmd game downscale disable ").append(pkg).append(" 2>/dev/null && ok=1; ");
+            cmd.append("device_config delete game_overlay ").append(pkg).append(" 2>/dev/null && ok=1; ");
+        } else if (Build.VERSION.SDK_INT >= 34) {
+            cmd.append("device_config put game_overlay ").append(pkg).append(" mode=2,downscaleFactor=").append(sVal).append(" 2>/dev/null && ok=1; ");
+            cmd.append("cmd game set --mode 2 --downscale ").append(sVal).append(" ").append(pkg).append(" 2>/dev/null && ok=1; ");
+            cmd.append("cmd game set --downscale ").append(sVal).append(" ").append(pkg).append(" 2>/dev/null && ok=1; ");
+            cmd.append("cmd game mode 2 ").append(pkg).append(" 2>/dev/null && ok=1; ");
         } else if (Build.VERSION.SDK_INT == 33) {
-            cmd = reset
-                ? "device_config delete game_overlay " + pkg + " 2>/dev/null; cmd game mode standard " + pkg + " 2>/dev/null; true"
-                : "device_config put game_overlay " + pkg + " mode=2,downscaleFactor=" + sVal + " 2>/dev/null; "
-                    + "cmd game mode 2 " + pkg + " 2>/dev/null; true";
+            cmd.append("device_config put game_overlay ").append(pkg).append(" mode=2,downscaleFactor=").append(sVal).append(" 2>/dev/null && ok=1; ");
+            cmd.append("cmd game set --mode 2 --downscale ").append(sVal).append(" ").append(pkg).append(" 2>/dev/null && ok=1; ");
+            cmd.append("cmd game downscale ").append(sVal).append(" ").append(pkg).append(" 2>/dev/null && ok=1; ");
+            cmd.append("cmd game mode 2 ").append(pkg).append(" 2>/dev/null && ok=1; ");
         } else {
-            String arg = reset ? "disable" : sVal;
-            cmd = "cmd game downscale " + arg + " " + pkg + " 2>/dev/null; true";
+            cmd.append("cmd game downscale ").append(sVal).append(" ").append(pkg).append(" 2>/dev/null && ok=1; ");
+            cmd.append("device_config put game_overlay ").append(pkg).append(" mode=2,downscaleFactor=").append(sVal).append(" 2>/dev/null && ok=1; ");
         }
-        return runPriv(cmd);
+        cmd.append("[ \"$ok\" = \"1\" ]");
+        return runPriv(cmd.toString());
     }
 
     public static boolean applyTurboShizuku(boolean enable, String fgGamePkg) {
         if (!RootHandler.isRooted() && !isReady()) return false;
+        boolean hasPkg = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+            && fgGamePkg != null && !fgGamePkg.isEmpty() && fgGamePkg.matches("^[a-zA-Z0-9._]+$");
         StringBuilder cmd = new StringBuilder();
-        cmd.append("cmd power set-fixed-performance-mode-enabled ").append(enable ? "true" : "false").append(" 2>/dev/null; ");
+        cmd.append("ok=0; ");
+        cmd.append("cmd power set-fixed-performance-mode-enabled ").append(enable ? "true" : "false").append(" 2>/dev/null && ok=1; ");
         cmd.append("device_config put activity_manager_native_boot use_freezer true 2>/dev/null; ");
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && fgGamePkg != null && fgGamePkg.matches("^[a-zA-Z0-9._]+$")) {
-            cmd.append("cmd game mode ").append(enable ? "performance " : "standard ").append(fgGamePkg).append(" 2>/dev/null; ");
+        if (hasPkg) {
+            cmd.append("cmd game mode ").append(enable ? "performance " : "standard ").append(fgGamePkg).append(" 2>/dev/null && ok=1; ");
         }
-        cmd.append("true");
+        cmd.append("[ \"$ok\" = \"1\" ]");
         return runPriv(cmd.toString());
     }
 
@@ -336,27 +373,48 @@ public class ShizukuBridge {
 
     public static String setPerGameResolutionWithVerify(Context ctx, String pkg, float scale) {
         if (ctx == null || pkg == null || !pkg.matches("^[a-zA-Z0-9._]+$")) return "Paket game tidak valid";
-        if (!supportsPerGameResolution()) return "Tidak didukung di versi Android ini";
+        if (!supportsPerGameResolution()) return "ROM tidak mendukung downscale";
         if (!RootHandler.isRooted() && !isReady()) return "Aktifkan Shizuku atau Root dulu";
-        boolean ok = applyGameDownscale(pkg, scale);
-        if (!ok) return "Gagal menerapkan resolusi";
         boolean reset = (scale >= 0.99f || scale < 0.30f);
-        if (!reset && Build.VERSION.SDK_INT >= 33) {
-            String checkCmd = "cmd game list-modes " + pkg + " 2>/dev/null; cmd game list-configs " + pkg + " 2>/dev/null";
-            String checkOut = RootHandler.isRooted() ? RootHandler.executeCommand(checkCmd) : exec(checkCmd);
-            if (checkOut != null && checkOut.toLowerCase(Locale.US).contains("unsupported")) {
-                return "Game ini ditolak sistem (unsupported)";
-            }
-        }
         float prevScale = getSavedGameResolution(ctx, pkg);
-        if (Math.abs(prevScale - scale) >= 0.01f) {
-            runPriv("am force-stop " + pkg + " 2>/dev/null; true");
+        boolean ok = applyGameDownscale(pkg, scale);
+        if (!ok) return "ROM tidak mendukung downscale";
+        if (!reset) {
+            String sVal = String.format(Locale.US, "%.2f", scale);
+            if (sVal.endsWith("0")) sVal = sVal.substring(0, sVal.length() - 1);
+            String dcOut = RootHandler.isRooted()
+                ? RootHandler.executeCommand("device_config get game_overlay " + pkg + " 2>/dev/null")
+                : exec("device_config get game_overlay " + pkg + " 2>/dev/null");
+            boolean verified = dcOut != null && (dcOut.contains(sVal) || dcOut.toLowerCase(Locale.US).contains("downscale"));
+            if (!verified) {
+                String cfgOut = RootHandler.isRooted()
+                    ? RootHandler.executeCommand("cmd game list-configs " + pkg + " 2>/dev/null")
+                    : exec("cmd game list-configs " + pkg + " 2>/dev/null");
+                if (cfgOut != null) {
+                    String lowCfg = cfgOut.toLowerCase(Locale.US);
+                    if (lowCfg.contains(sVal.toLowerCase(Locale.US)) || lowCfg.contains("downscale")) {
+                        verified = true;
+                    }
+                }
+            }
+            if (!verified && Build.VERSION.SDK_INT >= 33) {
+                String modeOut = RootHandler.isRooted()
+                    ? RootHandler.executeCommand("cmd game list-modes " + pkg + " 2>/dev/null")
+                    : exec("cmd game list-modes " + pkg + " 2>/dev/null");
+                if (modeOut != null && modeOut.toLowerCase(Locale.US).contains("unsupported")
+                    && (dcOut == null || dcOut.trim().isEmpty() || "null".equalsIgnoreCase(dcOut.trim()))) {
+                    return "Game ini ditolak sistem (unsupported)";
+                }
+            }
         }
         SharedPreferences sp = ctx.getSharedPreferences("termon_game_res_prefs", Context.MODE_PRIVATE);
         if (reset) {
             sp.edit().remove("res_" + pkg).apply();
         } else {
             sp.edit().putFloat("res_" + pkg, scale).apply();
+        }
+        if (Math.abs(prevScale - scale) >= 0.01f) {
+            runPriv("am force-stop " + pkg + " 2>/dev/null; true");
         }
         return "";
     }
@@ -481,14 +539,38 @@ public class ShizukuBridge {
         return applyDisplayMode(ctx, enable ? DISPLAY_MODE_43 : DISPLAY_MODE_NORMAL);
     }
 
+    public static Boolean readDesktopSystemFlagsState() {
+        if (!RootHandler.isRooted() && !isReady()) return null;
+        String out = RootHandler.isRooted()
+            ? RootHandler.executeCommand("settings get global enable_freeform_support 2>/dev/null")
+            : exec("settings get global enable_freeform_support 2>/dev/null");
+        if (out == null) return null;
+        String trimmed = out.trim();
+        if ("1".equals(trimmed) || "true".equalsIgnoreCase(trimmed)) return Boolean.TRUE;
+        if ("0".equals(trimmed) || "false".equalsIgnoreCase(trimmed) || "null".equalsIgnoreCase(trimmed)) return Boolean.FALSE;
+        return null;
+    }
+
     public static boolean enableDesktopSystemFlags(boolean enable) {
         if (!RootHandler.isRooted() && !isReady()) return false;
         String v = enable ? "1" : "0";
-        String cmd = "settings put global enable_freeform_support " + v + " 2>/dev/null; "
-            + "settings put global force_resizable_activities " + v + " 2>/dev/null; "
-            + "settings put global enable_non_resizable_multi_window " + v + " 2>/dev/null; "
-            + "settings put global force_desktop_mode_on_external_displays " + v + " 2>/dev/null; true";
-        return runPriv(cmd);
+        String cmd = "settings put global enable_freeform_support " + v + " 2>/dev/null"
+            + " && settings put global force_resizable_activities " + v + " 2>/dev/null"
+            + " && settings put global enable_non_resizable_multi_window " + v + " 2>/dev/null"
+            + " && settings put global force_desktop_mode_on_external_displays " + v + " 2>/dev/null";
+        boolean ok = runPriv(cmd);
+        if (!ok) return false;
+        Boolean verified = readDesktopSystemFlagsState();
+        return verified == null || verified == enable;
+    }
+
+    public static boolean isWithinDisplayGraceWindow(Context ctx) {
+        if (ctx == null) return false;
+        SharedPreferences sp = ctx.getSharedPreferences(PREFS_SIDEBAR, Context.MODE_PRIVATE);
+        long appliedMs = sp.getLong("ratio43_applied_ms", 0L);
+        if (appliedMs <= 0L) return false;
+        long elapsed = android.os.SystemClock.elapsedRealtime() - appliedMs;
+        return elapsed >= 0L && elapsed < 8000L;
     }
 
     public static boolean applyDisplayMode(Context ctx, int mode) {
@@ -498,17 +580,20 @@ public class ShizukuBridge {
         if (effMode == DISPLAY_MODE_NORMAL) {
             if (!sp.getBoolean("ratio43_active", false)) return true;
             if (!RootHandler.isRooted() && !isReady()) return false;
-            boolean ok = runPriv("if [ -f /data/local/tmp/tm_disp_wd.pid ]; then kill $(cat /data/local/tmp/tm_disp_wd.pid) 2>/dev/null; rm -f /data/local/tmp/tm_disp_wd.pid; fi; wm size reset 2>/dev/null; true");
+            String pidPath = resolveDispWatchdogPidPath(ctx);
+            boolean ok = runPriv(buildSafeKillDispWatchdogCmd(pidPath) + "wm size reset 2>/dev/null; wm density reset 2>/dev/null; true");
             if (ok) {
                 sp.edit()
                     .putBoolean("ratio43_active", false)
                     .putInt("active_disp_mode", DISPLAY_MODE_NORMAL)
+                    .remove("ratio43_applied_ms")
                     .apply();
             }
             return ok;
         }
-        if (!RootHandler.isRooted()) return false;
+        if (!RootHandler.isRooted() && !isReady()) return false;
         if (sp.getBoolean("ratio43_active", false) && sp.getInt("active_disp_mode", DISPLAY_MODE_NORMAL) == DISPLAY_MODE_TABLET) {
+            sp.edit().putLong("ratio43_applied_ms", android.os.SystemClock.elapsedRealtime()).apply();
             return true;
         }
         try {
@@ -520,11 +605,18 @@ public class ShizukuBridge {
             if ((targetShort & 1) == 1) targetShort++;
             if (targetShort < physShort) targetShort = physShort;
             if (targetShort > physLong) targetShort = physLong;
+            boolean ok = runPriv("wm size " + targetShort + "x" + physLong + " 2>/dev/null");
+            if (!ok) return false;
             sp.edit()
                 .putBoolean("ratio43_active", true)
                 .putInt("active_disp_mode", DISPLAY_MODE_TABLET)
+                .putLong("ratio43_applied_ms", android.os.SystemClock.elapsedRealtime())
                 .apply();
-            RootHandler.executeCommand("wm size " + targetShort + "x" + physLong + " 2>/dev/null; if [ -f /data/local/tmp/tm_disp_wd.pid ]; then kill $(cat /data/local/tmp/tm_disp_wd.pid) 2>/dev/null; rm -f /data/local/tmp/tm_disp_wd.pid; fi; (while pm path com.ilmi.termon >/dev/null 2>&1; do sleep 12; done; wm size reset 2>/dev/null; wm density reset 2>/dev/null; rm -f /data/local/tmp/tm_disp_wd.pid) </dev/null >/dev/null 2>&1 & echo $! > /data/local/tmp/tm_disp_wd.pid; true");
+            String pidPath = resolveDispWatchdogPidPath(ctx);
+            String qPid = "'" + pidPath.replace("'", "'\\''") + "'";
+            String wdCmd = buildSafeKillDispWatchdogCmd(pidPath) + "(while pm path com.ilmi.termon >/dev/null 2>&1; do sleep 12; done; wm size reset 2>/dev/null; wm density reset 2>/dev/null; rm -f " + qPid + ") </dev/null >/dev/null 2>&1 & (umask 077; echo $! > " + qPid + "); true";
+            if (RootHandler.isRooted()) RootHandler.executeCommand(wdCmd);
+            else runPriv(wdCmd);
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -567,7 +659,7 @@ public class ShizukuBridge {
         if (Build.VERSION.SDK_INT < 34 || pkg == null || !pkg.matches("^[a-zA-Z0-9._]+$")) return false;
         if (!RootHandler.isRooted() && !isReady()) return false;
         if (targetHz >= 30 && targetHz <= 144) {
-            return runPriv("cmd game set --fps " + targetHz + " " + pkg + " 2>/dev/null; true");
+            return runPriv("cmd game set --mode 2 --fps " + targetHz + " " + pkg + " 2>/dev/null || cmd game set --fps " + targetHz + " " + pkg + " 2>/dev/null");
         }
         return false;
     }
@@ -619,6 +711,46 @@ public class ShizukuBridge {
             }
         } catch (Throwable ignored) {}
         return maxHz;
+    }
+
+    public static boolean panelSupportsHz(Context ctx, int targetHz) {
+        if (ctx == null) return false;
+        try {
+            WindowManager wm = (WindowManager) ctx.getSystemService(Context.WINDOW_SERVICE);
+            if (wm != null && wm.getDefaultDisplay() != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                Display.Mode[] modes = wm.getDefaultDisplay().getSupportedModes();
+                if (modes != null) {
+                    for (Display.Mode m : modes) {
+                        int r = Math.round(m.getRefreshRate());
+                        if (Math.abs(r - targetHz) <= 3) return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {}
+        return false;
+    }
+
+    public static boolean setAndVerifyRefreshRate(int hz) {
+        if (!RootHandler.isRooted() && !isReady()) return false;
+        int clamped = Math.max(60, Math.min(144, hz));
+        String v = clamped + ".0";
+        String cmd = "settings put system peak_refresh_rate " + v + " 2>/dev/null"
+            + " && settings put system min_refresh_rate " + v + " 2>/dev/null"
+            + " && settings put system user_refresh_rate " + v + " 2>/dev/null";
+        boolean ok = runPriv(cmd);
+        if (!ok) {
+            AdaptiveRefresh.setRate(clamped);
+        }
+        String check = RootHandler.isRooted()
+            ? RootHandler.executeCommand("settings get system peak_refresh_rate 2>/dev/null")
+            : exec("settings get system peak_refresh_rate 2>/dev/null");
+        if (check != null) {
+            try {
+                float actual = Float.parseFloat(check.trim());
+                return Math.abs(actual - clamped) <= 3.0f;
+            } catch (Throwable ignored) {}
+        }
+        return ok;
     }
 
     public static int getResolutionPresetLevel(Context ctx) {
@@ -681,7 +813,7 @@ public class ShizukuBridge {
             boolean savedIsGame = savedPkg != null && savedPkg.matches("^[a-zA-Z0-9._]+$") && GameDetector.isGamePackage(ctx, savedPkg);
             if (!enable && savedIsGame) {
                 applyGameDownscale(savedPkg, 1.0f);
-                runPriv("if [ -f /data/local/tmp/tm_disp_wd.pid ]; then kill $(cat /data/local/tmp/tm_disp_wd.pid) 2>/dev/null; rm -f /data/local/tmp/tm_disp_wd.pid; fi; wm size reset 2>/dev/null; wm density reset 2>/dev/null; true");
+                runPriv(buildSafeKillDispWatchdogCmd(resolveDispWatchdogPidPath(ctx)) + "wm size reset 2>/dev/null; wm density reset 2>/dev/null; true");
                 sp.edit().putBoolean(KEY_RES_DOWNSCALED, false).putInt(KEY_RES_PRESET, 0).remove(KEY_RES_TARGET_PKG).apply();
                 return "Resolusi game kembali bawaan";
             }
@@ -694,7 +826,7 @@ public class ShizukuBridge {
             }
         }
         if (!enable) {
-            runPriv("if [ -f /data/local/tmp/tm_disp_wd.pid ]; then kill $(cat /data/local/tmp/tm_disp_wd.pid) 2>/dev/null; rm -f /data/local/tmp/tm_disp_wd.pid; fi; wm size reset 2>/dev/null; wm density reset 2>/dev/null; true");
+            runPriv(buildSafeKillDispWatchdogCmd(resolveDispWatchdogPidPath(ctx)) + "wm size reset 2>/dev/null; wm density reset 2>/dev/null; true");
             sp.edit().putBoolean(KEY_RES_DOWNSCALED, false).apply();
             return "Resolusi kembali bawaan";
         }
@@ -715,7 +847,9 @@ public class ShizukuBridge {
             int curDpi = ctx.getResources().getDisplayMetrics().densityDpi;
             int targetDpi = Math.max(160, Math.round(curDpi * ((float) targetShort / (float) shortSide)));
             String sizeArg = (w <= h) ? (targetShort + "x" + targetLong) : (targetLong + "x" + targetShort);
-            String cmd = "wm size " + sizeArg + " 2>/dev/null; wm density " + targetDpi + " 2>/dev/null; if [ -f /data/local/tmp/tm_disp_wd.pid ]; then kill $(cat /data/local/tmp/tm_disp_wd.pid) 2>/dev/null; rm -f /data/local/tmp/tm_disp_wd.pid; fi; (while pm path com.ilmi.termon >/dev/null 2>&1; do sleep 12; done; wm size reset 2>/dev/null; wm density reset 2>/dev/null; rm -f /data/local/tmp/tm_disp_wd.pid) </dev/null >/dev/null 2>&1 & echo $! > /data/local/tmp/tm_disp_wd.pid; true";
+            String pidPath = resolveDispWatchdogPidPath(ctx);
+            String qPid = "'" + pidPath.replace("'", "'\\''") + "'";
+            String cmd = "wm size " + sizeArg + " 2>/dev/null; wm density " + targetDpi + " 2>/dev/null; " + buildSafeKillDispWatchdogCmd(pidPath) + "(while pm path com.ilmi.termon >/dev/null 2>&1; do sleep 12; done; wm size reset 2>/dev/null; wm density reset 2>/dev/null; rm -f " + qPid + ") </dev/null >/dev/null 2>&1 & (umask 077; echo $! > " + qPid + "); true";
             if (runPriv(cmd)) {
                 sp.edit().putBoolean(KEY_RES_DOWNSCALED, true).apply();
                 return targetShort + "p Aman";

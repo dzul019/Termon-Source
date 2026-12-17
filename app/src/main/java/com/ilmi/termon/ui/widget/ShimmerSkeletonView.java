@@ -18,6 +18,9 @@ import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import com.ilmi.termon.R;
 import com.ilmi.termon.ui.AnimationHelper;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.Set;
 
 public class ShimmerSkeletonView extends View {
     public static final int VARIANT_DEFAULT = 0;
@@ -26,6 +29,10 @@ public class ShimmerSkeletonView extends View {
     public static final int VARIANT_GRAPH = 3;
     public static final int VARIANT_METRIC = 4;
     public static final int VARIANT_GAMING_HERO = 5;
+
+    private static final Set<ShimmerSkeletonView> ACTIVE_VIEWS = new LinkedHashSet<>();
+    private static ValueAnimator sharedAnimator;
+    private static float sharedPhase = 0f;
 
     private final Paint cardPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint borderPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -37,8 +44,6 @@ public class ShimmerSkeletonView extends View {
     private final Path clipPath = new Path();
     private final Matrix shaderMatrix = new Matrix();
     private LinearGradient sweepGrad;
-    private ValueAnimator animator;
-    private float phase = 0f;
     private float cornerRadiusPx;
     private int variant = VARIANT_DEFAULT;
 
@@ -113,68 +118,83 @@ public class ShimmerSkeletonView extends View {
                 Math.min(255, Color.blue(bg) + 14));
         blockPaint.setColor(blockColor);
         ringPaint.setColor(blockColor);
-        int highlight = lum < 128 ? 0x6BFFFFFF : 0xFAFFFFFF;
-        int edgeGlow = lum < 128 ? 0x2EFFFFFF : 0xAAFFFFFF;
+        int highlight = lum < 128 ? 0x22FFFFFF : 0xB8FFFFFF;
+        int edgeGlow = lum < 128 ? 0x0EFFFFFF : 0x44FFFFFF;
         sweepGrad = new LinearGradient(
-            -w * 0.72f, 0f, 0f, h * 0.30f,
+            -w * 0.95f, 0f, w * 0.15f, h * 0.30f,
             new int[]{Color.TRANSPARENT, edgeGlow, highlight, edgeGlow, Color.TRANSPARENT},
             new float[]{0f, 0.26f, 0.5f, 0.74f, 1f},
             Shader.TileMode.CLAMP
         );
         sweepPaint.setShader(sweepGrad);
         if (isShown() && isAttachedToWindow()) {
-            startShimmer(w);
+            registerToClock();
         }
     }
 
-    private void startShimmer(int width) {
-        stopShimmer();
-        if (width <= 0 || !AnimationHelper.animationsEnabled()) return;
-        animator = ValueAnimator.ofFloat(0f, width * 1.85f);
-        animator.setDuration(920L);
-        animator.setRepeatCount(ValueAnimator.INFINITE);
-        animator.setInterpolator(new AccelerateDecelerateInterpolator());
-        animator.addUpdateListener(a -> {
-            phase = (float) a.getAnimatedValue();
-            invalidate();
-        });
-        animator.start();
+    private void registerToClock() {
+        if (getWidth() <= 0 || !AnimationHelper.animationsEnabled()) return;
+        ACTIVE_VIEWS.add(this);
+        if (sharedAnimator == null) {
+            sharedAnimator = ValueAnimator.ofFloat(0f, 1f);
+            sharedAnimator.setDuration(1450L);
+            sharedAnimator.setRepeatCount(ValueAnimator.INFINITE);
+            sharedAnimator.setInterpolator(new AccelerateDecelerateInterpolator());
+            sharedAnimator.addUpdateListener(a -> {
+                sharedPhase = (float) a.getAnimatedValue();
+                Iterator<ShimmerSkeletonView> it = ACTIVE_VIEWS.iterator();
+                while (it.hasNext()) {
+                    ShimmerSkeletonView v = it.next();
+                    if (!v.isAttachedToWindow() || !v.isShown()) {
+                        it.remove();
+                    } else {
+                        v.invalidate();
+                    }
+                }
+                if (ACTIVE_VIEWS.isEmpty() && sharedAnimator != null) {
+                    sharedAnimator.cancel();
+                    sharedAnimator = null;
+                }
+            });
+            sharedAnimator.start();
+        }
+    }
+
+    private void unregisterFromClock() {
+        ACTIVE_VIEWS.remove(this);
+        if (ACTIVE_VIEWS.isEmpty() && sharedAnimator != null) {
+            sharedAnimator.cancel();
+            sharedAnimator = null;
+        }
     }
 
     @Override
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         post(() -> {
-            if (isAttachedToWindow() && isShown() && getWidth() > 0 && animator == null) {
-                startShimmer(getWidth());
+            if (isAttachedToWindow() && isShown() && getWidth() > 0) {
+                registerToClock();
             }
         });
-    }
-
-    private void stopShimmer() {
-        if (animator != null) {
-            animator.cancel();
-            animator = null;
-        }
     }
 
     @Override
     protected void onVisibilityChanged(@NonNull View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);
         if (visibility == VISIBLE && isShown() && getWidth() > 0 && isAttachedToWindow()) {
-            startShimmer(getWidth());
+            registerToClock();
         } else {
-            stopShimmer();
+            unregisterFromClock();
         }
     }
 
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (visibility == VISIBLE && isShown() && getWidth() > 0) {
-            startShimmer(getWidth());
+        if (visibility == VISIBLE && isShown() && getWidth() > 0 && isAttachedToWindow()) {
+            registerToClock();
         } else {
-            stopShimmer();
+            unregisterFromClock();
         }
     }
 
@@ -291,8 +311,9 @@ public class ShimmerSkeletonView extends View {
         }
 
         if (sweepGrad != null) {
-            float waveOffset = (getTop() % 320) * 0.20f;
-            shaderMatrix.setTranslate(phase - waveOffset, 0f);
+            float waveOffset = (getTop() % 900) * 0.35f;
+            float travel = sharedPhase * (w * 2.45f) - (w * 0.20f);
+            shaderMatrix.setTranslate(travel - waveOffset, 0f);
             sweepGrad.setLocalMatrix(shaderMatrix);
             canvas.drawRect(0f, 0f, w, h, sweepPaint);
         }
@@ -302,6 +323,6 @@ public class ShimmerSkeletonView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
-        stopShimmer();
+        unregisterFromClock();
     }
 }

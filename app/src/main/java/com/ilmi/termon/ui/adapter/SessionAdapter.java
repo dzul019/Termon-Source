@@ -1,5 +1,6 @@
 package com.ilmi.termon.ui.adapter;
 
+import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -59,7 +60,13 @@ public class SessionAdapter extends RecyclerView.Adapter<SessionAdapter.Holder> 
             holder.activeDot.setVisibility(isActive ? View.VISIBLE : View.GONE);
         }
         if (holder.root != null) {
-            holder.root.setBackgroundResource(isActive ? R.drawable.sidebar_item_active_bg : android.R.color.transparent);
+            if (isActive) {
+                holder.root.setBackgroundResource(R.drawable.sidebar_item_active_bg);
+            } else {
+                TypedValue outVal = new TypedValue();
+                holder.root.getContext().getTheme().resolveAttribute(android.R.attr.selectableItemBackground, outVal, true);
+                holder.root.setBackgroundResource(outVal.resourceId);
+            }
         }
         holder.itemView.setOnClickListener(v -> {
             if (clickListener != null) clickListener.onSessionClick(s);

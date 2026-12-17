@@ -14,7 +14,7 @@ import java.util.List;
 
 public class EventLogger extends SQLiteOpenHelper {
 
-    private static EventLogger instance;
+    private static volatile EventLogger instance;
     private static final String DB_NAME = "events.db";
     private static final int DB_VERSION = 1;
 
@@ -28,7 +28,7 @@ public class EventLogger extends SQLiteOpenHelper {
     private static final String COL_IMPORTANCE = "importance";
     private static final String COL_PERSISTENT = "persistent";
 
-    public static EventLogger getInstance(Context context) {
+    public static synchronized EventLogger getInstance(Context context) {
         if (instance == null) {
             instance = new EventLogger(context.getApplicationContext());
         }
@@ -37,6 +37,13 @@ public class EventLogger extends SQLiteOpenHelper {
 
     private EventLogger(Context context) {
         super(context, DB_NAME, null, DB_VERSION);
+        setWriteAheadLoggingEnabled(true);
+    }
+
+    @Override
+    public void onConfigure(SQLiteDatabase db) {
+        super.onConfigure(db);
+        db.enableWriteAheadLogging();
     }
 
     @Override
@@ -64,11 +71,11 @@ public class EventLogger extends SQLiteOpenHelper {
         onCreate(db);
     }
 
-    public long logEvent(String type, String source, String message) {
+    public synchronized long logEvent(String type, String source, String message) {
         return logEvent(type, source, message, null, 0, false);
     }
 
-    public long logEvent(String type, String source, String message, String data, int importance, boolean persistent) {
+    public synchronized long logEvent(String type, String source, String message, String data, int importance, boolean persistent) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues values = new ContentValues();
         String id = type + "_" + System.currentTimeMillis() + "_" + java.util.UUID.randomUUID().toString().substring(0, 8);
@@ -88,7 +95,7 @@ public class EventLogger extends SQLiteOpenHelper {
         return result;
     }
 
-    public List<EventRecord> getRecentEvents(int limit) {
+    public synchronized List<EventRecord> getRecentEvents(int limit) {
         List<EventRecord> events = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
@@ -102,7 +109,7 @@ public class EventLogger extends SQLiteOpenHelper {
         return events;
     }
 
-    public List<EventRecord> getEventsByType(String type) {
+    public synchronized List<EventRecord> getEventsByType(String type) {
         List<EventRecord> events = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
@@ -116,7 +123,7 @@ public class EventLogger extends SQLiteOpenHelper {
         return events;
     }
 
-    public List<EventRecord> getPersistentEvents() {
+    public synchronized List<EventRecord> getPersistentEvents() {
         List<EventRecord> events = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
@@ -130,7 +137,7 @@ public class EventLogger extends SQLiteOpenHelper {
         return events;
     }
 
-    public List<EventRecord> getHighImportanceEvents(int minImportance) {
+    public synchronized List<EventRecord> getHighImportanceEvents(int minImportance) {
         List<EventRecord> events = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
@@ -144,7 +151,7 @@ public class EventLogger extends SQLiteOpenHelper {
         return events;
     }
 
-    public List<EventRecord> searchEvents(String query) {
+    public synchronized List<EventRecord> searchEvents(String query) {
         List<EventRecord> events = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
@@ -161,7 +168,7 @@ public class EventLogger extends SQLiteOpenHelper {
         return events;
     }
 
-    public int deleteOldEvents(long maxAgeMs) {
+    public synchronized int deleteOldEvents(long maxAgeMs) {
         SQLiteDatabase db = getWritableDatabase();
         long cutoff = System.currentTimeMillis() - maxAgeMs;
         int deleted = db.delete(TABLE_EVENTS, COL_TIMESTAMP + "<? AND " + COL_PERSISTENT + "=0", new String[]{String.valueOf(cutoff)});
@@ -169,14 +176,14 @@ public class EventLogger extends SQLiteOpenHelper {
         return deleted;
     }
 
-    public int clearAll() {
+    public synchronized int clearAll() {
         SQLiteDatabase db = getWritableDatabase();
         int deleted = db.delete(TABLE_EVENTS, null, null);
         Logger.add("[EventLogger] Cleared all events");
         return deleted;
     }
 
-    public int getEventCount() {
+    public synchronized int getEventCount() {
         SQLiteDatabase db = getReadableDatabase();
         int count = 0;
         try (Cursor cursor = db.rawQuery("SELECT COUNT(*) FROM " + TABLE_EVENTS, null)) {
@@ -187,7 +194,7 @@ public class EventLogger extends SQLiteOpenHelper {
         return count;
     }
 
-    public String getStats() {
+    public synchronized String getStats() {
         SQLiteDatabase db = getReadableDatabase();
         StringBuilder sb = new StringBuilder();
 

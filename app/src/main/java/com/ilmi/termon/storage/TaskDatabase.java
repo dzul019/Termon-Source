@@ -15,7 +15,7 @@ import java.util.List;
 
 public class TaskDatabase extends SQLiteOpenHelper {
 
-    private static TaskDatabase instance;
+    private static volatile TaskDatabase instance;
     private static final String DB_NAME = "tasks.db";
     private static final int DB_VERSION = 1;
 
@@ -36,7 +36,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
     private static final String COL_MAX_RETRIES = "max_retries";
     private static final String COL_TAGS = "tags";
 
-    public static TaskDatabase getInstance(Context context) {
+    public static synchronized TaskDatabase getInstance(Context context) {
         if (instance == null) {
             instance = new TaskDatabase(context.getApplicationContext());
         }
@@ -45,6 +45,13 @@ public class TaskDatabase extends SQLiteOpenHelper {
 
     private TaskDatabase(Context context) {
         super(context, DB_NAME, null, DB_VERSION);
+        setWriteAheadLoggingEnabled(true);
+    }
+
+    @Override
+    public void onConfigure(SQLiteDatabase db) {
+        super.onConfigure(db);
+        db.enableWriteAheadLogging();
     }
 
     @Override
@@ -79,7 +86,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         onCreate(db);
     }
 
-    public long saveTask(Task task) {
+    public synchronized long saveTask(Task task) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues values = new ContentValues();
         values.put(COL_ID, task.id);
@@ -103,7 +110,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         return result;
     }
 
-    public Task getTask(String id) {
+    public synchronized Task getTask(String id) {
         SQLiteDatabase db = getReadableDatabase();
         try (Cursor cursor = db.query(TABLE_TASKS, null, COL_ID + "=?", new String[]{id}, null, null, null)) {
             if (cursor != null && cursor.moveToFirst()) {
@@ -129,7 +136,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         return getTasksByStatus(Task.Status.FAILED);
     }
 
-    public List<Task> getTasksByStatus(Task.Status status) {
+    public synchronized List<Task> getTasksByStatus(Task.Status status) {
         List<Task> tasks = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
@@ -143,7 +150,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         return tasks;
     }
 
-    public List<Task> getRecentTasks(int limit) {
+    public synchronized List<Task> getRecentTasks(int limit) {
         List<Task> tasks = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
@@ -157,7 +164,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         return tasks;
     }
 
-    public List<Task> searchTasks(String query) {
+    public synchronized List<Task> searchTasks(String query) {
         List<Task> tasks = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
@@ -174,7 +181,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         return tasks;
     }
 
-    public int updateTaskStatus(String id, Task.Status status) {
+    public synchronized int updateTaskStatus(String id, Task.Status status) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues values = new ContentValues();
         values.put(COL_STATUS, status.name());
@@ -192,7 +199,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         return updated;
     }
 
-    public int updateTaskResult(String id, String result) {
+    public synchronized int updateTaskResult(String id, String result) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues values = new ContentValues();
         values.put(COL_RESULT, result);
@@ -200,7 +207,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         return updated;
     }
 
-    public int updateTaskError(String id, String error) {
+    public synchronized int updateTaskError(String id, String error) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues values = new ContentValues();
         values.put(COL_ERROR, error);
@@ -209,28 +216,28 @@ public class TaskDatabase extends SQLiteOpenHelper {
         return updated;
     }
 
-    public int deleteTask(String id) {
+    public synchronized int deleteTask(String id) {
         SQLiteDatabase db = getWritableDatabase();
         int deleted = db.delete(TABLE_TASKS, COL_ID + "=?", new String[]{id});
         Logger.add("[TaskDatabase] Deleted task: " + id);
         return deleted;
     }
 
-    public int deleteCompletedTasks() {
+    public synchronized int deleteCompletedTasks() {
         SQLiteDatabase db = getWritableDatabase();
         int deleted = db.delete(TABLE_TASKS, COL_STATUS + "=?", new String[]{Task.Status.COMPLETED.name()});
         Logger.add("[TaskDatabase] Deleted " + deleted + " completed tasks");
         return deleted;
     }
 
-    public int clearAll() {
+    public synchronized int clearAll() {
         SQLiteDatabase db = getWritableDatabase();
         int deleted = db.delete(TABLE_TASKS, null, null);
         Logger.add("[TaskDatabase] Cleared all tasks");
         return deleted;
     }
 
-    public int getTaskCount() {
+    public synchronized int getTaskCount() {
         SQLiteDatabase db = getReadableDatabase();
         int count = 0;
         try (Cursor cursor = db.rawQuery("SELECT COUNT(*) FROM " + TABLE_TASKS, null)) {
@@ -241,7 +248,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         return count;
     }
 
-    public String getStats() {
+    public synchronized String getStats() {
         SQLiteDatabase db = getReadableDatabase();
         StringBuilder sb = new StringBuilder();
 
@@ -274,7 +281,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         }
     }
 
-    public int importFromJson(String json) {
+    public synchronized int importFromJson(String json) {
         try {
             JSONArray array = new JSONArray(json);
             int imported = 0;

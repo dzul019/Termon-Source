@@ -65,7 +65,9 @@ public class EdgeTtsClient {
 
     private static volatile long clockSkewSec = 0L;
     public static volatile String lastError = "";
+    private final Object playerLock = new Object();
     private MediaPlayer player;
+    private long playGeneration = 0L;
     private volatile boolean cancelled = false;
 
     public interface Callback {
@@ -74,22 +76,43 @@ public class EdgeTtsClient {
         void onFallbackNeeded();
     }
 
-    public void stop() {
-        cancelled = true;
-        if (player != null) {
-            try {
-                if (player.isPlaying()) player.stop();
-                player.release();
-            } catch (Throwable ignored) {}
-            player = null;
+    private static void releasePlayerQuietly(MediaPlayer mp) {
+        if (mp == null) return;
+        try {
+            if (mp.isPlaying()) mp.stop();
+        } catch (Throwable ignored) {}
+        try {
+            mp.reset();
+        } catch (Throwable ignored) {}
+        try {
+            mp.release();
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean isGenerationStale(long gen) {
+        synchronized (playerLock) {
+            return cancelled || playGeneration != gen;
         }
     }
 
+    public void stop() {
+        MediaPlayer old;
+        synchronized (playerLock) {
+            cancelled = true;
+            playGeneration++;
+            old = player;
+            player = null;
+        }
+        releasePlayerQuietly(old);
+    }
+
     public boolean isPlaying() {
-        try {
-            return player != null && player.isPlaying();
-        } catch (Throwable ignored) {
-            return false;
+        synchronized (playerLock) {
+            try {
+                return player != null && player.isPlaying();
+            } catch (Throwable ignored) {
+                return false;
+            }
         }
     }
 
@@ -98,8 +121,16 @@ public class EdgeTtsClient {
     }
 
     public void speakAsync(Context ctx, String text, String voiceName, float rate, float pitch, boolean breathPauses, Callback cb) {
-        stop();
-        cancelled = false;
+        MediaPlayer old;
+        final long myGen;
+        synchronized (playerLock) {
+            playGeneration++;
+            myGen = playGeneration;
+            cancelled = false;
+            old = player;
+            player = null;
+        }
+        releasePlayerQuietly(old);
         if (ctx == null || text == null || text.trim().isEmpty()) {
             if (cb != null) cb.onFallbackNeeded();
             return;
@@ -108,48 +139,77 @@ public class EdgeTtsClient {
         final String voice = VOICE_XIAOXIAO;
         new Thread(() -> {
             File mp3 = null;
+            MediaPlayer mp = null;
+            boolean handedOff = false;
             try {
                 byte[] audio = synthesizeMp3(text, voice, rate, pitch, breathPauses);
-                if (cancelled || audio == null || audio.length < 256) {
-                    if (!cancelled && cb != null) cb.onFallbackNeeded();
+                if (isGenerationStale(myGen) || audio == null || audio.length < 256) {
+                    if (!isGenerationStale(myGen) && cb != null) cb.onFallbackNeeded();
                     return;
                 }
-                mp3 = new File(appCtx.getCacheDir(), "edge_tts_" + System.currentTimeMillis() + ".mp3");
+                mp3 = new File(appCtx.getCacheDir(), "edge_tts_" + System.currentTimeMillis() + "_" + myGen + ".mp3");
                 try (FileOutputStream fos = new FileOutputStream(mp3)) {
                     fos.write(audio);
                 }
-                if (cancelled) {
+                if (isGenerationStale(myGen)) {
                     mp3.delete();
                     return;
                 }
                 final File playFile = mp3;
-                MediaPlayer mp = new MediaPlayer();
+                mp = new MediaPlayer();
                 mp.setDataSource(playFile.getAbsolutePath());
                 mp.setOnCompletionListener(m -> {
-                    try { m.release(); } catch (Throwable ignored) {}
-                    if (player == m) player = null;
+                    boolean active;
+                    synchronized (playerLock) {
+                        active = (player == m);
+                        if (active) player = null;
+                    }
+                    releasePlayerQuietly(m);
                     playFile.delete();
-                    if (cb != null) cb.onCompleted();
+                    if (active && cb != null) cb.onCompleted();
                 });
                 mp.setOnErrorListener((m, what, extra) -> {
-                    try { m.release(); } catch (Throwable ignored) {}
-                    if (player == m) player = null;
+                    boolean active;
+                    synchronized (playerLock) {
+                        active = (player == m);
+                        if (active) player = null;
+                    }
+                    releasePlayerQuietly(m);
                     playFile.delete();
-                    if (cb != null) cb.onFallbackNeeded();
+                    if (active && cb != null) cb.onFallbackNeeded();
                     return true;
                 });
                 mp.prepare();
-                if (cancelled) {
-                    mp.release();
-                    playFile.delete();
-                    return;
+                MediaPlayer previous = null;
+                synchronized (playerLock) {
+                    if (cancelled || playGeneration != myGen) {
+                        releasePlayerQuietly(mp);
+                        mp = null;
+                        playFile.delete();
+                        return;
+                    }
+                    previous = player;
+                    player = mp;
+                    handedOff = true;
+                    mp.start();
                 }
-                player = mp;
-                mp.start();
+                if (previous != null && previous != mp) {
+                    releasePlayerQuietly(previous);
+                }
                 if (cb != null) cb.onStarted();
             } catch (Throwable t) {
+                MediaPlayer toRelease = null;
+                synchronized (playerLock) {
+                    if (mp != null && player == mp) {
+                        player = null;
+                        toRelease = mp;
+                    } else if (mp != null && !handedOff) {
+                        toRelease = mp;
+                    }
+                }
+                releasePlayerQuietly(toRelease);
                 if (mp3 != null) mp3.delete();
-                if (!cancelled && cb != null) cb.onFallbackNeeded();
+                if (!isGenerationStale(myGen) && cb != null) cb.onFallbackNeeded();
             }
         }).start();
     }

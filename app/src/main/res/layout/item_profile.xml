@@ -11,6 +11,7 @@
     app:strokeWidth="0.5dp"
     app:contentPadding="16dp"
     android:clickable="true"
+    android:focusable="true"
     android:foreground="?attr/selectableItemBackground">
 
     <LinearLayout

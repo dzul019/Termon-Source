@@ -51,6 +51,7 @@ public class ProfileAdapter extends RecyclerView.Adapter<ProfileAdapter.Holder> 
                 listener.onProfileChanged(item.name, checked);
             }
         });
+        holder.itemView.setOnClickListener(v -> holder.profileToggle.setChecked(!holder.profileToggle.isChecked()));
     }
 
     @Override

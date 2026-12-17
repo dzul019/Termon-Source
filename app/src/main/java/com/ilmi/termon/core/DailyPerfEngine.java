@@ -13,6 +13,7 @@ import android.media.Ringtone;
 import android.media.RingtoneManager;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Looper;
 import android.os.SystemClock;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -28,6 +29,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class DailyPerfEngine {
     public static final String PREFS = "termon_daily_perf_prefs";
@@ -41,16 +44,30 @@ public class DailyPerfEngine {
     public static final String KEY_RAM_THRESH_PCT = "smart_ram_thresh_pct";
 
     private static final String CH_GUARD = "termon_guard_alerts";
+    private static final long RAM_TRIM_COOLDOWN_MS = 120_000L;
+    private static final ExecutorService BG_EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "termon-daily-perf");
+        t.setDaemon(true);
+        return t;
+    });
     private static volatile long lastChargeAlarmMs = 0L;
     private static volatile boolean chargeAlarmFiredThisCycle = false;
     private static volatile Ringtone activeAlarmRingtone;
-    private static final android.os.Handler ALARM_HANDLER = new android.os.Handler(android.os.Looper.getMainLooper());
+    private static final android.os.Handler ALARM_HANDLER = new android.os.Handler(Looper.getMainLooper());
     private static final Runnable STOP_ALARM_TASK = DailyPerfEngine::stopActiveAlarmRingtone;
     private static volatile long lastThermalCooldownMs = 0L;
     private static volatile String lastAppliedPerAppPkg = "";
     private static volatile int lastAppliedPerAppHz = -1;
     private static volatile long lastAntiFcMs = 0L;
     private static volatile boolean lastScreenInteractive = true;
+
+    private static boolean isRootAvailableSafe() {
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            BG_EXEC.execute(SecurityToolkit::isRootAvailable);
+            return RootHandler.isRooted();
+        }
+        return RootHandler.isRooted() || SecurityToolkit.isRootAvailable();
+    }
 
     public static SharedPreferences prefs(Context ctx) {
         return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -106,7 +123,7 @@ public class DailyPerfEngine {
 
     public static boolean isAppFrozen(Context ctx, String pkg) {
         if (pkg == null) return false;
-        if (!SecurityToolkit.isRootAvailable() && !ShizukuBridge.isReady()) return false;
+        if (!isRootAvailableSafe() && !ShizukuBridge.isReady()) return false;
         return getFrozenApps(ctx).contains(pkg);
     }
 
@@ -121,7 +138,7 @@ public class DailyPerfEngine {
     public static boolean setAppBackgroundFrozen(Context ctx, String pkg, boolean freeze) {
         if (freeze && isProtectedCorePkg(ctx, pkg)) return false;
         if (ctx == null || pkg == null || !pkg.matches("^[a-zA-Z0-9._]+$")) return false;
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootAvailableSafe();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return false;
 
@@ -139,6 +156,13 @@ public class DailyPerfEngine {
                 + "cmd appops set " + pkg + " RUN_IN_BACKGROUND allow 2>/dev/null; "
                 + "cmd appops set " + pkg + " RUN_ANY_IN_BACKGROUND allow 2>/dev/null; "
                 + "cmd appops set " + pkg + " WAKE_LOCK allow 2>/dev/null; true");
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            BG_EXEC.execute(() -> {
+                if (rooted) SecurityToolkit.runRootCmd(cmd);
+                else ShizukuBridge.exec(cmd);
+            });
+            return true;
+        }
         return rooted ? (SecurityToolkit.runRootCmd(cmd) != null) : (ShizukuBridge.exec(cmd) != null);
     }
 
@@ -146,7 +170,7 @@ public class DailyPerfEngine {
         if (ctx == null || fgPkg == null || fgPkg.isEmpty()) return;
         if (GameDetector.isGamePackage(ctx, fgPkg)) return;
         if (fgPkg.equals(lastAppliedPerAppPkg)) return;
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootAvailableSafe();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return;
         int panelMax = ShizukuBridge.getPanelMaxRefreshHz(ctx);
@@ -181,16 +205,31 @@ public class DailyPerfEngine {
             ctx.getSharedPreferences("termon_hz_prefs", Context.MODE_PRIVATE).edit().putInt("refresh_hz", 60).apply();
         }
 
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootAvailableSafe();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (rooted) {
-            try { GovernorEngine.cool(); } catch (Throwable ignored) {}
-            try { GPUManager.cool(); } catch (Throwable ignored) {}
-            SecurityToolkit.runRootCmd("settings put global disable_window_blurs 1 2>/dev/null; sync 2>/dev/null; true");
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                BG_EXEC.execute(() -> {
+                    try { GovernorEngine.cool(); } catch (Throwable ignored) {}
+                    try { GPUManager.cool(); } catch (Throwable ignored) {}
+                    SecurityToolkit.runRootCmd("settings put global disable_window_blurs 1 2>/dev/null; sync 2>/dev/null; true");
+                });
+            } else {
+                try { GovernorEngine.cool(); } catch (Throwable ignored) {}
+                try { GPUManager.cool(); } catch (Throwable ignored) {}
+                SecurityToolkit.runRootCmd("settings put global disable_window_blurs 1 2>/dev/null; sync 2>/dev/null; true");
+            }
             return "Pendinginan Paksa aktif (Mode Hemat + 60Hz + Trim Background)";
         } else if (shz) {
-            ShizukuBridge.applyTurboShizuku(false, "");
-            ShizukuBridge.exec("settings put global disable_window_blurs 1 2>/dev/null; true");
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                BG_EXEC.execute(() -> {
+                    ShizukuBridge.applyTurboShizuku(false, "");
+                    ShizukuBridge.exec("settings put global disable_window_blurs 1 2>/dev/null; true");
+                });
+            } else {
+                ShizukuBridge.applyTurboShizuku(false, "");
+                ShizukuBridge.exec("settings put global disable_window_blurs 1 2>/dev/null; true");
+            }
             return "Pendinginan Paksa aktif via Shizuku (Mode Hemat + 60Hz + Trim Background)";
         }
         return "Mode Hemat diaktifkan (aktifkan Shizuku/Root untuk trim & 60Hz otomatis)";
@@ -310,7 +349,7 @@ public class DailyPerfEngine {
 
     public static String compileDailyApps(Context ctx) {
         if (ctx == null) return "Gagal: context kosong";
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootAvailableSafe();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return "Memerlukan Shizuku atau Root untuk kompilasi aplikasi";
 
@@ -407,10 +446,9 @@ public class DailyPerfEngine {
         return list;
     }
 
-
     public static boolean isAntiFcEnabled(Context ctx) {
         return ctx != null
-            && (SecurityToolkit.isRootAvailable() || ShizukuBridge.isReady())
+            && (isRootAvailableSafe() || ShizukuBridge.isReady())
             && prefs(ctx).getBoolean(KEY_ANTI_FC_ON, true);
     }
 
@@ -420,7 +458,7 @@ public class DailyPerfEngine {
 
     public static boolean isKillOnScreenOffEnabled(Context ctx) {
         return ctx != null
-            && (SecurityToolkit.isRootAvailable() || ShizukuBridge.isReady())
+            && (isRootAvailableSafe() || ShizukuBridge.isReady())
             && prefs(ctx).getBoolean(KEY_KILL_SCREEN_OFF, false);
     }
 
@@ -438,11 +476,13 @@ public class DailyPerfEngine {
 
     public static String runPanicFreezeForFrozenList(Context ctx, String protectFgPkg) {
         if (ctx == null) return "Context tidak tersedia";
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootAvailableSafe();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return "Memerlukan Shizuku atau Root";
         Set<String> frozen = getFrozenApps(ctx);
-        String self = ctx.getPackageName();
+        if (frozen.isEmpty()) {
+            return "Daftar Batasi kosong; tidak ada aplikasi yang dibekukan";
+        }
         StringBuilder sb = new StringBuilder();
         sb.append("device_config put activity_manager_native_boot use_freezer true 2>/dev/null; ");
         int count = 0;
@@ -457,6 +497,9 @@ public class DailyPerfEngine {
             count++;
             if (count >= 25) break;
         }
+        if (count == 0) {
+            return "Daftar Batasi kosong; tidak ada aplikasi yang dibekukan";
+        }
         sb.append("true");
         String cmd = sb.toString();
         if (rooted) {
@@ -467,35 +510,58 @@ public class DailyPerfEngine {
         } else {
             ShizukuBridge.exec(cmd);
         }
-        return count > 0
-            ? ("Panic Freeze selesai: " + count + " app dibekukan + RAM dilegakan")
-            : "RAM background dibersihkan (tandai app di daftar Batasi untuk proteksi lebih ketat)";
+        return "Panic Freeze selesai: " + count + " app dibekukan + RAM dilegakan";
+    }
+
+    private static void runNonDestructiveRamTrim(Context ctx, String protectFgPkg, boolean rooted) {
+        Set<String> frozen = getFrozenApps(ctx);
+        StringBuilder sb = new StringBuilder();
+        sb.append("device_config put activity_manager_native_boot use_freezer true 2>/dev/null; ");
+        int count = 0;
+        for (String pkg : frozen) {
+            if (isProtectedCorePkg(ctx, pkg) || pkg.equals(protectFgPkg)) continue;
+            if (!pkg.matches("^[a-zA-Z0-9._]+$")) continue;
+            sb.append("am set-standby-bucket ").append(pkg).append(" restricted 2>/dev/null; ")
+              .append("am send-trim-memory ").append(pkg).append(" RUNNING_CRITICAL 2>/dev/null; ");
+            count++;
+            if (count >= 12) break;
+        }
+        sb.append("true");
+        String cmd = sb.toString();
+        if (rooted) {
+            SecurityToolkit.runRootCmd(cmd);
+        } else {
+            ShizukuBridge.exec(cmd);
+        }
     }
 
     public static void checkSmartRamAndAntiFc(Context ctx, String fgPkg, boolean screenInteractive) {
         if (ctx == null) return;
-        boolean screenJustLocked = lastScreenInteractive && !screenInteractive;
+        final Context app = ctx.getApplicationContext();
+        final boolean screenJustLocked = lastScreenInteractive && !screenInteractive;
         lastScreenInteractive = screenInteractive;
 
-        boolean rooted = SecurityToolkit.isRootAvailable();
-        boolean shz = !rooted && ShizukuBridge.isReady();
-        if (!rooted && !shz) return;
+        BG_EXEC.execute(() -> {
+            boolean rooted = RootHandler.isRooted() || SecurityToolkit.isRootAvailable();
+            boolean shz = !rooted && ShizukuBridge.isReady();
+            if (!rooted && !shz) return;
 
-        long now = SystemClock.uptimeMillis();
-        if (screenJustLocked && isKillOnScreenOffEnabled(ctx)) {
-            lastAntiFcMs = now;
-            runPanicFreezeForFrozenList(ctx, fgPkg);
-            return;
-        }
+            long now = SystemClock.uptimeMillis();
+            if (screenJustLocked && prefs(app).getBoolean(KEY_KILL_SCREEN_OFF, false)) {
+                lastAntiFcMs = now;
+                runNonDestructiveRamTrim(app, fgPkg, rooted);
+                return;
+            }
 
-        if (!screenInteractive || !isAntiFcEnabled(ctx)) return;
-        if ((now - lastAntiFcMs) < 45_000L) return;
-        long[] ram = AntiFpsDropEngine.readRamInfo(ctx);
-        int ramPct = (int) ram[2];
-        if (ramPct >= getRamThresholdPct(ctx)) {
-            lastAntiFcMs = now;
-            runPanicFreezeForFrozenList(ctx, fgPkg);
-        }
+            if (!screenInteractive || !prefs(app).getBoolean(KEY_ANTI_FC_ON, true)) return;
+            if ((now - lastAntiFcMs) < RAM_TRIM_COOLDOWN_MS) return;
+            long[] ram = AntiFpsDropEngine.readRamInfo(app);
+            int ramPct = (int) ram[2];
+            if (ramPct >= getRamThresholdPct(app)) {
+                lastAntiFcMs = now;
+                runNonDestructiveRamTrim(app, fgPkg, rooted);
+            }
+        });
     }
 
     public static String formatTempSummary(int batTempC) {

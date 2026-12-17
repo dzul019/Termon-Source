@@ -2,21 +2,26 @@ package com.ilmi.termon.core;
 
 import android.content.Context;
 import com.ilmi.termon.Logger;
-import java.io.DataOutputStream;
-import java.io.File;
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 
 public class RootHandler {
+    private static final int MAX_STDOUT_CHARS = 262144;
     private static volatile boolean isRootAvailable = false;
-    private static final java.util.concurrent.ExecutorService ERR_EXEC =
-        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "root-err-drain");
-            t.setDaemon(true);
-            return t;
-        });
-    private static final java.util.concurrent.ScheduledExecutorService WATCHDOG =
-        java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
+    private static final ExecutorService ERR_EXEC = Executors.newCachedThreadPool(r -> {
+        Thread t = new Thread(r, "root-err-drain");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final ScheduledExecutorService WATCHDOG =
+        Executors.newSingleThreadScheduledExecutor(r -> {
             Thread t = new Thread(r, "root-watchdog");
             t.setDaemon(true);
             return t;
@@ -27,7 +32,18 @@ public class RootHandler {
         try {
             proc = Runtime.getRuntime().exec(new String[]{"su", "-c", "id"});
             try { proc.getOutputStream().close(); } catch (Throwable ignored) {}
-            boolean ok = proc.waitFor(4L, java.util.concurrent.TimeUnit.SECONDS) && proc.exitValue() == 0;
+            StringBuilder out = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(proc.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                int lines = 0;
+                while ((line = br.readLine()) != null && lines < 8) {
+                    out.append(line).append('\n');
+                    lines++;
+                }
+            }
+            boolean ok = proc.waitFor(4L, TimeUnit.SECONDS)
+                && proc.exitValue() == 0
+                && out.toString().contains("uid=0");
             isRootAvailable = ok;
             Logger.add("Root available: " + isRootAvailable);
         } catch (Exception e) {
@@ -54,7 +70,7 @@ public class RootHandler {
             return "Root not available";
         }
         Process process = null;
-        java.util.concurrent.ScheduledFuture<?> killer = null;
+        ScheduledFuture<?> killer = null;
         try {
             process = Runtime.getRuntime().exec(new String[]{"su", "-c", command});
             try { process.getOutputStream().close(); } catch (Throwable ignored) {}
@@ -66,20 +82,27 @@ public class RootHandler {
                         pRef.destroyForcibly();
                     }
                 } catch (Throwable ignored) {}
-            }, 6000L, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }, 6000L, TimeUnit.MILLISECONDS);
             ERR_EXEC.execute(() -> {
-                try (BufferedReader err = new BufferedReader(new InputStreamReader(pRef.getErrorStream()))) {
+                try (BufferedReader err = new BufferedReader(new InputStreamReader(pRef.getErrorStream(), StandardCharsets.UTF_8))) {
                     while (err.readLine() != null) {}
                 } catch (Throwable ignored) {}
             });
             try (BufferedReader reader = new BufferedReader(
-                    new InputStreamReader(process.getInputStream()))) {
+                    new InputStreamReader(process.getInputStream(), StandardCharsets.UTF_8))) {
                 StringBuilder output = new StringBuilder();
                 String line;
                 while ((line = reader.readLine()) != null) {
-                    output.append(line).append("\n");
+                    if (output.length() < MAX_STDOUT_CHARS) {
+                        int remaining = MAX_STDOUT_CHARS - output.length();
+                        if (line.length() + 1 <= remaining) {
+                            output.append(line).append('\n');
+                        } else {
+                            output.append(line, 0, Math.max(0, remaining));
+                        }
+                    }
                 }
-                process.waitFor(5L, java.util.concurrent.TimeUnit.SECONDS);
+                process.waitFor(5L, TimeUnit.SECONDS);
                 return output.toString();
             }
         } catch (Exception e) {

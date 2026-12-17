@@ -107,11 +107,34 @@ public final class CodebaseIntelligence {
 
     public static String redactSecrets(String text) {
         if (text == null || text.isEmpty()) return text == null ? "" : text;
-        if (text.length() > 300_000) {
-            String head = text.substring(0, 300_000);
-            return SECRET_PATTERN.matcher(head).replaceAll("[redacted]") + text.substring(300_000);
+        if (text.length() <= 300_000) {
+            return SECRET_PATTERN.matcher(text).replaceAll("[redacted]");
         }
-        return SECRET_PATTERN.matcher(text).replaceAll("[redacted]");
+        int len = text.length();
+        int chunkSize = 250_000;
+        StringBuilder out = new StringBuilder(len);
+        int pos = 0;
+        while (pos < len) {
+            int end = Math.min(len, pos + chunkSize);
+            if (end < len) {
+                int nl = text.lastIndexOf('\n', end);
+                if (nl >= pos + (chunkSize / 2)) {
+                    end = nl + 1;
+                }
+                String slice = text.substring(pos, end);
+                int lastBegin = slice.lastIndexOf("-----BEGIN ");
+                if (lastBegin >= 0 && slice.indexOf("-----END ", lastBegin) < 0) {
+                    int endMarker = text.indexOf("-----END ", end);
+                    if (endMarker >= 0 && endMarker - end <= 16384) {
+                        int endNl = text.indexOf('\n', endMarker);
+                        end = endNl >= 0 ? endNl + 1 : Math.min(len, endMarker + 64);
+                    }
+                }
+            }
+            out.append(SECRET_PATTERN.matcher(text.substring(pos, end)).replaceAll("[redacted]"));
+            pos = end;
+        }
+        return out.toString();
     }
 
     public static boolean isSensitivePath(String pathOrName) {

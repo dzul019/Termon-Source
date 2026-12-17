@@ -15,7 +15,7 @@ public class SmsManager {
     private static SmsManager instance;
     private Context appContext;
 
-    public static SmsManager getInstance() {
+    public static synchronized SmsManager getInstance() {
         if (instance == null) {
             instance = new SmsManager();
         }
@@ -23,7 +23,9 @@ public class SmsManager {
     }
 
     public void init(Context context) {
-        this.appContext = context.getApplicationContext();
+        if (context != null) {
+            this.appContext = context.getApplicationContext();
+        }
     }
 
     public boolean sendSms(String phoneNumber, String message) {
@@ -33,6 +35,9 @@ public class SmsManager {
             smsManager.sendMultipartTextMessage(phoneNumber, null, parts, null, null);
             Logger.add("[SmsManager] SMS sent to " + phoneNumber);
             return true;
+        } catch (SecurityException se) {
+            Logger.add("[SmsManager] Permission denied: " + se.getMessage());
+            return false;
         } catch (Exception e) {
             Logger.add("[SmsManager] Send error: " + e.getMessage());
             return false;
@@ -41,66 +46,84 @@ public class SmsManager {
 
     public List<SmsInfo> getRecentSms(int limit) {
         List<SmsInfo> messages = new ArrayList<>();
+        if (appContext == null || limit <= 0) return messages;
         Uri uri = Uri.parse("content://sms/inbox");
         String sortOrder = "date DESC";
 
-        Cursor cursor = appContext.getContentResolver().query(uri, null, null, null, sortOrder);
-        if (cursor == null) return messages;
-
-        int count = 0;
-        while (cursor.moveToNext() && count < limit) {
-            messages.add(new SmsInfo(
-                cursor.getString(cursor.getColumnIndexOrThrow("address")),
-                cursor.getString(cursor.getColumnIndexOrThrow("body")),
-                cursor.getLong(cursor.getColumnIndexOrThrow("date")),
-                cursor.getInt(cursor.getColumnIndexOrThrow("read")) == 1
-            ));
-            count++;
+        try (Cursor cursor = appContext.getContentResolver().query(uri, null, null, null, sortOrder)) {
+            if (cursor == null) return messages;
+            int count = 0;
+            while (cursor.moveToNext() && count < limit) {
+                messages.add(new SmsInfo(
+                    cursor.getString(cursor.getColumnIndexOrThrow("address")),
+                    cursor.getString(cursor.getColumnIndexOrThrow("body")),
+                    cursor.getLong(cursor.getColumnIndexOrThrow("date")),
+                    cursor.getInt(cursor.getColumnIndexOrThrow("read")) == 1
+                ));
+                count++;
+            }
+        } catch (SecurityException se) {
+            Logger.add("[SmsManager] Read SMS permission denied: " + se.getMessage());
+        } catch (Exception e) {
+            Logger.add("[SmsManager] Read SMS error: " + e.getMessage());
         }
-        cursor.close();
         return messages;
     }
 
     public List<SmsInfo> getSmsFromNumber(String phoneNumber, int limit) {
         List<SmsInfo> messages = new ArrayList<>();
+        if (appContext == null || phoneNumber == null || limit <= 0) return messages;
         Uri uri = Uri.parse("content://sms/");
         String selection = "address = ?";
         String[] selectionArgs = new String[]{phoneNumber};
         String sortOrder = "date DESC";
 
-        Cursor cursor = appContext.getContentResolver().query(uri, null, selection, selectionArgs, sortOrder);
-        if (cursor == null) return messages;
-
-        int count = 0;
-        while (cursor.moveToNext() && count < limit) {
-            messages.add(new SmsInfo(
-                cursor.getString(cursor.getColumnIndexOrThrow("address")),
-                cursor.getString(cursor.getColumnIndexOrThrow("body")),
-                cursor.getLong(cursor.getColumnIndexOrThrow("date")),
-                cursor.getInt(cursor.getColumnIndexOrThrow("read")) == 1
-            ));
-            count++;
+        try (Cursor cursor = appContext.getContentResolver().query(uri, null, selection, selectionArgs, sortOrder)) {
+            if (cursor == null) return messages;
+            int count = 0;
+            while (cursor.moveToNext() && count < limit) {
+                messages.add(new SmsInfo(
+                    cursor.getString(cursor.getColumnIndexOrThrow("address")),
+                    cursor.getString(cursor.getColumnIndexOrThrow("body")),
+                    cursor.getLong(cursor.getColumnIndexOrThrow("date")),
+                    cursor.getInt(cursor.getColumnIndexOrThrow("read")) == 1
+                ));
+                count++;
+            }
+        } catch (SecurityException se) {
+            Logger.add("[SmsManager] Query SMS permission denied: " + se.getMessage());
+        } catch (Exception e) {
+            Logger.add("[SmsManager] Query SMS error: " + e.getMessage());
         }
-        cursor.close();
         return messages;
     }
 
     public int getUnreadCount() {
+        if (appContext == null) return 0;
         Uri uri = Uri.parse("content://sms/inbox");
         String selection = "read = 0";
-        Cursor cursor = appContext.getContentResolver().query(uri, null, selection, null, null);
-        int count = cursor != null ? cursor.getCount() : 0;
-        if (cursor != null) cursor.close();
-        return count;
+        try (Cursor cursor = appContext.getContentResolver().query(uri, null, selection, null, null)) {
+            return cursor != null ? cursor.getCount() : 0;
+        } catch (SecurityException se) {
+            Logger.add("[SmsManager] Unread count permission denied: " + se.getMessage());
+            return 0;
+        } catch (Exception e) {
+            Logger.add("[SmsManager] Unread count error: " + e.getMessage());
+            return 0;
+        }
     }
 
     public boolean markAsRead(String threadId) {
+        if (appContext == null || threadId == null) return false;
         try {
             Uri uri = Uri.parse("content://sms/inbox");
             android.content.ContentValues values = new android.content.ContentValues();
             values.put("read", 1);
             appContext.getContentResolver().update(uri, values, "thread_id = ?", new String[]{threadId});
             return true;
+        } catch (SecurityException se) {
+            Logger.add("[SmsManager] Mark read permission denied: " + se.getMessage());
+            return false;
         } catch (Exception e) {
             Logger.add("[SmsManager] Mark read error: " + e.getMessage());
             return false;
@@ -108,11 +131,15 @@ public class SmsManager {
     }
 
     public boolean deleteSms(String threadId) {
+        if (appContext == null || threadId == null) return false;
         try {
             Uri uri = Uri.parse("content://sms/");
             appContext.getContentResolver().delete(uri, "thread_id = ?", new String[]{threadId});
             Logger.add("[SmsManager] Deleted thread: " + threadId);
             return true;
+        } catch (SecurityException se) {
+            Logger.add("[SmsManager] Delete permission denied: " + se.getMessage());
+            return false;
         } catch (Exception e) {
             Logger.add("[SmsManager] Delete error: " + e.getMessage());
             return false;

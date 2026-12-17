@@ -384,9 +384,7 @@ public final class SkillSecurityScanner {
                     "Dekode Base64 yang berpotensi menyembunyikan instruksi berbahaya"));
             } else {
                 Matcher bm = B64_TOKEN.matcher(line);
-                int checked = 0;
-                while (bm.find() && checked < 4) {
-                    checked++;
+                while (bm.find()) {
                     String tok = bm.group();
                     if (tok.length() <= 512) {
                         String decoded = decodeBase64Safe(tok);
@@ -400,14 +398,52 @@ public final class SkillSecurityScanner {
                 }
             }
 
-            if (!line.contains("http://") && !line.contains("https://") && !line.contains("data:image/")) {
+            if (!line.contains("data:image/")) {
                 Matcher lm = LONG_TOKEN.matcher(line);
-                if (lm.find()) {
+                while (lm.find()) {
                     String tok = lm.group();
                     if (shannonEntropy(tok) > 5.5d) {
                         addFinding(findings, seenKeys, new Finding(
                             "OB-001", "OB", Severity.WARNING, lineNo,
                             "String berentropi tinggi yang mengindikasikan payload tersamar"));
+                        break;
+                    }
+                }
+            }
+        }
+
+        String normalizedSpace = safeContent.replaceAll("\\r?\\n+", " ").replaceAll("[ \\t]+", " ");
+        String normalizedJoined = safeContent.replaceAll("\\r?\\n+", "");
+        Set<String> existingRuleIds = new HashSet<>();
+        for (Finding f : findings) existingRuleIds.add(f.ruleId);
+
+        for (Rule r : LINE_RULES) {
+            if (existingRuleIds.contains(r.id)) continue;
+            if (r.pattern.matcher(normalizedSpace).find()) {
+                if ("SC-002".equals(r.id) && PLACEHOLDER_SECRET.matcher(normalizedSpace).find()) {
+                    continue;
+                }
+                addFinding(findings, seenKeys, new Finding(r.id, r.cat, r.sev, 0, r.summary));
+                existingRuleIds.add(r.id);
+            }
+        }
+        if (!existingRuleIds.contains("PI-006")) {
+            if (B64_DECODE_CALL.matcher(normalizedSpace).find()) {
+                addFinding(findings, seenKeys, new Finding(
+                    "PI-006", "PI", Severity.CRITICAL, 0,
+                    "Dekode Base64 yang berpotensi menyembunyikan instruksi berbahaya"));
+            } else {
+                Matcher bm = B64_TOKEN.matcher(normalizedJoined);
+                while (bm.find()) {
+                    String tok = bm.group();
+                    if (tok.length() <= 512) {
+                        String decoded = decodeBase64Safe(tok);
+                        if (decoded != null && B64_DANGER.matcher(decoded).find()) {
+                            addFinding(findings, seenKeys, new Finding(
+                                "PI-006", "PI", Severity.CRITICAL, 0,
+                                "Payload Base64 terdekode berisi pola injeksi atau perintah berbahaya"));
+                            break;
+                        }
                     }
                 }
             }
@@ -465,7 +501,7 @@ public final class SkillSecurityScanner {
                     || (i + 1 < n && isAsciiLetter(s.charAt(i + 1)));
                 if (nearAscii) {
                     count++;
-                    if (count >= 2) return true;
+                    if (count >= 1) return true;
                 }
             }
         }

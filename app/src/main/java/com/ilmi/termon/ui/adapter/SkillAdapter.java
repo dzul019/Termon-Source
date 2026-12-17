@@ -8,7 +8,6 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 import com.ilmi.termon.R;
 import com.ilmi.termon.model.Skill;
-
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -44,12 +43,12 @@ public class SkillAdapter extends RecyclerView.Adapter<SkillAdapter.SkillViewHol
     @Override
     public void onBindViewHolder(@NonNull SkillViewHolder holder, int position) {
         Skill skill = skills.get(position);
-        holder.txtName.setText(skill.name);
-        holder.txtDesc.setText(skill.description);
-        holder.txtCategory.setText(skill.category.name());
+        holder.txtName.setText(skill.name != null ? skill.name : "");
+        holder.txtDesc.setText(skill.description != null ? skill.description : "");
+        holder.txtCategory.setText(skill.category != null ? skill.category.name() : "UMUM");
         holder.txtLevel.setText("Lv." + skill.level);
 
-        String icon = CATEGORY_ICONS.getOrDefault(skill.category, "RUN");
+        String icon = skill.category != null ? CATEGORY_ICONS.getOrDefault(skill.category, "RUN") : "RUN";
         holder.txtIcon.setText(icon);
     }
 

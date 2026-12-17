@@ -70,22 +70,26 @@ public class GamingTile extends TileService {
         boolean current = isSidebarEnabledNow();
         boolean next = !current;
         sp.edit().putBoolean("sidebar_enabled", next).apply();
-        FloatingMonitorService.sidebarRunning = next;
-        FloatingMonitorService.sSidebarActive = next;
 
         Intent svc = new Intent(this, FloatingMonitorService.class);
         svc.putExtra(FloatingMonitorService.EXTRA_SHOW_SIDEBAR, next);
         svc.putExtra(FloatingMonitorService.EXTRA_SHOW_HUD, ProfileState.isMonitorOverlayEnabled(this));
         boolean started = false;
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(svc);
-            } else {
-                startService(svc);
-            }
+        if (!next && !FloatingMonitorService.isServiceAlive()) {
             started = true;
-        } catch (Throwable ignored) {
-            started = false;
+        } else {
+            try {
+                if (FloatingMonitorService.isServiceAlive()) {
+                    startService(svc);
+                } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(svc);
+                } else {
+                    startService(svc);
+                }
+                started = true;
+            } catch (Throwable ignored) {
+                started = false;
+            }
         }
 
         if (!started && next) {
@@ -112,10 +116,18 @@ public class GamingTile extends TileService {
                 } else {
                     startActivityAndCollapse(act);
                 }
-            } catch (Throwable ignored) {}
+                started = true;
+            } catch (Throwable ignored) {
+                started = false;
+            }
         }
 
-        applyTileVisual(next);
+        if (!started) {
+            sp.edit().putBoolean("sidebar_enabled", current).apply();
+            applyTileVisual(current);
+        } else {
+            applyTileVisual(next);
+        }
         ProfileState.syncAllSurfacesExcept(this, GamingTile.class);
     }
 }

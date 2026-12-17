@@ -10,6 +10,7 @@ import com.ilmi.termon.R;
 import com.ilmi.termon.model.Memory;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class MemoryAdapter extends RecyclerView.Adapter<MemoryAdapter.MemoryViewHolder> {
 
@@ -48,10 +49,10 @@ public class MemoryAdapter extends RecyclerView.Adapter<MemoryAdapter.MemoryView
     @Override
     public void onBindViewHolder(@NonNull MemoryViewHolder holder, int position) {
         Memory memory = memories.get(position);
-        holder.txtType.setText(memory.type != null ? memory.type.name() : "MEMORY");
+        holder.txtType.setText(memory.type != null ? memory.type.name() : "MEMORI");
         holder.txtContent.setText(memory.content != null ? memory.content : "");
-        holder.txtImportance.setText("Importance: " + String.format("%.2f", memory.importance));
-        holder.txtAccess.setText("Accessed: " + memory.accessCount + " times");
+        holder.txtImportance.setText("Prioritas: " + String.format(Locale.US, "%.2f", memory.importance));
+        holder.txtAccess.setText("Diakses: " + memory.accessCount + " kali");
 
         long elapsed = System.currentTimeMillis() - memory.timestamp;
         holder.txtTime.setText(formatTime(elapsed));
@@ -75,15 +76,15 @@ public class MemoryAdapter extends RecyclerView.Adapter<MemoryAdapter.MemoryView
     }
 
     private String formatTime(long ms) {
-        long seconds = ms / 1000;
-        long minutes = seconds / 60;
-        long hours = minutes / 60;
-        long days = hours / 24;
+        long seconds = Math.max(0L, ms / 1000L);
+        long minutes = seconds / 60L;
+        long hours = minutes / 60L;
+        long days = hours / 24L;
 
-        if (days > 0) return days + "d ago";
-        if (hours > 0) return hours + "h ago";
-        if (minutes > 0) return minutes + "m ago";
-        return "Just now";
+        if (days > 0) return days + " hari lalu";
+        if (hours > 0) return hours + " jam lalu";
+        if (minutes > 0) return minutes + " mnt lalu";
+        return "Baru saja";
     }
 
     static class MemoryViewHolder extends RecyclerView.ViewHolder {

@@ -2,10 +2,10 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/onboardingRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
-    android:fitsSystemWindows="true"
     android:orientation="vertical"
     android:paddingHorizontal="20dp"
     android:paddingTop="16dp"
@@ -37,7 +37,8 @@
         <TextView
             android:id="@+id/btnSkip"
             android:layout_width="wrap_content"
-            android:layout_height="44dp"
+            android:minWidth="48dp"
+            android:layout_height="48dp"
             android:gravity="center"
             android:paddingHorizontal="12dp"
             android:text="Lewati"
@@ -60,34 +61,11 @@
         android:orientation="horizontal"
         android:layout_marginBottom="16dp">
 
-        <LinearLayout
+        <FrameLayout
             android:id="@+id/dotsContainer"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:gravity="center_vertical"
-            android:orientation="horizontal">
-
-            <View
-                android:id="@+id/dot1"
-                android:layout_width="24dp"
-                android:layout_height="8dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/active_pill_bg"/>
-
-            <View
-                android:id="@+id/dot2"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
-                android:layout_marginEnd="6dp"
-                android:background="@drawable/badge_bg"/>
-
-            <View
-                android:id="@+id/dot3"
-                android:layout_width="8dp"
-                android:layout_height="8dp"
-                android:background="@drawable/badge_bg"/>
-        </LinearLayout>
+            android:layout_weight="1"/>
 
         <TextView
             android:id="@+id/pageIndicator"

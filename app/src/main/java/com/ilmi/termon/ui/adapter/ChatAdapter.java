@@ -21,6 +21,7 @@ import android.view.Gravity;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.HorizontalScrollView;
 import android.widget.ImageButton;
@@ -83,6 +84,12 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
     private static final Pattern BOLD_PATTERN = Pattern.compile("\\*\\*(.+?)\\*\\*");
     private static final Pattern ITALIC_PATTERN = Pattern.compile("(?<!\\*)\\*([^*\\n]+)\\*(?!\\*)");
     private static final Pattern CODE_PATTERN = Pattern.compile("`([^`]+)`");
+    private static final Interpolator EASE_OUT = new PathInterpolator(0.22f, 1.00f, 0.36f, 1.00f);
+    private static final Pattern CODE_KW_PATTERN = Pattern.compile("\\b(public|private|protected|static|final|class|interface|extends|implements|return|void|new|if|else|for|while|switch|case|break|continue|try|catch|finally|throw|import|package|def|async|await|const|let|var|function|true|false|null|None|True|False|val|fun|object)\\b");
+    private static final Pattern CODE_TYPE_PATTERN = Pattern.compile("\\b(String|Integer|Boolean|Float|Double|List|Map|Set|View|Context|Intent|Bundle|JSONObject|JSONArray|int|long|float|double|boolean|char|byte)\\b");
+    private static final Pattern CODE_STR_COMMENT_PATTERN = Pattern.compile("\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'|(?:\\u002f\\u002f[^\\n]*)|(?:\\u002f\\*[\\s\\S]*?\\*\\u002f)|(?:#[^\\n]*)");
+    private static final Pattern CODE_NUM_PATTERN = Pattern.compile("\\b\\d+(\\.\\d+)?[fFlL]?\\b");
+    private static final Pattern CODE_ANN_PATTERN = Pattern.compile("@[A-Za-z_][A-Za-z0-9_]*");
 
     private boolean typingVisible = false;
     private boolean liveExpanded = false;
@@ -122,8 +129,8 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
     public static class ChatMessage {
         public String text;
         public final boolean isUser;
-        public final String trace;
-        public final String fileOut;
+        public String trace;
+        public String fileOut;
         public String metrics;
         public boolean streaming;
         public transient String cachedSource;
@@ -158,8 +165,12 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
         if (payloads != null && payloads.contains("stream") && position >= 0 && position < messages.size()) {
             ChatMessage msg = messages.get(position);
             if (!msg.isUser && holder.aiText != null) {
-                holder.aiText.setVisibility(View.VISIBLE);
-                holder.aiText.setText(msg.text != null ? msg.text : "");
+                Context ctx = holder.itemView.getContext();
+                String cleaned = InteractiveCardRenderer.stripBlocks(stripMarkdownImages(msg.text));
+                String withCursor = (msg.streaming && !cleaned.isEmpty()) ? (cleaned + " ▍") : cleaned;
+                if (holder.aiCodeContainer != null) holder.aiCodeContainer.setVisibility(View.GONE);
+                holder.aiText.setVisibility(withCursor.isEmpty() ? View.GONE : View.VISIBLE);
+                holder.aiText.setText(formatMarkdown(ctx, withCursor));
                 return;
             }
         }
@@ -169,6 +180,11 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
     @Override
     public void onBindViewHolder(@NonNull Holder holder, int position) {
         Context ctx = holder.itemView.getContext();
+        holder.itemView.animate().cancel();
+        holder.itemView.setAlpha(1f);
+        holder.itemView.setScaleX(1f);
+        holder.itemView.setScaleY(1f);
+        holder.itemView.setTranslationY(0f);
         if (getItemViewType(position) == TYPE_TYPING) {
             if (holder.userRow != null) holder.userRow.setVisibility(View.GONE);
             holder.chatText.setVisibility(View.GONE);
@@ -237,6 +253,13 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
         }
 
         if (holder.typingLogoAnim != null) holder.typingLogoAnim.stopLoop();
+        if (holder.typingLabel != null) {
+            if (holder.typingLabel.getTag() instanceof android.animation.ObjectAnimator) {
+                ((android.animation.ObjectAnimator) holder.typingLabel.getTag()).cancel();
+                holder.typingLabel.setTag(null);
+            }
+            holder.typingLabel.setAlpha(1f);
+        }
         holder.typingIndicator.setVisibility(View.GONE);
         ChatMessage msg = messages.get(position);
 
@@ -256,7 +279,7 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                         .scaleY(1f)
                         .translationY(0f)
                         .setDuration(200L)
-                        .setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                        .setInterpolator(EASE_OUT)
                         .start();
                 }
             }
@@ -266,13 +289,13 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
             } else {
                 holder.chatText.setVisibility(View.VISIBLE);
                 holder.chatText.setText(cleanUserText);
-                final int msgPos = position;
                 holder.chatText.setOnLongClickListener(v -> {
                     if (userEditListener != null) {
                         String[] opts = {"Edit & Kirim Ulang", "Salin Pesan"};
                         com.ilmi.termon.ui.BottomSheetHelper.showOptions(ctx, "Pesan Kamu", "", opts, -1, idx -> {
                             if (idx == 0) {
-                                userEditListener.onEditUserMessage(msgPos, cleanUserText);
+                                int curPos = holder.getBindingAdapterPosition();
+                                if (curPos >= 0) userEditListener.onEditUserMessage(curPos, cleanUserText);
                             } else {
                                 copyText(ctx, cleanUserText, "Pesan disalin");
                             }
@@ -287,7 +310,8 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                 }
                 if (holder.btnUserEdit != null) {
                     holder.btnUserEdit.setOnClickListener(v -> {
-                        if (userEditListener != null) userEditListener.onEditUserMessage(holder.getBindingAdapterPosition(), cleanUserText);
+                        int p = holder.getBindingAdapterPosition();
+                        if (p >= 0 && userEditListener != null) userEditListener.onEditUserMessage(p, cleanUserText);
                     });
                 }
                 if (holder.btnUserDelete != null) {
@@ -315,7 +339,7 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                         .scaleY(1f)
                         .translationY(0f)
                         .setDuration(220L)
-                        .setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                        .setInterpolator(EASE_OUT)
                         .start();
                 }
             }
@@ -383,20 +407,17 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                         java.io.File sbDir = new java.io.File(ctx.getFilesDir(), "ai_sandbox");
                         java.io.File imgF = new java.io.File(sbDir, msg.fileOut);
                         if (isInsideDir(sbDir, imgF) && imgF.exists()) {
-                            android.graphics.Bitmap bmp = decodeSampledBitmap(imgF.getAbsolutePath(), 640, 640);
-                            if (bmp != null) {
-                                holder.aiCodeContainer.setVisibility(View.VISIBLE);
-                                ImageView iv = new ImageView(ctx);
-                                iv.setImageBitmap(bmp);
-                                iv.setAdjustViewBounds(true);
-                                iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
-                                float d = ctx.getResources().getDisplayMetrics().density;
-                                LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-                                ilp.topMargin = Math.round(6 * d);
-                                ilp.bottomMargin = Math.round(6 * d);
-                                iv.setLayoutParams(ilp);
-                                holder.aiCodeContainer.addView(iv);
-                            }
+                            holder.aiCodeContainer.setVisibility(View.VISIBLE);
+                            ImageView iv = new ImageView(ctx);
+                            iv.setAdjustViewBounds(true);
+                            iv.setScaleType(ImageView.ScaleType.FIT_CENTER);
+                            float d = ctx.getResources().getDisplayMetrics().density;
+                            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+                            ilp.topMargin = Math.round(6 * d);
+                            ilp.bottomMargin = Math.round(6 * d);
+                            iv.setLayoutParams(ilp);
+                            holder.aiCodeContainer.addView(iv);
+                            loadSampledBitmapAsync(iv, imgF.getAbsolutePath(), 640, 640, null);
                         }
                     }
                     holder.aiFileName.setText(msg.fileOut);
@@ -423,7 +444,8 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                 holder.btnSpeakAi.setImageResource(isSpeaking ? R.drawable.ic_ai_stop_speak : R.drawable.ic_ai_speak);
                 holder.btnSpeakAi.setColorFilter(ContextCompat.getColor(ctx, isSpeaking ? R.color.text : R.color.text_secondary));
                 holder.btnSpeakAi.setOnClickListener(v -> {
-                    if (actionListener != null) actionListener.onSpeak(holder.getBindingAdapterPosition(), msg.text);
+                    int p = holder.getBindingAdapterPosition();
+                    if (p >= 0 && actionListener != null) actionListener.onSpeak(p, msg.text);
                 });
                 holder.btnSpeakAi.setOnLongClickListener(v -> {
                     if (actionListener != null) actionListener.onOpenVoicePicker();
@@ -729,7 +751,7 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
         TextView tv = new TextView(ctx);
         tv.setTextColor(ContextCompat.getColor(ctx, R.color.text));
         tv.setLinkTextColor(ContextCompat.getColor(ctx, R.color.blue));
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
+        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         tv.setLineSpacing(0f, 1.32f);
         tv.setTextIsSelectable(true);
         tv.setText(formatMarkdown(ctx, text));
@@ -793,7 +815,7 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                 TextView tv = new TextView(ctx);
                 tv.setText(formatMarkdown(ctx, cell));
                 tv.setTextColor(isHeader ? textCol : secCol);
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, isHeader ? 12.5f : 12.5f);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
                 tv.setTypeface(null, isHeader ? Typeface.BOLD : Typeface.NORMAL);
                 tv.setPadding(Math.round(12 * d), Math.round(8 * d), Math.round(12 * d), Math.round(8 * d));
                 tv.setMaxWidth(Math.round(220 * d));
@@ -1006,18 +1028,18 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
         for (int i = 0; i < lines.length; i++) {
             String ln = lines[i];
             int lineStart = sb.length();
-            boolean isHeading = false;
+            int headingLevel = 0;
             boolean isQuote = false;
             boolean isBulletLine = false;
             if (ln.startsWith("### ")) {
                 ln = ln.substring(4);
-                isHeading = true;
+                headingLevel = 3;
             } else if (ln.startsWith("## ")) {
                 ln = ln.substring(3);
-                isHeading = true;
+                headingLevel = 2;
             } else if (ln.startsWith("# ")) {
                 ln = ln.substring(2);
-                isHeading = true;
+                headingLevel = 1;
             } else if (ln.startsWith("> ")) {
                 ln = "│ " + ln.substring(2);
                 isQuote = true;
@@ -1027,9 +1049,10 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
             }
             sb.append(ln);
             int lineEnd = sb.length();
-            if (isHeading && lineEnd > lineStart) {
+            if (headingLevel > 0 && lineEnd > lineStart) {
+                float hScale = headingLevel == 1 ? 1.22f : (headingLevel == 2 ? 1.12f : 1.05f);
                 sb.setSpan(new StyleSpan(Typeface.BOLD), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-                sb.setSpan(new RelativeSizeSpan(1.07f), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                sb.setSpan(new RelativeSizeSpan(hScale), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (isQuote && lineEnd > lineStart) {
                 sb.setSpan(new StyleSpan(Typeface.ITALIC), lineStart, lineEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (isBulletLine && lineEnd > lineStart) {
@@ -1051,20 +1074,7 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
             String displayLabel = label + " ↗";
             sb.replace(start, end, displayLabel);
             final int linkColor = ContextCompat.getColor(ctx, R.color.blue);
-            sb.setSpan(new ClickableSpan() {
-                @Override
-                public void onClick(@NonNull View widget) {
-                    try {
-                        ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-                    } catch (Exception ignored) {}
-                }
-                @Override
-                public void updateDrawState(@NonNull android.text.TextPaint ds) {
-                    ds.setColor(linkColor);
-                    ds.setUnderlineText(false);
-                    ds.setFakeBoldText(true);
-                }
-            }, start, start + displayLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new SafeLinkSpan(url, linkColor), start, start + displayLabel.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             offset += (rawLen - displayLabel.length());
         }
 
@@ -1086,20 +1096,7 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
             int rawLen = end - start;
             sb.replace(start, end, disp);
             final int linkColor = ContextCompat.getColor(ctx, R.color.blue);
-            sb.setSpan(new ClickableSpan() {
-                @Override
-                public void onClick(@NonNull View widget) {
-                    try {
-                        ctx.startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)));
-                    } catch (Exception ignored) {}
-                }
-                @Override
-                public void updateDrawState(@NonNull android.text.TextPaint ds) {
-                    ds.setColor(linkColor);
-                    ds.setUnderlineText(false);
-                    ds.setFakeBoldText(true);
-                }
-            }, start, start + disp.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            sb.setSpan(new SafeLinkSpan(targetUrl, linkColor), start, start + disp.length(), Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             offset += (rawLen - disp.length());
         }
 
@@ -1195,6 +1192,21 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
         }
     }
 
+    public void finalizeStreamedMessage(int index, String text, String trace, String fileOut, String metrics) {
+        if (index >= 0 && index < messages.size()) {
+            ChatMessage m = messages.get(index);
+            m.text = text != null ? text : "";
+            m.trace = trace != null ? trace : "";
+            m.fileOut = fileOut != null ? fileOut : "";
+            m.metrics = metrics != null ? metrics : "";
+            m.streaming = false;
+            m.cachedSource = null;
+            m.cachedSegments = null;
+            m.cachedPlainMarkdown = null;
+            notifyItemChanged(index);
+        }
+    }
+
     public void removeMessageAt(int index) {
         if (index >= 0 && index < messages.size()) {
             messages.remove(index);
@@ -1211,14 +1223,30 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
         int kwColor = isLight ? 0xFF1D4ED8 : 0xFF60A5FA;
         int tyColor = isLight ? 0xFF0E7490 : 0xFF22D3EE;
         int strColor = isLight ? 0xFF047857 : 0xFF34D399;
+        int commentColor = isLight ? 0xFF64748B : 0xFF94A3B8;
         int numColor = isLight ? 0xFFB45309 : 0xFFFBBF24;
         int annColor = isLight ? 0xFF7E22CE : 0xFFC084FC;
         android.text.SpannableStringBuilder sb = new android.text.SpannableStringBuilder(code);
-        applyCodeSpan(sb, Pattern.compile("\\b(public|private|protected|static|final|class|interface|extends|implements|return|void|new|if|else|for|while|switch|case|break|continue|try|catch|finally|throw|import|package|def|async|await|const|let|var|function|true|false|null|None|True|False|val|fun|object)\\b"), kwColor);
-        applyCodeSpan(sb, Pattern.compile("\\b(String|Integer|Boolean|Float|Double|List|Map|Set|View|Context|Intent|Bundle|JSONObject|JSONArray|int|long|float|double|boolean|char|byte)\\b"), tyColor);
-        applyCodeSpan(sb, Pattern.compile("\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'"), strColor);
-        applyCodeSpan(sb, Pattern.compile("\\b\\d+(\\.\\d+)?[fFlL]?\\b"), numColor);
-        applyCodeSpan(sb, Pattern.compile("@[A-Za-z_][A-Za-z0-9_]*"), annColor);
+        applyCodeSpan(sb, CODE_KW_PATTERN, kwColor);
+        applyCodeSpan(sb, CODE_TYPE_PATTERN, tyColor);
+        applyCodeSpan(sb, CODE_NUM_PATTERN, numColor);
+        applyCodeSpan(sb, CODE_ANN_PATTERN, annColor);
+        Matcher sc = CODE_STR_COMMENT_PATTERN.matcher(sb);
+        while (sc.find()) {
+            int s = sc.start();
+            int e = sc.end();
+            android.text.style.ForegroundColorSpan[] existing = sb.getSpans(s, e, android.text.style.ForegroundColorSpan.class);
+            for (android.text.style.ForegroundColorSpan sp : existing) {
+                int spStart = sb.getSpanStart(sp);
+                int spEnd = sb.getSpanEnd(sp);
+                if (spStart >= s && spEnd <= e) {
+                    sb.removeSpan(sp);
+                }
+            }
+            char first = sb.charAt(s);
+            int color = (first == '"' || first == '\'') ? strColor : commentColor;
+            sb.setSpan(new android.text.style.ForegroundColorSpan(color), s, e, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        }
         return sb;
     }
 
@@ -1337,15 +1365,15 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
             vcol.setOrientation(LinearLayout.VERTICAL);
             TextView tvVnTitle = new TextView(ctx);
             tvVnTitle.setText(isPlaying ? "Memutar pesan suara..." : "Pesan Suara");
-            tvVnTitle.setTextColor(ContextCompat.getColor(ctx, R.color.bg));
+            tvVnTitle.setTextColor(ContextCompat.getColor(ctx, R.color.text));
             tvVnTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
             tvVnTitle.setTypeface(null, Typeface.BOLD);
             vcol.addView(tvVnTitle);
 
             TextView tvVnDur = new TextView(ctx);
             tvVnDur.setText(vdur + " · VN");
-            tvVnDur.setTextColor(ContextCompat.getColor(ctx, R.color.bg));
-            tvVnDur.setAlpha(0.75f);
+            tvVnDur.setTextColor(ContextCompat.getColor(ctx, R.color.text));
+            tvVnDur.setAlpha(0.72f);
             tvVnDur.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             vcol.addView(tvVnDur);
             vcard.addView(vcol);
@@ -1409,25 +1437,22 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                     if (thumbTerm == null) thumbTerm = new com.ilmi.termon.agent.AISandboxTerminal(ctx);
                     java.io.File imgF = thumbTerm.findSessionFile(fname);
                     if (imgF != null && imgF.exists()) {
-                        android.graphics.Bitmap bmp = decodeSampledBitmap(imgF.getAbsolutePath(), 540, 540);
-                        if (bmp != null) {
-                            android.widget.ImageView photoIv = new android.widget.ImageView(ctx);
-                            photoIv.setImageBitmap(bmp);
-                            photoIv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
-                            photoIv.setAdjustViewBounds(true);
-                            android.graphics.drawable.GradientDrawable pbg = new android.graphics.drawable.GradientDrawable();
-                            pbg.setCornerRadius(14f * d);
-                            photoIv.setBackground(pbg);
-                            photoIv.setClipToOutline(true);
-                            LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
-                                Math.round(210 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
-                            plp.gravity = android.view.Gravity.END;
-                            if (i < files.size() - 1) plp.bottomMargin = Math.round(6 * d);
-                            photoIv.setLayoutParams(plp);
-                            photoIv.setMaxHeight(Math.round(240 * d));
-                            container.addView(photoIv);
-                            renderedPhoto = true;
-                        }
+                        android.widget.ImageView photoIv = new android.widget.ImageView(ctx);
+                        photoIv.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
+                        photoIv.setAdjustViewBounds(true);
+                        android.graphics.drawable.GradientDrawable pbg = new android.graphics.drawable.GradientDrawable();
+                        pbg.setCornerRadius(14f * d);
+                        photoIv.setBackground(pbg);
+                        photoIv.setClipToOutline(true);
+                        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                            Math.round(210 * d), LinearLayout.LayoutParams.WRAP_CONTENT);
+                        plp.gravity = android.view.Gravity.END;
+                        if (i < files.size() - 1) plp.bottomMargin = Math.round(6 * d);
+                        photoIv.setLayoutParams(plp);
+                        photoIv.setMaxHeight(Math.round(240 * d));
+                        container.addView(photoIv);
+                        loadSampledBitmapAsync(photoIv, imgF.getAbsolutePath(), 540, 540, null);
+                        renderedPhoto = true;
                     }
                 } catch (Throwable ignored) {}
             }
@@ -1598,6 +1623,7 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                         icon.clearColorFilter();
                         icon.setImageBitmap(cached);
                     } else {
+                        final java.lang.ref.WeakReference<ImageView> iconRef = new java.lang.ref.WeakReference<>(icon);
                         FAVICON_EXEC.execute(() -> {
                             java.net.HttpURLConnection c = null;
                             try {
@@ -1606,16 +1632,38 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                                 c.setConnectTimeout(4000);
                                 c.setReadTimeout(4000);
                                 if (c.getResponseCode() == 200) {
-                                    try (java.io.InputStream is = c.getInputStream()) {
-                                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeStream(is);
+                                    try (java.io.InputStream is = c.getInputStream();
+                                         java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream()) {
+                                        byte[] buf = new byte[4096];
+                                        int n;
+                                        int total = 0;
+                                        while ((n = is.read(buf)) > 0 && total < 131072) {
+                                            baos.write(buf, 0, n);
+                                            total += n;
+                                        }
+                                        byte[] data = baos.toByteArray();
+                                        android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
+                                        opts.inJustDecodeBounds = true;
+                                        android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, opts);
+                                        int sample = 1;
+                                        while ((opts.outWidth / sample) > 64 || (opts.outHeight / sample) > 64) {
+                                            sample *= 2;
+                                        }
+                                        opts.inJustDecodeBounds = false;
+                                        opts.inSampleSize = Math.max(1, sample);
+                                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeByteArray(data, 0, data.length, opts);
                                         if (bmp != null) {
                                             FAVICON_CACHE.put(cleanHost, bmp);
-                                            icon.post(() -> {
-                                                if (cleanHost.equals(icon.getTag())) {
-                                                    icon.clearColorFilter();
-                                                    icon.setImageBitmap(bmp);
-                                                }
-                                            });
+                                            ImageView ivNow = iconRef.get();
+                                            if (ivNow != null) {
+                                                ivNow.post(() -> {
+                                                    ImageView target = iconRef.get();
+                                                    if (target != null && cleanHost.equals(target.getTag())) {
+                                                        target.clearColorFilter();
+                                                        target.setImageBitmap(bmp);
+                                                    }
+                                                });
+                                            }
                                         }
                                     }
                                 }
@@ -1722,8 +1770,6 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
             if (target.contains("..")) continue;
             java.io.File imgF = imgTerm.findSessionFile(target);
             if (imgF == null || !imgF.exists()) continue;
-            android.graphics.Bitmap bmp = decodeSampledBitmap(imgF.getAbsolutePath(), 640, 640);
-            if (bmp == null) continue;
             count++;
             holder.aiCodeContainer.setVisibility(View.VISIBLE);
 
@@ -1742,7 +1788,6 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
             card.setLayoutParams(clp);
 
             ImageView iv = new ImageView(ctx);
-            iv.setImageBitmap(bmp);
             iv.setAdjustViewBounds(true);
             iv.setMaxHeight(Math.round(220 * d));
             iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
@@ -1759,11 +1804,13 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
                 card.addView(capTv);
             }
 
-            final android.graphics.Bitmap fullBmp = bmp;
+            final android.graphics.Bitmap[] fullBmpHolder = new android.graphics.Bitmap[1];
+            loadSampledBitmapAsync(iv, imgF.getAbsolutePath(), 640, 640, loaded -> fullBmpHolder[0] = loaded);
             card.setOnClickListener(v -> {
+                if (fullBmpHolder[0] == null || fullBmpHolder[0].isRecycled()) return;
                 android.app.Dialog dlg = new android.app.Dialog(ctx, android.R.style.Theme_Black_NoTitleBar_Fullscreen);
                 ImageView fullIv = new ImageView(ctx);
-                fullIv.setImageBitmap(fullBmp);
+                fullIv.setImageBitmap(fullBmpHolder[0]);
                 fullIv.setScaleType(ImageView.ScaleType.FIT_CENTER);
                 fullIv.setBackgroundColor(0xEE000000);
                 fullIv.setOnClickListener(fv -> dlg.dismiss());
@@ -1802,6 +1849,62 @@ public class ChatAdapter extends RecyclerView.Adapter<ChatAdapter.Holder> {
         if (holder.aiCodeContainer != null) holder.aiCodeContainer.removeAllViews();
         if (holder.aiTraceStepsContainer != null) holder.aiTraceStepsContainer.removeAllViews();
         if (holder.aiSourcesRow != null) holder.aiSourcesRow.removeAllViews();
+    }
+
+    private static final class SafeLinkSpan extends ClickableSpan {
+        private final String url;
+        private final int linkColor;
+
+        SafeLinkSpan(String url, int linkColor) {
+            this.url = url;
+            this.linkColor = linkColor;
+        }
+
+        @Override
+        public void onClick(@NonNull View widget) {
+            try {
+                widget.getContext().startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (Exception ignored) {}
+        }
+
+        @Override
+        public void updateDrawState(@NonNull android.text.TextPaint ds) {
+            ds.setColor(linkColor);
+            ds.setUnderlineText(false);
+            ds.setFakeBoldText(true);
+        }
+    }
+
+    private interface BitmapCallback {
+        void onLoaded(android.graphics.Bitmap bmp);
+    }
+
+    private static void loadSampledBitmapAsync(ImageView iv, final String path, final int reqW, final int reqH, final BitmapCallback cb) {
+        if (iv == null || path == null) return;
+        String key = path + "|" + reqW + "x" + reqH;
+        iv.setTag(key);
+        android.graphics.Bitmap cached = INLINE_BMP_CACHE.get(key);
+        if (cached != null && !cached.isRecycled()) {
+            iv.setImageBitmap(cached);
+            if (cb != null) cb.onLoaded(cached);
+            return;
+        }
+        final java.lang.ref.WeakReference<ImageView> ref = new java.lang.ref.WeakReference<>(iv);
+        FAVICON_EXEC.execute(() -> {
+            android.graphics.Bitmap decoded = decodeSampledBitmap(path, reqW, reqH);
+            if (decoded != null) {
+                ImageView cur = ref.get();
+                if (cur != null) {
+                    cur.post(() -> {
+                        ImageView target = ref.get();
+                        if (target != null && key.equals(target.getTag())) {
+                            target.setImageBitmap(decoded);
+                            if (cb != null) cb.onLoaded(decoded);
+                        }
+                    });
+                }
+            }
+        });
     }
 
     private static android.graphics.Bitmap decodeSampledBitmap(String path, int reqW, int reqH) {

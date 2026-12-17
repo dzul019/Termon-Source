@@ -8,11 +8,11 @@
         android:title="@string/gaming"/>
     <item android:id="@+id/nav_security"
         android:icon="@drawable/ic_security"
-        android:title="Keamanan"/>
+        android:title="@string/security"/>
     <item android:id="@+id/nav_ai"
         android:icon="@drawable/ic_nav_ai"
         android:title="@string/ai"/>
     <item android:id="@+id/nav_settings"
         android:icon="@drawable/ic_nav_settings"
-        android:title="Setelan"/>
+        android:title="@string/settings"/>
 </menu>

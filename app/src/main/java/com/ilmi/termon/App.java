@@ -21,6 +21,7 @@ public class App extends Application {
         super.onCreate();
         try { androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM); } catch (Throwable ignored) {}
         try { instance = this; } catch (Throwable ignored) {}
+        try { com.ilmi.termon.ui.widget.AnimatedTermonLogoView.prewarmCache(this); } catch (Throwable ignored) {}
         try { registerAdaptiveUiScaling(); } catch (Throwable ignored) {}
         try { Prefs.init(this); } catch (Throwable e) { android.util.Log.e("App", "Prefs", e); }
         try { SecurityManager.init(this); } catch (Throwable e) { android.util.Log.e("App", "Security", e); }
@@ -31,11 +32,13 @@ public class App extends Application {
         try { com.ilmi.termon.agent.SmartMemory.init(this); } catch (Throwable ignored) {}
         try { com.ilmi.termon.ai.HabitMemory.init(this); } catch (Throwable ignored) {}
         try { CrashReporter.init(this); } catch (Throwable ignored) {}
-        new Thread(() -> {
+        Thread initThread = new Thread(() -> {
             try { com.ilmi.termon.core.RootHandler.init(this); } catch (Throwable ignored) {}
             try { CapabilityScanner.scan(); } catch (Throwable e) { android.util.Log.e("App", "CapScan", e); }
             try { com.ilmi.termon.core.TermonModuleManager.reconcileOnAppLaunch(this); } catch (Throwable ignored) {}
-        }, "termon-app-init").start();
+        }, "termon-app-init");
+        initThread.setDaemon(true);
+        initThread.start();
     }
 
     @Override
@@ -43,9 +46,6 @@ public class App extends Application {
         super.onTrimMemory(level);
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
             try { com.ilmi.termon.service.TermonAccessibilityService.clearScreenshotCache(); } catch (Throwable ignored) {}
-        }
-        if (level >= TRIM_MEMORY_BACKGROUND) {
-            try { com.ilmi.termon.ui.widget.AnimatedTermonLogoView.clearCache(); } catch (Throwable ignored) {}
         }
     }
 

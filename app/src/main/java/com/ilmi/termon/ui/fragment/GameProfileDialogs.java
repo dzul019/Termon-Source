@@ -2,15 +2,18 @@ package com.ilmi.termon.ui.fragment;
 
 import android.app.Activity;
 import android.app.AppOpsManager;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.Intent;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Handler;
@@ -67,38 +70,52 @@ public class GameProfileDialogs {
     }
 
     public static void openPermCheckDialog(Context ctx, int panelMaxHz, Handler handler, Runnable onUpdated) {
-        if (ctx == null) return;
+        if (!isContextAlive(ctx)) return;
         boolean rooted = RootHandler.isRooted();
         boolean shz = ShizukuBridge.isReady();
-        boolean ovl = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(ctx);
+        boolean ovl = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.canDrawOverlays(ctx);
         boolean usage = hasUsageStatsPerm(ctx);
+        NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+        boolean dnd = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
+            || (nm != null && nm.isNotificationPolicyAccessGranted());
+        boolean writeSettings = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(ctx);
         boolean a11y = TermonAccessibilityService.isReady();
-        String msg = "• Akses Sistem: " + (rooted ? "Root Aktif (Penuh)" : (shz ? "Shizuku Aktif (Parsial)" : "Belum Aktif"))
+        String msg = "• Akses Sistem: " + (rooted ? "Root Aktif (Penuh)" : (shz ? "Shizuku Aktif (Parsial)" : "Non-Root (Dasar)"))
             + "\n• Overlay Sidebar: " + (ovl ? "Diizinkan" : "Belum Diizinkan")
             + "\n• Usage Access (Deteksi Game): " + (usage ? "Diizinkan" : "Belum Diizinkan")
+            + "\n• Jangan Ganggu (DND): " + (dnd ? "Diizinkan" : "Belum Diizinkan")
+            + "\n• Ubah Pengaturan Sistem: " + (writeSettings ? "Diizinkan" : "Belum Diizinkan")
             + "\n• Aksesibilitas (Anti-Kill): " + (a11y ? "Aktif" : "Mati")
             + "\n• Maks Refresh Rate Layar: " + panelMaxHz + " Hz";
-        boolean canFix = !ovl || !usage || shz || rooted;
+        boolean needFix = !ovl || !usage || !dnd || !writeSettings;
         BottomSheetHelper.showConfirm(
             ctx,
             "Status Izin & Kemampuan HP",
             msg,
-            canFix ? "Perbaiki Otomatis" : "Tutup",
+            needFix ? "Perbaiki Izin" : "Tutup",
             false,
-            canFix ? () -> {
+            needFix ? () -> {
                 if (rooted || shz) {
                     new Thread(() -> {
                         ShizukuBridge.whitelistBatteryAndBackground(ctx);
                         if (handler != null && onUpdated != null) handler.post(onUpdated);
                     }).start();
                 }
-                if (!ovl && Build.VERSION.SDK_INT >= 23) {
+                if (!ovl && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                     try {
                         ctx.startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + ctx.getPackageName())));
                     } catch (Throwable ignored) {}
                 } else if (!usage) {
                     try {
                         ctx.startActivity(new Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS));
+                    } catch (Throwable ignored) {}
+                } else if (!dnd && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    try {
+                        ctx.startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
+                    } catch (Throwable ignored) {}
+                } else if (!writeSettings && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    try {
+                        ctx.startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + ctx.getPackageName())));
                     } catch (Throwable ignored) {}
                 }
             } : null
@@ -115,6 +132,62 @@ public class GameProfileDialogs {
         }
         Collections.sort(games, (a, b) -> String.valueOf(pm.getApplicationLabel(a)).compareToIgnoreCase(String.valueOf(pm.getApplicationLabel(b))));
         return games;
+    }
+
+    private static LinearLayout buildEmptyGamesState(Context ctx, String title, String subtitle, float d) {
+        int colCard2 = ContextCompat.getColor(ctx, R.color.card2);
+        int colStroke = ContextCompat.getColor(ctx, R.color.stroke);
+        int colText = ContextCompat.getColor(ctx, R.color.text);
+        int colSec = ContextCompat.getColor(ctx, R.color.text_secondary);
+
+        LinearLayout box = new LinearLayout(ctx);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setGravity(Gravity.CENTER_HORIZONTAL);
+        box.setPadding(Math.round(16 * d), Math.round(24 * d), Math.round(16 * d), Math.round(24 * d));
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(colCard2);
+        bg.setCornerRadius(14 * d);
+        bg.setStroke(Math.round(1 * d), colStroke);
+        box.setBackground(bg);
+
+        ImageView iv = new ImageView(ctx);
+        LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Math.round(28 * d), Math.round(28 * d));
+        ilp.bottomMargin = Math.round(10 * d);
+        iv.setLayoutParams(ilp);
+        iv.setImageResource(R.drawable.ic_game_deck);
+        iv.setColorFilter(colSec);
+        box.addView(iv);
+
+        TextView tvTitle = new TextView(ctx);
+        tvTitle.setText(title);
+        tvTitle.setTextColor(colText);
+        tvTitle.setTextSize(14f);
+        tvTitle.setTypeface(null, Typeface.BOLD);
+        tvTitle.setGravity(Gravity.CENTER);
+        box.addView(tvTitle);
+
+        TextView tvSub = new TextView(ctx);
+        tvSub.setText(subtitle);
+        tvSub.setTextColor(colSec);
+        tvSub.setTextSize(12f);
+        tvSub.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        slp.topMargin = Math.round(4 * d);
+        tvSub.setLayoutParams(slp);
+        box.addView(tvSub);
+
+        return box;
+    }
+
+    private static RippleDrawable buildPillRipple(int fillColor, boolean outlined, int strokeColor, int rippleColor, float d) {
+        GradientDrawable content = new GradientDrawable();
+        content.setColor(fillColor);
+        content.setCornerRadius(8 * d);
+        if (outlined) content.setStroke(Math.round(1 * d), strokeColor);
+        GradientDrawable mask = new GradientDrawable();
+        mask.setColor(Color.WHITE);
+        mask.setCornerRadius(8 * d);
+        return new RippleDrawable(ColorStateList.valueOf(rippleColor), content, mask);
     }
 
     private static BottomSheetDialog createThemedSheet(Context ctx, String title, String subtitle, LinearLayout outListBox) {
@@ -188,124 +261,153 @@ public class GameProfileDialogs {
 
     public static void openGameDeckDialog(Context ctx, int panelMaxHz, Runnable onUpdated) {
         if (!isContextAlive(ctx)) return;
-        PackageManager pm = ctx.getPackageManager();
-        List<ApplicationInfo> games = listInstalledGames(ctx);
-        if (games.isEmpty()) {
-            Toast.makeText(ctx, "Belum ada game terdeteksi di perangkat ini", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        float d = ctx.getResources().getDisplayMetrics().density;
-        LinearLayout listBox = new LinearLayout(ctx);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        BottomSheetDialog dlg = createThemedSheet(
-            ctx,
-            "Game Deck · Profil Otomatis",
-            "Profil langsung aktif otomatis saat game dibuka dari layar utama.",
-            listBox
-        );
-
-        for (ApplicationInfo ai : games) {
-            String pkg = ai.packageName;
-            String label = String.valueOf(pm.getApplicationLabel(ai));
-            int colCard2 = ContextCompat.getColor(ctx, R.color.card2);
-            int colStroke = ContextCompat.getColor(ctx, R.color.stroke);
-            int colText = ContextCompat.getColor(ctx, R.color.text);
-            int colSec = ContextCompat.getColor(ctx, R.color.text_secondary);
-            int colAccent = ContextCompat.getColor(ctx, R.color.accent);
-            int colOnAccent = ContextCompat.getColor(ctx, R.color.on_accent);
-
-            LinearLayout cardRow = new LinearLayout(ctx);
-            cardRow.setOrientation(LinearLayout.VERTICAL);
-            cardRow.setPadding(Math.round(12 * d), Math.round(11 * d), Math.round(12 * d), Math.round(11 * d));
-            GradientDrawable rbg = new GradientDrawable();
-            rbg.setColor(colCard2);
-            rbg.setCornerRadius(14 * d);
-            rbg.setStroke(Math.round(1 * d), colStroke);
-            cardRow.setBackground(rbg);
-            LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            crlp.bottomMargin = Math.round(8 * d);
-            cardRow.setLayoutParams(crlp);
-
-            LinearLayout top = new LinearLayout(ctx);
-            top.setOrientation(LinearLayout.HORIZONTAL);
-            top.setGravity(Gravity.CENTER_VERTICAL);
-            ImageView iv = new ImageView(ctx);
-            LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Math.round(30 * d), Math.round(30 * d));
-            ilp.rightMargin = Math.round(10 * d);
-            iv.setLayoutParams(ilp);
-            try { iv.setImageDrawable(pm.getApplicationIcon(ai)); } catch (Throwable ignored) {}
-            top.addView(iv);
-
-            TextView nameTv = new TextView(ctx);
-            nameTv.setText(label);
-            nameTv.setTextColor(colText);
-            nameTv.setTextSize(13.5f);
-            nameTv.setTypeface(null, Typeface.BOLD);
-            nameTv.setSingleLine(true);
-            nameTv.setEllipsize(TextUtils.TruncateAt.END);
-            top.addView(nameTv);
-            cardRow.addView(top);
-
-            LinearLayout pillsRow = new LinearLayout(ctx);
-            pillsRow.setOrientation(LinearLayout.HORIZONTAL);
-            LinearLayout.LayoutParams prl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            prl.topMargin = Math.round(9 * d);
-            pillsRow.setLayoutParams(prl);
-
-            List<Integer> hzVals = new ArrayList<>();
-            hzVals.add(0);
-            hzVals.add(60);
-            if (panelMaxHz >= 85) hzVals.add(90);
-            if (panelMaxHz >= 115) hzVals.add(120);
-            final TextView[] pillViews = new TextView[hzVals.size()];
-            final Runnable[] refreshPills = new Runnable[1];
-            refreshPills[0] = () -> {
-                int curHz = ShizukuBridge.getSavedGameTargetHz(ctx, pkg);
-                for (int idx = 0; idx < hzVals.size(); idx++) {
-                    boolean act = (curHz == hzVals.get(idx));
-                    TextView pv = pillViews[idx];
-                    pv.setTextColor(act ? colOnAccent : colSec);
-                    GradientDrawable pb = new GradientDrawable();
-                    pb.setColor(act ? colAccent : ContextCompat.getColor(ctx, R.color.card));
-                    pb.setCornerRadius(8 * d);
-                    if (!act) pb.setStroke(Math.round(1 * d), colStroke);
-                    pv.setBackground(pb);
-                }
-            };
-            for (int idx = 0; idx < hzVals.size(); idx++) {
-                final int hzVal = hzVals.get(idx);
-                TextView pv = new TextView(ctx);
-                pv.setText(hzVal == 0 ? "Auto" : (hzVal + " Hz"));
-                pv.setTextSize(11f);
-                pv.setTypeface(null, Typeface.BOLD);
-                pv.setGravity(Gravity.CENTER);
-                pv.setPadding(Math.round(6 * d), Math.round(6 * d), Math.round(6 * d), Math.round(6 * d));
-                LinearLayout.LayoutParams pvl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                if (idx < hzVals.size() - 1) pvl.rightMargin = Math.round(6 * d);
-                pv.setLayoutParams(pvl);
-                pv.setOnClickListener(v -> {
-                    HapticFeedback.tap(v);
-                    if (hzVal > 0 && !com.ilmi.termon.core.RootHandler.isRooted() && !ShizukuBridge.isReady()) {
-                        android.widget.Toast.makeText(ctx, "Aktifkan Shizuku atau Root untuk kunci Refresh Rate", android.widget.Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                    ShizukuBridge.setSavedGameTargetHz(ctx, pkg, hzVal);
-                    if (hzVal > 0) {
-                        ctx.getSharedPreferences("termon_hz_prefs", Context.MODE_PRIVATE).edit().putInt("refresh_hz", hzVal).apply();
-                        new Thread(() -> com.ilmi.termon.core.AdaptiveRefresh.setRate(hzVal)).start();
-                    }
-                    com.ilmi.termon.config.ProfileState.syncAllSurfaces(ctx);
-                    refreshPills[0].run();
-                    if (onUpdated != null) onUpdated.run();
-                });
-                pillViews[idx] = pv;
-                pillsRow.addView(pv);
+        final Context appCtx = ctx.getApplicationContext();
+        final Handler mainHandler = new Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            PackageManager pm = appCtx.getPackageManager();
+            List<ApplicationInfo> games = listInstalledGames(appCtx);
+            List<String> labels = new ArrayList<>(games.size());
+            List<android.graphics.drawable.Drawable> icons = new ArrayList<>(games.size());
+            for (ApplicationInfo ai : games) {
+                labels.add(String.valueOf(pm.getApplicationLabel(ai)));
+                android.graphics.drawable.Drawable ic = null;
+                try { ic = pm.getApplicationIcon(ai); } catch (Throwable ignored) {}
+                icons.add(ic);
             }
-            refreshPills[0].run();
-            cardRow.addView(pillsRow);
-            listBox.addView(cardRow);
-        }
-        if (isContextAlive(ctx)) { try { dlg.show(); } catch (Throwable ignored) {} }
+            mainHandler.post(() -> {
+                if (!isContextAlive(ctx)) return;
+                float d = ctx.getResources().getDisplayMetrics().density;
+                LinearLayout listBox = new LinearLayout(ctx);
+                listBox.setOrientation(LinearLayout.VERTICAL);
+                boolean hasUsage = hasUsageStatsPerm(ctx);
+                String sheetSub = hasUsage
+                    ? "Target Hz otomatis diterapkan saat game dibuka."
+                    : "Aktifkan Usage Access agar target Hz otomatis aktif saat game dibuka.";
+                BottomSheetDialog dlg = createThemedSheet(
+                    ctx,
+                    "Game Deck · Profil Otomatis",
+                    sheetSub,
+                    listBox
+                );
+
+                if (games.isEmpty()) {
+                    listBox.addView(buildEmptyGamesState(
+                        ctx,
+                        "Belum ada game terdeteksi",
+                        "Pasang game terlebih dahulu untuk mengatur target refresh rate otomatis per game.",
+                        d
+                    ));
+                    if (isContextAlive(ctx)) { try { dlg.show(); } catch (Throwable ignored) {} }
+                    return;
+                }
+
+                int colCard = ContextCompat.getColor(ctx, R.color.card);
+                int colCard2 = ContextCompat.getColor(ctx, R.color.card2);
+                int colStroke = ContextCompat.getColor(ctx, R.color.stroke);
+                int colText = ContextCompat.getColor(ctx, R.color.text);
+                int colSec = ContextCompat.getColor(ctx, R.color.text_secondary);
+                int colAccent = ContextCompat.getColor(ctx, R.color.accent);
+                int colOnAccent = ContextCompat.getColor(ctx, R.color.on_accent);
+                int colRipple = (colText & 0x00FFFFFF) | 0x26000000;
+
+                for (int gi = 0; gi < games.size(); gi++) {
+                    ApplicationInfo ai = games.get(gi);
+                    String pkg = ai.packageName;
+                    String label = labels.get(gi);
+                    android.graphics.drawable.Drawable icon = icons.get(gi);
+
+                    LinearLayout cardRow = new LinearLayout(ctx);
+                    cardRow.setOrientation(LinearLayout.VERTICAL);
+                    cardRow.setPadding(Math.round(12 * d), Math.round(11 * d), Math.round(12 * d), Math.round(11 * d));
+                    GradientDrawable rbg = new GradientDrawable();
+                    rbg.setColor(colCard2);
+                    rbg.setCornerRadius(14 * d);
+                    rbg.setStroke(Math.round(1 * d), colStroke);
+                    cardRow.setBackground(rbg);
+                    LinearLayout.LayoutParams crlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    crlp.bottomMargin = Math.round(8 * d);
+                    cardRow.setLayoutParams(crlp);
+
+                    LinearLayout top = new LinearLayout(ctx);
+                    top.setOrientation(LinearLayout.HORIZONTAL);
+                    top.setGravity(Gravity.CENTER_VERTICAL);
+                    ImageView iv = new ImageView(ctx);
+                    LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Math.round(30 * d), Math.round(30 * d));
+                    ilp.rightMargin = Math.round(10 * d);
+                    iv.setLayoutParams(ilp);
+                    if (icon != null) iv.setImageDrawable(icon);
+                    top.addView(iv);
+
+                    TextView nameTv = new TextView(ctx);
+                    nameTv.setText(label);
+                    nameTv.setTextColor(colText);
+                    nameTv.setTextSize(13.5f);
+                    nameTv.setTypeface(null, Typeface.BOLD);
+                    nameTv.setSingleLine(true);
+                    nameTv.setEllipsize(TextUtils.TruncateAt.END);
+                    top.addView(nameTv);
+                    cardRow.addView(top);
+
+                    LinearLayout pillsRow = new LinearLayout(ctx);
+                    pillsRow.setOrientation(LinearLayout.HORIZONTAL);
+                    LinearLayout.LayoutParams prl = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    prl.topMargin = Math.round(9 * d);
+                    pillsRow.setLayoutParams(prl);
+
+                    List<Integer> hzVals = new ArrayList<>();
+                    hzVals.add(0);
+                    hzVals.add(60);
+                    if (panelMaxHz >= 85) hzVals.add(90);
+                    if (panelMaxHz >= 115) hzVals.add(120);
+                    final TextView[] pillViews = new TextView[hzVals.size()];
+                    final Runnable[] refreshPills = new Runnable[1];
+                    refreshPills[0] = () -> {
+                        int curHz = ShizukuBridge.getSavedGameTargetHz(ctx, pkg);
+                        for (int idx = 0; idx < hzVals.size(); idx++) {
+                            boolean act = (curHz == hzVals.get(idx));
+                            TextView pv = pillViews[idx];
+                            pv.setTextColor(act ? colOnAccent : colSec);
+                            pv.setBackground(buildPillRipple(act ? colAccent : colCard, !act, colStroke, colRipple, d));
+                        }
+                    };
+                    for (int idx = 0; idx < hzVals.size(); idx++) {
+                        final int hzVal = hzVals.get(idx);
+                        TextView pv = new TextView(ctx);
+                        pv.setText(hzVal == 0 ? "Auto" : (hzVal + " Hz"));
+                        pv.setTextSize(11f);
+                        pv.setTypeface(null, Typeface.BOLD);
+                        pv.setGravity(Gravity.CENTER);
+                        pv.setClickable(true);
+                        pv.setFocusable(true);
+                        pv.setPadding(Math.round(6 * d), Math.round(8 * d), Math.round(6 * d), Math.round(8 * d));
+                        LinearLayout.LayoutParams pvl = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                        if (idx < hzVals.size() - 1) pvl.rightMargin = Math.round(6 * d);
+                        pv.setLayoutParams(pvl);
+                        AnimationHelper.attachPressScale(pv);
+                        pv.setOnClickListener(v -> {
+                            HapticFeedback.tap(v);
+                            if (hzVal > 0 && !RootHandler.isRooted() && !ShizukuBridge.isReady()) {
+                                Toast.makeText(ctx, "Aktifkan Shizuku atau Root untuk kunci Refresh Rate", Toast.LENGTH_SHORT).show();
+                                return;
+                            }
+                            ShizukuBridge.setSavedGameTargetHz(ctx, pkg, hzVal);
+                            com.ilmi.termon.config.ProfileState.syncAllSurfaces(ctx);
+                            refreshPills[0].run();
+                            if (hzVal > 0 && !hasUsageStatsPerm(ctx)) {
+                                Toast.makeText(ctx, "Target " + hzVal + " Hz disimpan. Aktifkan Usage Access agar otomatis jalan saat game dibuka", Toast.LENGTH_LONG).show();
+                            }
+                            if (onUpdated != null) onUpdated.run();
+                        });
+                        pillViews[idx] = pv;
+                        pillsRow.addView(pv);
+                    }
+                    refreshPills[0].run();
+                    cardRow.addView(pillsRow);
+                    listBox.addView(cardRow);
+                }
+                if (isContextAlive(ctx)) { try { dlg.show(); } catch (Throwable ignored) {} }
+            });
+        }).start();
     }
 
     private static void openGameDeckHzChoice(Context ctx, String pkg, String label, int panelMaxHz, Runnable onUpdated) {
@@ -333,37 +435,61 @@ public class GameProfileDialogs {
 
     public static void openGameResolutionDialog(Context ctx, Handler handler, Runnable onUpdated) {
         if (!isContextAlive(ctx)) return;
-        PackageManager pm = ctx.getPackageManager();
-        List<ApplicationInfo> games = listInstalledGames(ctx);
-        if (games.isEmpty()) {
-            Toast.makeText(ctx, "Belum ada game terdeteksi di perangkat ini", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        float d = ctx.getResources().getDisplayMetrics().density;
-        LinearLayout listBox = new LinearLayout(ctx);
-        listBox.setOrientation(LinearLayout.VERTICAL);
-        BottomSheetDialog dlg = createThemedSheet(
-            ctx,
-            "Resolusi Game",
-            "Pilih game lalu tentukan skala render. Buka ulang game agar perubahan langsung terlihat.",
-            listBox
-        );
+        final Context appCtx = ctx.getApplicationContext();
+        final Handler postHandler = handler != null ? handler : new Handler(android.os.Looper.getMainLooper());
+        new Thread(() -> {
+            PackageManager pm = appCtx.getPackageManager();
+            List<ApplicationInfo> games = listInstalledGames(appCtx);
+            List<String> labels = new ArrayList<>(games.size());
+            List<android.graphics.drawable.Drawable> icons = new ArrayList<>(games.size());
+            for (ApplicationInfo ai : games) {
+                labels.add(String.valueOf(pm.getApplicationLabel(ai)));
+                android.graphics.drawable.Drawable ic = null;
+                try { ic = pm.getApplicationIcon(ai); } catch (Throwable ignored) {}
+                icons.add(ic);
+            }
+            postHandler.post(() -> {
+                if (!isContextAlive(ctx)) return;
+                float d = ctx.getResources().getDisplayMetrics().density;
+                LinearLayout listBox = new LinearLayout(ctx);
+                listBox.setOrientation(LinearLayout.VERTICAL);
+                BottomSheetDialog dlg = createThemedSheet(
+                    ctx,
+                    "Resolusi Game",
+                    "Pilih game lalu tentukan skala render. Perubahan langsung diterapkan tanpa restart game.",
+                    listBox
+                );
 
-        for (ApplicationInfo ai : games) {
-            String pkg = ai.packageName;
-            String label = String.valueOf(pm.getApplicationLabel(ai));
-            float curScale = ShizukuBridge.getSavedGameResolution(ctx, pkg);
-            String curTxt = curScale < 0.99f ? String.format(Locale.US, "%.2fx", curScale) : "Bawaan";
+                if (games.isEmpty()) {
+                    listBox.addView(buildEmptyGamesState(
+                        ctx,
+                        "Belum ada game terdeteksi",
+                        "Pasang game di perangkat ini untuk mengatur skala resolusi per game.",
+                        d
+                    ));
+                    if (isContextAlive(ctx)) { try { dlg.show(); } catch (Throwable ignored) {} }
+                    return;
+                }
 
-            LinearLayout row = buildGameRow(ctx, pm, ai, label, curTxt, curScale < 0.99f, d);
-            row.setOnClickListener(rv -> {
-                HapticFeedback.tap(rv);
-                dlg.dismiss();
-                openScaleChoiceForGame(ctx, pkg, label, handler, onUpdated);
+                for (int gi = 0; gi < games.size(); gi++) {
+                    ApplicationInfo ai = games.get(gi);
+                    String pkg = ai.packageName;
+                    String label = labels.get(gi);
+                    android.graphics.drawable.Drawable icon = icons.get(gi);
+                    float curScale = ShizukuBridge.getSavedGameResolution(ctx, pkg);
+                    String curTxt = curScale < 0.99f ? String.format(Locale.US, "%.2fx", curScale) : "Bawaan";
+
+                    LinearLayout row = buildGameRow(ctx, icon, label, curTxt, curScale < 0.99f, d);
+                    row.setOnClickListener(rv -> {
+                        HapticFeedback.tap(rv);
+                        dlg.dismiss();
+                        openScaleChoiceForGame(ctx, pkg, label, postHandler, onUpdated);
+                    });
+                    listBox.addView(row);
+                }
+                if (isContextAlive(ctx)) { try { dlg.show(); } catch (Throwable ignored) {} }
             });
-            listBox.addView(row);
-        }
-        if (isContextAlive(ctx)) { try { dlg.show(); } catch (Throwable ignored) {} }
+        }).start();
     }
 
     private static void openScaleChoiceForGame(Context ctx, String pkg, String label, Handler handler, Runnable onUpdated) {
@@ -387,20 +513,17 @@ public class GameProfileDialogs {
                     String err = ShizukuBridge.setPerGameResolutionWithVerify(ctx, pkg, chosen);
                     if (handler != null) {
                         handler.post(() -> {
+                            if (!isContextAlive(ctx)) return;
                             if (onUpdated != null) onUpdated.run();
                             if (err != null && !err.isEmpty()) {
                                 Toast.makeText(ctx, err, Toast.LENGTH_SHORT).show();
                                 return;
                             }
-                            if (chosen < 0.99f) {
-                                BottomSheetHelper.showConfirm(
-                                    ctx,
-                                    "Resolusi " + String.format(Locale.US, "%.2fx", chosen) + " Diterapkan",
-                                    "Buka ulang " + label + " sekarang supaya resolusi baru langsung aktif?",
-                                    "Buka Ulang Game",
-                                    false,
-                                    () -> new Thread(() -> ShizukuBridge.relaunchGamePackage(ctx, pkg)).start()
-                                );
+                            if (isContextAlive(ctx)) {
+                                String msg = chosen < 0.99f
+                                    ? ("Resolusi " + String.format(Locale.US, "%.2fx", chosen) + " siap untuk " + label)
+                                    : ("Resolusi " + label + " dikembalikan ke 100%");
+                                Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
                             }
                         });
                     }
@@ -409,7 +532,7 @@ public class GameProfileDialogs {
         );
     }
 
-    private static LinearLayout buildGameRow(Context ctx, PackageManager pm, ApplicationInfo ai, String label, String pillTxt, boolean active, float d) {
+    private static LinearLayout buildGameRow(Context ctx, android.graphics.drawable.Drawable icon, String label, String pillTxt, boolean active, float d) {
         int colCard2 = ContextCompat.getColor(ctx, R.color.card2);
         int colStroke = ContextCompat.getColor(ctx, R.color.stroke);
         int colText = ContextCompat.getColor(ctx, R.color.text);
@@ -434,7 +557,7 @@ public class GameProfileDialogs {
         LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(Math.round(34 * d), Math.round(34 * d));
         ilp.rightMargin = Math.round(11 * d);
         iv.setLayoutParams(ilp);
-        try { iv.setImageDrawable(pm.getApplicationIcon(ai)); } catch (Throwable ignored) {}
+        if (icon != null) iv.setImageDrawable(icon);
         row.addView(iv);
 
         TextView nameTv = new TextView(ctx);

@@ -1,47 +1,67 @@
 package com.ilmi.termon.vision;
 
+import android.content.Context;
+import com.ilmi.termon.App;
 import com.ilmi.termon.Logger;
 import com.ilmi.termon.core.RootHandler;
-import java.io.BufferedReader;
-import java.io.InputStreamReader;
-import java.util.ArrayList;
-import java.util.List;
+import java.io.File;
 
 public class ScreenCapture {
 
-    private static final String SCREENSHOT_PATH = "/data/local/tmp/screen.png";
+    private static final String SCREENSHOT_NAME = "termon_screen_cap.png";
+
+    private static File resolveScreenshotFile() {
+        Context ctx = App.getAppContext();
+        if (ctx == null) return null;
+        File dir = ctx.getCacheDir();
+        if (dir == null) return null;
+        return new File(dir, SCREENSHOT_NAME);
+    }
 
     public static boolean takeScreenshot() {
+        if (!RootHandler.isRooted()) {
+            Logger.add("[Vision] Screenshot requires root");
+            return false;
+        }
+        File target = resolveScreenshotFile();
+        if (target == null) return false;
         try {
-            String result = RootHandler.executeCommand("screencap -p " + SCREENSHOT_PATH);
-            if (result != null && result.contains("Error")) {
+            String path = target.getAbsolutePath().replace("'", "'\\''");
+            String result = RootHandler.executeCommand("screencap -p '" + path + "' && chmod 600 '" + path + "' && echo __OK__");
+            if (result == null || !result.contains("__OK__") || !target.exists() || target.length() == 0L) {
                 Logger.add("[Vision] Screenshot failed: " + result);
+                try { target.delete(); } catch (Throwable ignored) {}
                 return false;
             }
             return true;
         } catch (Exception e) {
             Logger.add("[Vision] Screenshot error: " + e.getMessage());
+            try { target.delete(); } catch (Throwable ignored) {}
             return false;
         }
     }
 
     public static String getScreenshotPath() {
-        return SCREENSHOT_PATH;
+        File target = resolveScreenshotFile();
+        return target != null ? target.getAbsolutePath() : "";
     }
 
     public static byte[] readScreenshotBytes() {
+        File target = resolveScreenshotFile();
+        if (target == null || !target.exists()) return new byte[0];
+        String path = target.getAbsolutePath();
         android.graphics.Bitmap bmp = null;
         try {
             android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
             bounds.inJustDecodeBounds = true;
-            android.graphics.BitmapFactory.decodeFile(SCREENSHOT_PATH, bounds);
+            android.graphics.BitmapFactory.decodeFile(path, bounds);
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return new byte[0];
             int sample = 1;
             while ((bounds.outWidth / sample) > 720) sample *= 2;
             android.graphics.BitmapFactory.Options opts = new android.graphics.BitmapFactory.Options();
             opts.inSampleSize = sample;
             opts.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
-            bmp = android.graphics.BitmapFactory.decodeFile(SCREENSHOT_PATH, opts);
+            bmp = android.graphics.BitmapFactory.decodeFile(path, opts);
             if (bmp == null) return new byte[0];
             java.io.ByteArrayOutputStream baos = new java.io.ByteArrayOutputStream();
             bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 65, baos);
@@ -51,10 +71,12 @@ public class ScreenCapture {
             return new byte[0];
         } finally {
             if (bmp != null) try { bmp.recycle(); } catch (Throwable ignored) {}
+            try { target.delete(); } catch (Throwable ignored) {}
         }
     }
 
     public static int[] getScreenSize() {
+        if (!RootHandler.isRooted()) return new int[]{1080, 2400};
         try {
             String output = RootHandler.executeCommand("wm size");
             if (output != null) {
@@ -78,6 +100,7 @@ public class ScreenCapture {
     }
 
     public static String getUIHierarchy() {
+        if (!RootHandler.isRooted()) return "";
         try {
             String output = RootHandler.executeCommand("dumpsys window displays");
             if (output == null) return "";
@@ -89,6 +112,7 @@ public class ScreenCapture {
     }
 
     public static String getFocusedApp() {
+        if (!RootHandler.isRooted()) return "unknown";
         try {
             String output = RootHandler.executeCommand("dumpsys window | grep mCurrentFocus");
             if (output != null && output.contains("u0")) {
@@ -102,6 +126,7 @@ public class ScreenCapture {
     }
 
     public static String getVisibleText() {
+        if (!RootHandler.isRooted()) return "";
         try {
             String output = RootHandler.executeCommand("dumpsys accessibility");
             if (output == null) return "";

@@ -10,7 +10,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.animation.PathInterpolator;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -21,10 +20,10 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.ilmi.termon.R;
 import com.ilmi.termon.utils.HapticFeedback;
+import java.util.ArrayList;
+import java.util.List;
 
 public class BottomSheetHelper {
-    private static final PathInterpolator EASE_OUT = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
-
     public interface OnOptionSelected {
         void onSelect(int index);
     }
@@ -41,7 +40,7 @@ public class BottomSheetHelper {
         return (col & 0x00FFFFFF) | (Math.max(0, Math.min(255, alpha)) << 24);
     }
 
-    private static boolean isContextAlive(Context ctx) {
+    public static boolean isContextAlive(Context ctx) {
         if (ctx == null) return false;
         Context cur = ctx;
         while (cur instanceof ContextWrapper) {
@@ -55,6 +54,10 @@ public class BottomSheetHelper {
     }
 
     private static BottomSheetDialog createStyledDialog(Context ctx, LinearLayout container) {
+        return createStyledDialog(ctx, container, null);
+    }
+
+    private static BottomSheetDialog createStyledDialog(Context ctx, LinearLayout container, Runnable onShowExtra) {
         BottomSheetDialog dialog = new BottomSheetDialog(ctx);
         container.setOrientation(LinearLayout.VERTICAL);
         container.setBackgroundResource(R.drawable.sheet_bg);
@@ -72,23 +75,24 @@ public class BottomSheetHelper {
         handle.setBackground(hbg);
         container.addView(handle);
 
+        final int basePadBottom = dp(ctx, 24);
+        androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(container, (v, insets) -> {
+            androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() | androidx.core.view.WindowInsetsCompat.Type.ime());
+            v.setPadding(padH, dp(ctx, 12), padH, basePadBottom + bars.bottom);
+            return insets;
+        });
         dialog.setContentView(container);
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        }
         dialog.setOnShowListener(d -> {
             FrameLayout bottomSheet = dialog.findViewById(com.google.android.material.R.id.design_bottom_sheet);
             if (bottomSheet != null) {
                 bottomSheet.setBackgroundColor(Color.TRANSPARENT);
             }
             AnimationHelper.attachInteractiveTree(container);
-            if (AnimationHelper.animationsEnabled()) {
-                container.setAlpha(0f);
-                container.setTranslationY(dp(ctx, 14));
-                container.animate()
-                    .alpha(1f)
-                    .translationY(0f)
-                    .setDuration(190L)
-                    .setInterpolator(EASE_OUT)
-                    .withLayer()
-                    .start();
+            if (onShowExtra != null) {
+                onShowExtra.run();
             }
         });
         return dialog;
@@ -97,7 +101,21 @@ public class BottomSheetHelper {
     public static void showOptions(Context ctx, String title, String subtitle, String[] options, int selectedIndex, OnOptionSelected callback) {
         if (!isContextAlive(ctx)) return;
         LinearLayout root = new LinearLayout(ctx);
-        BottomSheetDialog dialog = createStyledDialog(ctx, root);
+        final List<View> rows = new ArrayList<>();
+        BottomSheetDialog dialog = createStyledDialog(ctx, root, () -> {
+            if (!AnimationHelper.animationsEnabled()) return;
+            for (int i = 0; i < rows.size(); i++) {
+                View row = rows.get(i);
+                row.animate().cancel();
+                row.animate()
+                    .alpha(1f)
+                    .translationY(0f)
+                    .setStartDelay(Math.min(i, 6) * 20L)
+                    .setDuration(180L)
+                    .setInterpolator(AnimationHelper.EASE_OUT)
+                    .start();
+            }
+        });
 
         TextView tvTitle = new TextView(ctx);
         tvTitle.setText(title);
@@ -138,6 +156,8 @@ public class BottomSheetHelper {
         groupCard.setClipToOutline(true);
 
         boolean hasSelection = selectedIndex >= 0;
+        boolean animateRows = AnimationHelper.animationsEnabled();
+        float rowDy = dp(ctx, 6);
 
         for (int i = 0; i < options.length; i++) {
             final int idx = i;
@@ -199,16 +219,11 @@ public class BottomSheetHelper {
                 if (callback != null) callback.onSelect(idx);
             });
 
-            row.setAlpha(0f);
-            row.setTranslationY(dp(ctx, 6));
-            row.animate()
-                .alpha(1f)
-                .translationY(0f)
-                .setStartDelay(Math.min(i, 6) * 24L)
-                .setDuration(200L)
-                .setInterpolator(EASE_OUT)
-                .start();
-
+            if (animateRows) {
+                row.setAlpha(0f);
+                row.setTranslationY(rowDy);
+            }
+            rows.add(row);
             groupCard.addView(row);
 
             if (i < options.length - 1) {
@@ -297,7 +312,8 @@ public class BottomSheetHelper {
         btnOk.setLayoutParams(olp);
         AnimationHelper.attachPressScale(btnOk);
         btnOk.setOnClickListener(v -> {
-            HapticFeedback.tap(v);
+            if (destructive) HapticFeedback.reject(v);
+            else HapticFeedback.tap(v);
             dialog.dismiss();
             if (onConfirm != null) onConfirm.run();
         });

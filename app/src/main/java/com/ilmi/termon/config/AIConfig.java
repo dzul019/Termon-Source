@@ -39,6 +39,72 @@ public class AIConfig {
     public static volatile float STYLE_TEMPERATURE = 0.7f;
     public static volatile boolean IMAGE_GEN_MODE = false;
     private static volatile SecurePrefs cachedVault;
+    private static final Object CONFIG_LOCK = new Object();
+
+    public static final class Snapshot {
+        public final boolean aiEnabled;
+        public final boolean cortexEnabled;
+        public final String provider;
+        public final String apiKey;
+        public final String model;
+        public final String baseUrl;
+        public final String systemPrompt;
+        public final String thinkingLevel;
+        public final boolean webSearchEnabled;
+        public final float styleTemperature;
+        public final boolean imageGenMode;
+
+        public Snapshot(boolean aiEnabled, boolean cortexEnabled, String provider, String apiKey,
+                        String model, String baseUrl, String systemPrompt, String thinkingLevel,
+                        boolean webSearchEnabled, float styleTemperature, boolean imageGenMode) {
+            this.aiEnabled = aiEnabled;
+            this.cortexEnabled = cortexEnabled;
+            this.provider = provider != null ? provider : "";
+            this.apiKey = apiKey != null ? apiKey : "";
+            this.model = model != null ? model : "";
+            this.baseUrl = baseUrl != null ? baseUrl : "";
+            this.systemPrompt = systemPrompt != null ? systemPrompt : "";
+            this.thinkingLevel = thinkingLevel != null ? thinkingLevel : "medium";
+            this.webSearchEnabled = webSearchEnabled;
+            this.styleTemperature = styleTemperature;
+            this.imageGenMode = imageGenMode;
+        }
+    }
+
+    public static Snapshot getSnapshot() {
+        synchronized (CONFIG_LOCK) {
+            return new Snapshot(
+                AI_ENABLED,
+                CORTEX_ENABLED,
+                USER_PROVIDER,
+                USER_API_KEY,
+                USER_MODEL,
+                USER_BASE_URL,
+                USER_SYSTEM_PROMPT,
+                THINKING_LEVEL,
+                WEB_SEARCH_ENABLED,
+                STYLE_TEMPERATURE,
+                IMAGE_GEN_MODE
+            );
+        }
+    }
+
+    public static void applySnapshot(Snapshot snap) {
+        if (snap == null) return;
+        synchronized (CONFIG_LOCK) {
+            AI_ENABLED = snap.aiEnabled;
+            CORTEX_ENABLED = snap.cortexEnabled;
+            USER_PROVIDER = snap.provider;
+            USER_API_KEY = snap.apiKey;
+            USER_MODEL = snap.model;
+            USER_BASE_URL = snap.baseUrl;
+            USER_SYSTEM_PROMPT = snap.systemPrompt;
+            THINKING_LEVEL = snap.thinkingLevel;
+            WEB_SEARCH_ENABLED = snap.webSearchEnabled;
+            STYLE_TEMPERATURE = snap.styleTemperature;
+            IMAGE_GEN_MODE = snap.imageGenMode;
+        }
+    }
 
     public static boolean modelSupportsThinking(String modelId) {
         if (modelId == null || modelId.trim().isEmpty()) return false;
@@ -57,7 +123,7 @@ public class AIConfig {
             || m.contains("qwq") || m.contains("grok") || m.contains("thinking")
             || m.contains("glm-5") || m.contains("mimo");
     }
-    public static boolean CORTEX_ENABLED = true;
+    public static volatile boolean CORTEX_ENABLED = true;
 
     public static final String[] AVAILABLE_MODELS = {
         "openrouter/free",
@@ -72,62 +138,87 @@ public class AIConfig {
 
     public static void load(Context ctx) {
         if (ctx == null) return;
-        SharedPreferences p = prefs(ctx);
-        AI_ENABLED = p.getBoolean("ai_enabled", true);
-        CORTEX_ENABLED = p.getBoolean("cortex_enabled", true);
-        USER_SYSTEM_PROMPT = p.getString("user_system_prompt", "");
-        USER_PROVIDER = p.getString("user_provider", PROVIDER_GEMINI);
-        if (PROVIDER_FREE.equals(USER_PROVIDER)) USER_PROVIDER = PROVIDER_GEMINI;
-        String legacyKey = p.getString("user_api_key", "");
-        String legacyModel = p.getString("user_model", "openrouter/free");
-        String legacyBase = p.getString("user_base_url", "");
+        synchronized (CONFIG_LOCK) {
+            SharedPreferences p = prefs(ctx);
+            boolean aiEnabled = p.getBoolean("ai_enabled", true);
+            boolean cortexEnabled = p.getBoolean("cortex_enabled", true);
+            String sysPrompt = p.getString("user_system_prompt", "");
+            if (sysPrompt == null) sysPrompt = "";
+            String prov = p.contains("user_provider")
+                ? p.getString("user_provider", "")
+                : PROVIDER_GEMINI;
+            if (prov == null) prov = "";
+            prov = prov.trim();
+            String legacyKey = p.getString("user_api_key", "");
+            String legacyModel = p.getString("user_model", "openrouter/free");
+            String legacyBase = p.getString("user_base_url", "");
 
-        if (!legacyKey.isEmpty()) {
-            SharedPreferences.Editor ed = p.edit().remove("user_api_key");
-            if (!PROVIDER_FREE.equals(USER_PROVIDER)) {
-                if (vault(ctx).getString("key_" + USER_PROVIDER, "").isEmpty()) {
-                    vault(ctx).putString("key_" + USER_PROVIDER, legacyKey);
+            if (legacyKey != null && !legacyKey.isEmpty()) {
+                SharedPreferences.Editor ed = p.edit().remove("user_api_key");
+                if (!prov.isEmpty() && !PROVIDER_FREE.equals(prov)) {
+                    if (vault(ctx).getString("key_" + prov, "").isEmpty()) {
+                        vault(ctx).putString("key_" + prov, legacyKey);
+                    }
+                    if (p.getString("model_" + prov, "").isEmpty()) {
+                        ed.putString("model_" + prov, legacyModel)
+                            .putString("base_" + prov, legacyBase);
+                    }
                 }
-                if (p.getString("model_" + USER_PROVIDER, "").isEmpty()) {
-                    ed.putString("model_" + USER_PROVIDER, legacyModel)
-                        .putString("base_" + USER_PROVIDER, legacyBase);
-                }
+                ed.apply();
             }
-            ed.apply();
-        }
 
-        if (PROVIDER_FREE.equals(USER_PROVIDER)) {
-            USER_API_KEY = "";
-            USER_MODEL = "openrouter/free";
-            USER_BASE_URL = "";
-        } else {
-            USER_API_KEY = getKeyForProvider(ctx, USER_PROVIDER);
-            USER_MODEL = getModelForProvider(ctx, USER_PROVIDER);
-            USER_BASE_URL = getBaseUrlForProvider(ctx, USER_PROVIDER);
+            String apiKey;
+            String model;
+            String baseUrl;
+            if (PROVIDER_FREE.equals(prov)) {
+                apiKey = "";
+                model = "openrouter/free";
+                baseUrl = "";
+            } else if (prov.isEmpty()) {
+                apiKey = "";
+                model = "";
+                baseUrl = "";
+            } else {
+                apiKey = getKeyForProvider(ctx, prov);
+                model = getModelForProvider(ctx, prov);
+                baseUrl = getBaseUrlForProvider(ctx, prov);
+            }
+
+            AI_ENABLED = aiEnabled;
+            CORTEX_ENABLED = cortexEnabled;
+            USER_SYSTEM_PROMPT = sysPrompt;
+            USER_PROVIDER = prov;
+            USER_API_KEY = apiKey;
+            USER_MODEL = model;
+            USER_BASE_URL = baseUrl;
         }
     }
 
     public static void save(Context ctx) {
         if (ctx == null) return;
-        String prov = (USER_PROVIDER != null && !USER_PROVIDER.isEmpty()) ? USER_PROVIDER : PROVIDER_FREE;
-        SharedPreferences.Editor ed = prefs(ctx).edit()
-            .putBoolean("ai_enabled", AI_ENABLED)
-            .putBoolean("cortex_enabled", CORTEX_ENABLED)
-            .putString("user_provider", prov)
-            .remove("user_api_key")
-            .putString("user_model", USER_MODEL != null ? USER_MODEL : "")
-            .putString("user_base_url", USER_BASE_URL != null ? USER_BASE_URL : "")
-            .putString("user_system_prompt", USER_SYSTEM_PROMPT != null ? USER_SYSTEM_PROMPT : "");
-        if (!PROVIDER_FREE.equals(prov)) {
-            vault(ctx).putString("key_" + prov, USER_API_KEY != null ? USER_API_KEY : "");
-            if (USER_MODEL != null && !USER_MODEL.isEmpty()) {
-                ed.putString("model_" + prov, USER_MODEL);
+        synchronized (CONFIG_LOCK) {
+            String prov = USER_PROVIDER != null ? USER_PROVIDER.trim() : "";
+            String key = USER_API_KEY != null ? USER_API_KEY : "";
+            String model = USER_MODEL != null ? USER_MODEL : "";
+            String baseUrl = USER_BASE_URL != null ? USER_BASE_URL : "";
+            String sysPrompt = USER_SYSTEM_PROMPT != null ? USER_SYSTEM_PROMPT : "";
+            SharedPreferences.Editor ed = prefs(ctx).edit()
+                .putBoolean("ai_enabled", AI_ENABLED)
+                .putBoolean("cortex_enabled", CORTEX_ENABLED)
+                .putString("user_provider", prov)
+                .remove("user_api_key")
+                .putString("user_model", model)
+                .putString("user_base_url", baseUrl)
+                .putString("user_system_prompt", sysPrompt);
+            if (!prov.isEmpty() && !PROVIDER_FREE.equals(prov)) {
+                vault(ctx).putString("key_" + prov, key);
+                if (!model.isEmpty()) {
+                    ed.putString("model_" + prov, model);
+                }
+                ed.putString("base_" + prov, baseUrl);
             }
-            if (USER_BASE_URL != null) {
-                ed.putString("base_" + prov, USER_BASE_URL);
-            }
+            ed.apply();
         }
-        ed.apply();
     }
 
     private static SecurePrefs vault(Context ctx) {
@@ -208,17 +299,30 @@ public class AIConfig {
 
     public static void selectProvider(Context ctx, String provider) {
         if (ctx == null || provider == null) return;
-        USER_PROVIDER = provider;
-        if (PROVIDER_FREE.equals(provider)) {
-            USER_API_KEY = "";
-            USER_MODEL = "openrouter/free";
-            USER_BASE_URL = "";
-        } else {
-            USER_API_KEY = getKeyForProvider(ctx, provider);
-            USER_MODEL = getModelForProvider(ctx, provider);
-            USER_BASE_URL = getBaseUrlForProvider(ctx, provider);
+        synchronized (CONFIG_LOCK) {
+            String prov = provider.trim();
+            String apiKey;
+            String model;
+            String baseUrl;
+            if (PROVIDER_FREE.equals(prov)) {
+                apiKey = "";
+                model = "openrouter/free";
+                baseUrl = "";
+            } else if (prov.isEmpty()) {
+                apiKey = "";
+                model = "";
+                baseUrl = "";
+            } else {
+                apiKey = getKeyForProvider(ctx, prov);
+                model = getModelForProvider(ctx, prov);
+                baseUrl = getBaseUrlForProvider(ctx, prov);
+            }
+            USER_PROVIDER = prov;
+            USER_API_KEY = apiKey;
+            USER_MODEL = model;
+            USER_BASE_URL = baseUrl;
+            save(ctx);
         }
-        save(ctx);
     }
 
     public static List<String> getConfiguredProviders(Context ctx) {
@@ -246,14 +350,16 @@ public class AIConfig {
     }
 
     public static String getEffectiveProvider() {
-        if (USER_API_KEY == null || USER_API_KEY.trim().isEmpty()) {
-            return "";
+        synchronized (CONFIG_LOCK) {
+            if (USER_API_KEY == null || USER_API_KEY.trim().isEmpty()) {
+                return "";
+            }
+            if (USER_PROVIDER == null || USER_PROVIDER.isEmpty() || PROVIDER_FREE.equals(USER_PROVIDER)) {
+                String det = detectProviderFromKey(USER_API_KEY);
+                return PROVIDER_FREE.equals(det) ? "" : det;
+            }
+            return USER_PROVIDER;
         }
-        if (USER_PROVIDER == null || USER_PROVIDER.isEmpty() || PROVIDER_FREE.equals(USER_PROVIDER)) {
-            String det = detectProviderFromKey(USER_API_KEY);
-            return PROVIDER_FREE.equals(det) ? "" : det;
-        }
-        return USER_PROVIDER;
     }
 
     public static String[] getModelsForProvider(String provider) {
@@ -315,11 +421,15 @@ public class AIConfig {
     }
 
     public static String getActiveModelLabel() {
-        String prov = getEffectiveProvider();
+        String prov;
+        String rawM;
+        synchronized (CONFIG_LOCK) {
+            prov = getEffectiveProvider();
+            rawM = (USER_MODEL != null) ? USER_MODEL.trim() : "";
+        }
         if (prov.isEmpty() || PROVIDER_FREE.equals(prov)) return "Atur API Key";
         String[] list = getModelsForProvider(prov);
         String fallback = list.length > 0 ? list[0] : "Pilih Model";
-        String rawM = (USER_MODEL != null) ? USER_MODEL.trim() : "";
         if (rawM.isEmpty() || ("openrouter/free".equals(rawM) && !PROVIDER_OPENROUTER.equals(prov))) {
             return fallback;
         }
@@ -360,7 +470,9 @@ public class AIConfig {
     }
 
     public static boolean useUserApi() {
-        return USER_API_KEY != null && !USER_API_KEY.trim().isEmpty();
+        synchronized (CONFIG_LOCK) {
+            return USER_API_KEY != null && !USER_API_KEY.trim().isEmpty();
+        }
     }
 
     public static String getSystemLanguage() {

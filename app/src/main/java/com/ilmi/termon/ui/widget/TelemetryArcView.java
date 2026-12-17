@@ -1,11 +1,17 @@
 package com.ilmi.termon.ui.widget;
 
+import android.animation.ArgbEvaluator;
 import android.animation.ValueAnimator;
 import android.content.Context;
 import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.SweepGradient;
 import android.util.AttributeSet;
+import android.util.DisplayMetrics;
+import android.util.TypedValue;
 import android.view.View;
 import android.view.animation.PathInterpolator;
 import androidx.annotation.Nullable;
@@ -17,7 +23,9 @@ import com.ilmi.termon.ui.AnimationHelper;
 public class TelemetryArcView extends View {
     private static final float START_ANGLE = 145f;
     private static final float SWEEP_MAX = 250f;
+    private static final PathInterpolator EASE_OUT = new PathInterpolator(0.22f, 1.00f, 0.36f, 1.00f);
 
+    private final ArgbEvaluator colorEvaluator = new ArgbEvaluator();
     private final Paint trackPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint tickPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint progressPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -26,6 +34,14 @@ public class TelemetryArcView extends View {
     private final Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF arcRect = new RectF();
+    private final Matrix gradientMatrix = new Matrix();
+    private final float density;
+    private final int colStroke;
+    private final int colTextSecondary;
+    private int cachedTone;
+    private int shaderTone = 0;
+    private float shaderCx = -1f;
+    private float shaderCy = -1f;
 
     private float currentProgress = 0.65f;
     private float targetProgress = 0.65f;
@@ -44,7 +60,11 @@ public class TelemetryArcView extends View {
 
     public TelemetryArcView(Context context, @Nullable AttributeSet attrs, int defStyleAttr) {
         super(context, attrs, defStyleAttr);
-        float d = context.getResources().getDisplayMetrics().density;
+        DisplayMetrics dm = context.getResources().getDisplayMetrics();
+        density = dm.density;
+        float d = density;
+        colStroke = ContextCompat.getColor(context, R.color.stroke);
+        colTextSecondary = ContextCompat.getColor(context, R.color.text_secondary);
 
         trackPaint.setStyle(Paint.Style.STROKE);
         trackPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -65,15 +85,16 @@ public class TelemetryArcView extends View {
         dotPaint.setStyle(Paint.Style.FILL);
 
         titlePaint.setColor(ContextCompat.getColor(context, R.color.text));
-        titlePaint.setTextSize(19f * d);
+        titlePaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 19f, dm));
         titlePaint.setTextAlign(Paint.Align.CENTER);
         titlePaint.setFakeBoldText(true);
 
         subPaint.setColor(ContextCompat.getColor(context, R.color.text_secondary));
-        subPaint.setTextSize(9f * d);
+        subPaint.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 9f, dm));
         subPaint.setTextAlign(Paint.Align.CENTER);
         subPaint.setLetterSpacing(0.08f);
         subPaint.setFakeBoldText(true);
+        cachedTone = activeToneColor();
     }
 
     public void setTelemetry(float progress, String title, String subtitle, int colorResId) {
@@ -87,8 +108,13 @@ public class TelemetryArcView extends View {
         this.title = title != null ? title : "";
         this.subtitle = subtitle != null ? subtitle : "";
         this.modeBucket = bucket;
+        final int fromTone = this.cachedTone;
+        final int toTone = activeToneColor();
+        final float fromProgress = this.currentProgress;
 
-        if (Math.abs(clamped - targetProgress) < 0.01f && Math.abs(currentProgress - clamped) < 0.01f) {
+        if (Math.abs(clamped - targetProgress) < 0.01f
+            && Math.abs(currentProgress - clamped) < 0.01f
+            && fromTone == toTone) {
             invalidate();
             return;
         }
@@ -96,14 +122,17 @@ public class TelemetryArcView extends View {
         if (sweepAnim != null) sweepAnim.cancel();
         if (!AnimationHelper.animationsEnabled()) {
             currentProgress = targetProgress;
+            cachedTone = toTone;
             invalidate();
             return;
         }
-        sweepAnim = ValueAnimator.ofFloat(currentProgress, targetProgress);
+        sweepAnim = ValueAnimator.ofFloat(0f, 1f);
         sweepAnim.setDuration(360L);
-        sweepAnim.setInterpolator(new PathInterpolator(0.22f, 1.00f, 0.36f, 1.00f));
+        sweepAnim.setInterpolator(EASE_OUT);
         sweepAnim.addUpdateListener(a -> {
-            currentProgress = (float) a.getAnimatedValue();
+            float frac = (float) a.getAnimatedValue();
+            currentProgress = fromProgress + (targetProgress - fromProgress) * frac;
+            cachedTone = (int) colorEvaluator.evaluate(frac, fromTone, toTone);
             invalidate();
         });
         sweepAnim.start();
@@ -116,6 +145,34 @@ public class TelemetryArcView extends View {
         return ProfileState.getModeAccentColor(getContext(), slot);
     }
 
+    private void updateArcShader(float cx, float cy, int tone) {
+        if (shaderTone == tone && Math.abs(shaderCx - cx) < 0.5f && Math.abs(shaderCy - cy) < 0.5f
+            && progressPaint.getShader() != null) {
+            return;
+        }
+        shaderTone = tone;
+        shaderCx = cx;
+        shaderCy = cy;
+        int startCol = Color.argb(145, Color.red(tone), Color.green(tone), Color.blue(tone));
+        int brightCol = Color.argb(
+            255,
+            Math.min(255, Color.red(tone) + 32),
+            Math.min(255, Color.green(tone) + 32),
+            Math.min(255, Color.blue(tone) + 32)
+        );
+        float sweepEndFrac = SWEEP_MAX / 360f;
+        SweepGradient sg = new SweepGradient(
+            cx,
+            cy,
+            new int[]{startCol, tone, brightCol, startCol},
+            new float[]{0f, sweepEndFrac * 0.58f, sweepEndFrac, 1f}
+        );
+        gradientMatrix.reset();
+        gradientMatrix.setRotate(START_ANGLE - 4f, cx, cy);
+        sg.setLocalMatrix(gradientMatrix);
+        progressPaint.setShader(sg);
+    }
+
     @Override
     protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);
@@ -123,25 +180,31 @@ public class TelemetryArcView extends View {
         float h = getHeight();
         if (w <= 0f || h <= 0f) return;
 
-        float d = getResources().getDisplayMetrics().density;
+        float d = density;
         float cx = w * 0.5f;
         float cy = h * 0.52f;
         float r = Math.min(w, h) * 0.39f;
 
-        int tone = activeToneColor();
-        int mutedTick = ContextCompat.getColor(getContext(), R.color.stroke);
+        int tone = cachedTone;
+        int mutedTick = colStroke;
 
         float tickOuter = r + 6.8f * d;
         float tickInner = r + 4.4f * d;
         int tickCount = 12;
-        tickPaint.setColor(mutedTick);
         for (int i = 0; i <= tickCount; i++) {
             float frac = i / (float) tickCount;
             double rad = Math.toRadians(START_ANGLE + frac * SWEEP_MAX);
             float cos = (float) Math.cos(rad);
             float sin = (float) Math.sin(rad);
             boolean major = (i % 3 == 0);
-            tickPaint.setAlpha(major ? 165 : 80);
+            boolean lit = frac <= currentProgress + 0.005f;
+            if (lit) {
+                tickPaint.setColor(tone);
+                tickPaint.setAlpha(major ? 235 : 155);
+            } else {
+                tickPaint.setColor(mutedTick);
+                tickPaint.setAlpha(major ? 165 : 80);
+            }
             float inner = major ? (tickInner - 1.3f * d) : tickInner;
             canvas.drawLine(cx + cos * inner, cy + sin * inner, cx + cos * tickOuter, cy + sin * tickOuter, tickPaint);
         }
@@ -150,7 +213,7 @@ public class TelemetryArcView extends View {
         canvas.drawArc(arcRect, START_ANGLE, SWEEP_MAX, false, trackPaint);
 
         float sweep = SWEEP_MAX * currentProgress;
-        progressPaint.setColor(tone);
+        updateArcShader(cx, cy, tone);
         canvas.drawArc(arcRect, START_ANGLE, sweep, false, progressPaint);
 
         double tipRad = Math.toRadians(START_ANGLE + sweep);
@@ -160,9 +223,19 @@ public class TelemetryArcView extends View {
         dotPaint.setColor(tone);
         canvas.drawCircle(tx, ty, 2.8f * d, dotPaint);
 
-        canvas.drawText(title, cx, cy + 4f * d, titlePaint);
-        subPaint.setColor(ContextCompat.getColor(getContext(), R.color.text_secondary));
-        canvas.drawText(subtitle, cx, cy + 20f * d, subPaint);
+        Paint.FontMetrics titleFm = titlePaint.getFontMetrics();
+        Paint.FontMetrics subFm = subPaint.getFontMetrics();
+        float titleH = titleFm.descent - titleFm.ascent;
+        float subH = subFm.descent - subFm.ascent;
+        float gap = 3f * d;
+        float totalH = titleH + gap + subH;
+        float topY = cy - totalH * 0.5f;
+        float titleBaseY = topY - titleFm.ascent;
+        float subBaseY = topY + titleH + gap - subFm.ascent;
+
+        canvas.drawText(title, cx, titleBaseY, titlePaint);
+        subPaint.setColor(colTextSecondary);
+        canvas.drawText(subtitle, cx, subBaseY, subPaint);
     }
 
     @Override

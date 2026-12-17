@@ -17,6 +17,7 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.view.animation.PathInterpolator;
 import android.widget.ImageView;
@@ -26,11 +27,14 @@ import java.util.Locale;
 
 public class GameSessionSummaryOverlay {
     private static final PathInterpolator SPRING = new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f);
+    private static final PathInterpolator EXIT_EASE = new PathInterpolator(0.4f, 0.0f, 1.0f, 1.0f);
     private static final int ACCENT = 0xFF10B981;
     private final Context ctx;
     private final WindowManager wm;
     private final Handler mainHandler;
     private View cardView;
+    private Runnable autoDismissTask;
+    private boolean dismissing = false;
 
     public GameSessionSummaryOverlay(Context ctx, WindowManager wm, Handler mainHandler) {
         this.ctx = ctx;
@@ -42,6 +46,23 @@ public class GameSessionSummaryOverlay {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.getResources().getDisplayMetrics()));
     }
 
+    private int getTopSafeInset() {
+        int top = 0;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+                WindowInsets wi = wm.getCurrentWindowMetrics().getWindowInsets();
+                top = Math.max(0, wi.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout() | WindowInsets.Type.statusBars()).top);
+            }
+        } catch (Throwable ignored) {}
+        if (top <= 0) {
+            try {
+                int resId = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+                if (resId > 0) top = ctx.getResources().getDimensionPixelSize(resId);
+            } catch (Throwable ignored) {}
+        }
+        return top;
+    }
+
     private GradientDrawable box(int fill, int stroke, float rDp) {
         GradientDrawable gd = new GradientDrawable();
         gd.setColor(fill);
@@ -50,9 +71,33 @@ public class GameSessionSummaryOverlay {
         return gd;
     }
 
+    private void dismissAnimated() {
+        if (autoDismissTask != null && mainHandler != null) {
+            mainHandler.removeCallbacks(autoDismissTask);
+            autoDismissTask = null;
+        }
+        final View cv = cardView;
+        if (cv == null || dismissing) return;
+        dismissing = true;
+        cv.animate().cancel();
+        cv.animate()
+            .alpha(0f)
+            .translationY(-dp(16))
+            .setDuration(180L)
+            .setInterpolator(EXIT_EASE)
+            .withEndAction(this::dismiss)
+            .start();
+    }
+
     public void dismiss() {
+        if (autoDismissTask != null && mainHandler != null) {
+            mainHandler.removeCallbacks(autoDismissTask);
+            autoDismissTask = null;
+        }
+        dismissing = false;
         try {
             if (cardView != null) {
+                cardView.animate().cancel();
                 if (cardView.isAttachedToWindow()) wm.removeView(cardView);
                 cardView = null;
             }
@@ -144,9 +189,12 @@ public class GameSessionSummaryOverlay {
             TextView tag = new TextView(ctx);
             tag.setText("RINGKASAN SESI · " + durTxt);
             tag.setTextColor(ACCENT);
-            tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
+            tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
             tag.setTypeface(null, Typeface.BOLD);
             tag.setLetterSpacing(0.08f);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                tag.setFontFeatureSettings("tnum");
+            }
             titleCol.addView(tag);
             TextView name = new TextView(ctx);
             name.setText(appName);
@@ -161,8 +209,10 @@ public class GameSessionSummaryOverlay {
             TextView closeBtn = new TextView(ctx);
             closeBtn.setText("×");
             closeBtn.setTextColor(0xFFA1A1AA);
-            closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f);
-            closeBtn.setPadding(dp(8), dp(2), dp(4), dp(2));
+            closeBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
+            closeBtn.setGravity(Gravity.CENTER);
+            closeBtn.setLayoutParams(new LinearLayout.LayoutParams(dp(36), dp(36)));
+            closeBtn.setOnClickListener(v -> dismissAnimated());
             header.addView(closeBtn);
             card.addView(header);
 
@@ -181,7 +231,7 @@ public class GameSessionSummaryOverlay {
             addMetric(grid, "BATERAI", bStr, 0xFF38BDF8);
             card.addView(grid);
 
-            card.setOnClickListener(v -> dismiss());
+            card.setOnClickListener(v -> dismissAnimated());
 
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                 dp(304),
@@ -190,19 +240,23 @@ public class GameSessionSummaryOverlay {
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
             );
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            }
             lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
-            lp.y = dp(22);
+            lp.y = getTopSafeInset() + dp(14);
 
             card.setAlpha(0f);
             card.setTranslationY(-dp(20));
             cardView = card;
             wm.addView(card, lp);
             card.animate().alpha(1f).translationY(0f).setDuration(220L).setInterpolator(SPRING).start();
-            mainHandler.postDelayed(() -> {
+            autoDismissTask = () -> {
                 if (cardView == card) {
-                    card.animate().alpha(0f).translationY(-dp(16)).setDuration(180L).withEndAction(this::dismiss).start();
+                    dismissAnimated();
                 }
-            }, 6000L);
+            };
+            mainHandler.postDelayed(autoDismissTask, 6000L);
         } catch (Throwable ignored) {}
     }
 
@@ -214,7 +268,7 @@ public class GameSessionSummaryOverlay {
         TextView k = new TextView(ctx);
         k.setText(lbl);
         k.setTextColor(0xFF94A3B8);
-        k.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8f);
+        k.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
         k.setTypeface(null, Typeface.BOLD);
         col.addView(k);
         TextView v = new TextView(ctx);

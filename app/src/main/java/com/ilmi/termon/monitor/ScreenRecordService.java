@@ -96,14 +96,19 @@ public class ScreenRecordService extends Service {
     private MediaMuxer muxer;
     private Surface inputSurface;
     private ParcelFileDescriptor outputPfd;
+    private Uri outputUri;
     private Thread videoDrainThread;
     private Thread audioThread;
 
     private volatile boolean running = false;
+    private volatile boolean foregroundStarted = false;
     private volatile boolean wantAudioTrack = false;
+    private volatile boolean audioFailed = false;
+    private volatile boolean wroteAnySample = false;
     private volatile int videoTrackIndex = -1;
     private volatile int audioTrackIndex = -1;
     private volatile boolean muxerStarted = false;
+    private volatile long pipelineStartMs = 0L;
     private volatile long pauseStartedUs = 0L;
     private volatile long pausedAccumUs = 0L;
 
@@ -185,11 +190,17 @@ public class ScreenRecordService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         if (intent == null) {
+            if (!foregroundStarted) {
+                startForegroundSafely(false);
+            }
             stopSelf();
             return START_NOT_STICKY;
         }
         String action = intent.getAction();
         if (ACTION_STOP.equals(action)) {
+            if (!foregroundStarted) {
+                startForegroundSafely(false);
+            }
             stopPipelineAndSelf();
             return START_NOT_STICKY;
         }
@@ -205,42 +216,52 @@ public class ScreenRecordService extends Service {
             Intent resData = intent.getParcelableExtra(EXTRA_RESULT_DATA);
             int audioMode = intent.getIntExtra(EXTRA_AUDIO_MODE, AUDIO_INTERNAL);
             if (resData == null) {
+                if (!foregroundStarted) {
+                    startForegroundSafely(false);
+                }
                 stopSelf();
                 return START_NOT_STICKY;
             }
             startForegroundRecord();
             startPipeline(resCode, resData, audioMode);
+            return START_NOT_STICKY;
         }
+        if (!foregroundStarted) {
+            startForegroundSafely(false);
+        }
+        stopSelf();
         return START_NOT_STICKY;
     }
 
     private void togglePauseResume() {
         if (!isRecording || !running) return;
         long nowUs = SystemClock.elapsedRealtimeNanos() / 1000L;
-        if (!isPaused) {
-            activeElapsedMs += Math.max(0L, SystemClock.elapsedRealtime() - segmentStartMs);
-            pauseStartedUs = nowUs;
-            isPaused = true;
-            if (pillPauseBtn != null) pillPauseBtn.setPaused(true);
-        } else {
-            if (pauseStartedUs > 0L && nowUs > pauseStartedUs) {
-                pausedAccumUs += (nowUs - pauseStartedUs);
+        synchronized (muxLock) {
+            if (!isPaused) {
+                activeElapsedMs += Math.max(0L, SystemClock.elapsedRealtime() - segmentStartMs);
+                pauseStartedUs = nowUs;
+                isPaused = true;
+                if (pillPauseBtn != null) pillPauseBtn.setPaused(true);
+            } else {
+                if (pauseStartedUs > 0L && nowUs > pauseStartedUs) {
+                    pausedAccumUs += (nowUs - pauseStartedUs);
+                }
+                pauseStartedUs = 0L;
+                segmentStartMs = SystemClock.elapsedRealtime();
+                isPaused = false;
+                if (pillPauseBtn != null) pillPauseBtn.setPaused(false);
             }
-            pauseStartedUs = 0L;
-            segmentStartMs = SystemClock.elapsedRealtime();
-            isPaused = false;
-            if (pillPauseBtn != null) pillPauseBtn.setPaused(false);
         }
     }
 
-    private void startForegroundRecord() {
+    private Notification buildRecordNotification() {
         createChannel();
         Intent stopI = new Intent(this, ScreenRecordService.class);
         stopI.setAction(ACTION_STOP);
         int pFlags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M ? PendingIntent.FLAG_IMMUTABLE : 0);
         PendingIntent stopPi = PendingIntent.getService(this, 8613, stopI, pFlags);
 
-        Notification notif = new NotificationCompat.Builder(this, CHANNEL_ID)
+        return new NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_gs_rec)
             .setContentTitle("Rekam Layar")
             .setContentText("Ketuk untuk berhenti")
@@ -249,18 +270,51 @@ public class ScreenRecordService extends Service {
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .setContentIntent(stopPi)
             .build();
+    }
 
+    private void startForegroundSafely(boolean includeMic) {
+        Notification notif = buildRecordNotification();
         if (Build.VERSION.SDK_INT >= 34) {
             int fgsType = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION;
-            if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            if (includeMic && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                 fgsType |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
             }
-            startForeground(NOTIF_ID, notif, fgsType);
+            try {
+                startForeground(NOTIF_ID, notif, fgsType);
+                foregroundStarted = true;
+                return;
+            } catch (Throwable ignored) {}
+            if (fgsType != ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION) {
+                try {
+                    startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                    foregroundStarted = true;
+                    return;
+                } catch (Throwable ignored) {}
+            }
+            try {
+                startForeground(NOTIF_ID, notif);
+                foregroundStarted = true;
+            } catch (Throwable ignored) {}
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+            try {
+                startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION);
+                foregroundStarted = true;
+            } catch (Throwable ignored) {
+                try {
+                    startForeground(NOTIF_ID, notif);
+                    foregroundStarted = true;
+                } catch (Throwable ignored2) {}
+            }
         } else {
-            startForeground(NOTIF_ID, notif);
+            try {
+                startForeground(NOTIF_ID, notif);
+                foregroundStarted = true;
+            } catch (Throwable ignored) {}
         }
+    }
+
+    private void startForegroundRecord() {
+        startForegroundSafely(true);
     }
 
     private void createChannel() {
@@ -358,17 +412,20 @@ public class ScreenRecordService extends Service {
             wantAudioTrack = setupAudioPipeline(audioMode);
 
             String fname = "Termon_" + new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date()) + ".mp4";
+            outputUri = null;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 ContentValues cv = new ContentValues();
                 cv.put(MediaStore.Video.Media.DISPLAY_NAME, fname);
                 cv.put(MediaStore.Video.Media.MIME_TYPE, "video/mp4");
                 cv.put(MediaStore.Video.Media.RELATIVE_PATH, Environment.DIRECTORY_MOVIES + "/Termon");
+                cv.put(MediaStore.Video.Media.IS_PENDING, 1);
                 ContentResolver cr = getContentResolver();
                 Uri uri = cr.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, cv);
                 if (uri == null) {
                     stopPipelineAndSelf();
                     return;
                 }
+                outputUri = uri;
                 outputPfd = cr.openFileDescriptor(uri, "rw");
                 if (outputPfd == null) {
                     stopPipelineAndSelf();
@@ -392,8 +449,11 @@ public class ScreenRecordService extends Service {
             running = true;
             isRecording = true;
             isPaused = false;
+            audioFailed = false;
+            wroteAnySample = false;
             activeElapsedMs = 0L;
             segmentStartMs = SystemClock.elapsedRealtime();
+            pipelineStartMs = segmentStartMs;
             pauseStartedUs = 0L;
             pausedAccumUs = 0L;
             videoTrackIndex = -1;
@@ -428,6 +488,8 @@ public class ScreenRecordService extends Service {
         if (audioMode == AUDIO_OFF) return false;
         boolean hasMicPerm = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED;
         if (!hasMicPerm) return false;
+        AudioRecord rec = null;
+        MediaCodec aEnc = null;
         try {
             int chMask = AudioFormat.CHANNEL_IN_STEREO;
             int chCount = 2;
@@ -440,7 +502,6 @@ public class ScreenRecordService extends Service {
             if (minBuf <= 0) minBuf = 4096;
             int bufSize = Math.max(minBuf * 4, 16384);
 
-            AudioRecord rec = null;
             if (audioMode == AUDIO_INTERNAL && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mediaProjection != null) {
                 try {
                     AudioPlaybackCaptureConfiguration cfg = new AudioPlaybackCaptureConfiguration.Builder(mediaProjection)
@@ -525,18 +586,34 @@ public class ScreenRecordService extends Service {
             aFmt.setInteger(MediaFormat.KEY_BIT_RATE, chCount >= 2 ? AUDIO_BIT_RATE : 128000);
             aFmt.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, bufSize);
 
-            MediaCodec aEnc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
+            aEnc = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC);
             aEnc.configure(aFmt, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             aEnc.start();
             rec.startRecording();
 
             audioRecord = rec;
             audioEncoder = aEnc;
+            rec = null;
+            aEnc = null;
             return true;
         } catch (Throwable ignored) {
-            try { if (audioRecord != null) audioRecord.release(); } catch (Throwable ignored2) {}
+            if (rec != null) {
+                try { rec.stop(); } catch (Throwable ignored2) {}
+                try { rec.release(); } catch (Throwable ignored2) {}
+            }
+            if (aEnc != null) {
+                try { aEnc.stop(); } catch (Throwable ignored2) {}
+                try { aEnc.release(); } catch (Throwable ignored2) {}
+            }
+            if (audioRecord != null) {
+                try { audioRecord.stop(); } catch (Throwable ignored2) {}
+                try { audioRecord.release(); } catch (Throwable ignored2) {}
+            }
             audioRecord = null;
-            try { if (audioEncoder != null) audioEncoder.release(); } catch (Throwable ignored2) {}
+            if (audioEncoder != null) {
+                try { audioEncoder.stop(); } catch (Throwable ignored2) {}
+                try { audioEncoder.release(); } catch (Throwable ignored2) {}
+            }
             audioEncoder = null;
             return false;
         }
@@ -545,6 +622,11 @@ public class ScreenRecordService extends Service {
     private void tryStartMuxerLocked() {
         if (muxerStarted || muxer == null) return;
         boolean videoReady = videoTrackIndex >= 0;
+        boolean audioTimedOut = wantAudioTrack && audioTrackIndex < 0
+            && (audioFailed || (pipelineStartMs > 0L && (SystemClock.elapsedRealtime() - pipelineStartMs) >= 1500L));
+        if (audioTimedOut) {
+            wantAudioTrack = false;
+        }
         boolean audioReady = !wantAudioTrack || audioTrackIndex >= 0;
         if (videoReady && audioReady) {
             muxer.start();
@@ -562,17 +644,26 @@ public class ScreenRecordService extends Service {
                 int idx = videoEncoder.dequeueOutputBuffer(info, 25000L);
                 if (idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     synchronized (muxLock) {
-                        if (videoTrackIndex < 0 && muxer != null) {
+                        if (!muxerStarted && videoTrackIndex < 0 && muxer != null) {
                             videoTrackIndex = muxer.addTrack(videoEncoder.getOutputFormat());
+                            tryStartMuxerLocked();
+                        }
+                    }
+                } else if (idx == MediaCodec.INFO_TRY_AGAIN_LATER) {
+                    if (!muxerStarted && videoTrackIndex >= 0) {
+                        synchronized (muxLock) {
                             tryStartMuxerLocked();
                         }
                     }
                 } else if (idx >= 0) {
                     ByteBuffer buf = videoEncoder.getOutputBuffer(idx);
-                    if (buf != null && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0 && !isPaused) {
+                    if (buf != null && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
                         synchronized (muxLock) {
-                            if (muxerStarted && muxer != null && videoTrackIndex >= 0) {
-                                if (basePtsUs < 0L) basePtsUs = info.presentationTimeUs;
+                            if (!muxerStarted) {
+                                tryStartMuxerLocked();
+                            }
+                            if (!isPaused && muxerStarted && muxer != null && videoTrackIndex >= 0) {
+                                if (basePtsUs < 0L) basePtsUs = info.presentationTimeUs - pausedAccumUs;
                                 long pts = Math.max(0L, info.presentationTimeUs - basePtsUs - pausedAccumUs);
                                 if (pts <= lastPtsUs) pts = lastPtsUs + 1000L;
                                 lastPtsUs = pts;
@@ -580,6 +671,7 @@ public class ScreenRecordService extends Service {
                                 buf.position(info.offset);
                                 buf.limit(info.offset + info.size);
                                 muxer.writeSampleData(videoTrackIndex, buf, info);
+                                wroteAnySample = true;
                             }
                         }
                     }
@@ -593,16 +685,22 @@ public class ScreenRecordService extends Service {
 
     private void audioLoop() {
         try { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_AUDIO); } catch (Throwable ignored) {}
-        int bytesPerFrame = Math.max(2, activeAudioChannels * 2);
         byte[] pcm = new byte[4096];
         MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        long totalFrames = 0L;
+        long audioBasePtsUs = -1L;
         long lastAudioPtsUs = -1L;
-        while (running) {
-            try {
+        try {
+            while (running) {
                 if (audioRecord == null || audioEncoder == null) break;
                 int read = audioRecord.read(pcm, 0, pcm.length);
-                if (read > 0 && !isPaused) {
+                if (read < 0) {
+                    audioFailed = true;
+                    synchronized (muxLock) {
+                        tryStartMuxerLocked();
+                    }
+                    break;
+                }
+                if (read > 0 && (!isPaused || audioTrackIndex < 0)) {
                     int offset = 0;
                     while (offset < read && running) {
                         int inIdx = audioEncoder.dequeueInputBuffer(10000L);
@@ -612,33 +710,34 @@ public class ScreenRecordService extends Service {
                         inBuf.clear();
                         int toPut = Math.min(read - offset, inBuf.remaining());
                         inBuf.put(pcm, offset, toPut);
-                        long pts = (totalFrames * 1_000_000L) / AUDIO_SAMPLE_RATE;
-                        totalFrames += (toPut / bytesPerFrame);
+                        long inPtsUs = SystemClock.elapsedRealtimeNanos() / 1000L;
                         offset += toPut;
-                        audioEncoder.queueInputBuffer(inIdx, 0, toPut, pts, 0);
+                        audioEncoder.queueInputBuffer(inIdx, 0, toPut, inPtsUs, 0);
                     }
                 }
                 int outIdx = audioEncoder.dequeueOutputBuffer(info, 2000L);
                 while (outIdx >= 0 || outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     if (outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                         synchronized (muxLock) {
-                            if (audioTrackIndex < 0 && muxer != null) {
+                            if (!muxerStarted && wantAudioTrack && audioTrackIndex < 0 && muxer != null) {
                                 audioTrackIndex = muxer.addTrack(audioEncoder.getOutputFormat());
                                 tryStartMuxerLocked();
                             }
                         }
                     } else if (outIdx >= 0) {
                         ByteBuffer outBuf = audioEncoder.getOutputBuffer(outIdx);
-                        if (outBuf != null && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0 && !isPaused) {
+                        if (outBuf != null && (info.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && info.size > 0) {
                             synchronized (muxLock) {
-                                if (muxerStarted && muxer != null && audioTrackIndex >= 0) {
-                                    long pts = Math.max(0L, info.presentationTimeUs);
+                                if (!isPaused && muxerStarted && muxer != null && audioTrackIndex >= 0) {
+                                    if (audioBasePtsUs < 0L) audioBasePtsUs = info.presentationTimeUs - pausedAccumUs;
+                                    long pts = Math.max(0L, info.presentationTimeUs - audioBasePtsUs - pausedAccumUs);
                                     if (pts <= lastAudioPtsUs) pts = lastAudioPtsUs + 1000L;
                                     lastAudioPtsUs = pts;
                                     info.presentationTimeUs = pts;
                                     outBuf.position(info.offset);
                                     outBuf.limit(info.offset + info.size);
                                     muxer.writeSampleData(audioTrackIndex, outBuf, info);
+                                    wroteAnySample = true;
                                 }
                             }
                         }
@@ -646,8 +745,15 @@ public class ScreenRecordService extends Service {
                     }
                     outIdx = audioEncoder.dequeueOutputBuffer(info, 0L);
                 }
-            } catch (Throwable ignored) {
-                break;
+            }
+        } catch (Throwable ignored) {
+            audioFailed = true;
+        } finally {
+            if (audioTrackIndex < 0) {
+                audioFailed = true;
+                synchronized (muxLock) {
+                    tryStartMuxerLocked();
+                }
             }
         }
     }
@@ -810,81 +916,136 @@ public class ScreenRecordService extends Service {
     private synchronized void stopPipelineAndSelf() {
         boolean hasResources = running || isRecording || mediaProjection != null || virtualDisplay != null
             || videoEncoder != null || audioEncoder != null || audioRecord != null || muxer != null
-            || inputSurface != null || outputPfd != null || pillView != null;
+            || inputSurface != null || outputPfd != null || outputUri != null || pillView != null;
         if (!hasResources) {
+            if (foregroundStarted) {
+                try { stopForeground(true); } catch (Throwable ignored) {}
+                foregroundStarted = false;
+            }
             stopSelf();
             return;
         }
-        running = false;
-        isRecording = false;
-        isPaused = false;
-        activeElapsedMs = 0L;
-        segmentStartMs = 0L;
-        mainHandler.removeCallbacks(timerTick);
-        mainHandler.post(this::removeControlsPill);
+        try {
+            running = false;
+            isRecording = false;
+            isPaused = false;
+            activeElapsedMs = 0L;
+            segmentStartMs = 0L;
+            pipelineStartMs = 0L;
+            mainHandler.removeCallbacks(timerTick);
+            mainHandler.post(this::removeControlsPill);
 
-        try {
-            if (audioRecord != null) {
-                audioRecord.stop();
-            }
-        } catch (Throwable ignored) {}
-
-        try {
-            if (videoDrainThread != null) {
-                videoDrainThread.join(600L);
-                videoDrainThread = null;
-            }
-        } catch (Throwable ignored) {}
-        try {
-            if (audioThread != null) {
-                audioThread.join(600L);
-                audioThread = null;
-            }
-        } catch (Throwable ignored) {}
-
-        try {
-            if (audioRecord != null) {
-                audioRecord.release();
-            }
-        } catch (Throwable ignored) {}
-        audioRecord = null;
-        try {
-            if (audioEncoder != null) {
-                try { audioEncoder.stop(); } catch (Throwable ignored2) {}
-                audioEncoder.release();
-            }
-        } catch (Throwable ignored) {}
-        audioEncoder = null;
-        try { if (virtualDisplay != null) virtualDisplay.release(); } catch (Throwable ignored) {}
-        virtualDisplay = null;
-        try { if (inputSurface != null) inputSurface.release(); } catch (Throwable ignored) {}
-        inputSurface = null;
-        try {
-            if (videoEncoder != null) {
-                try { videoEncoder.stop(); } catch (Throwable ignored2) {}
-                videoEncoder.release();
-            }
-        } catch (Throwable ignored) {}
-        videoEncoder = null;
-        synchronized (muxLock) {
             try {
-                if (muxer != null) {
-                    if (muxerStarted) {
-                        try { muxer.stop(); } catch (Throwable ignored2) {}
-                    }
-                    muxer.release();
+                if (audioRecord != null) {
+                    audioRecord.stop();
                 }
             } catch (Throwable ignored) {}
-            muxer = null;
-            muxerStarted = false;
-        }
-        try { if (outputPfd != null) outputPfd.close(); } catch (Throwable ignored) {}
-        outputPfd = null;
-        try { if (mediaProjection != null) mediaProjection.stop(); } catch (Throwable ignored) {}
-        mediaProjection = null;
 
-        try { stopForeground(true); } catch (Throwable ignored) {}
-        stopSelf();
+            try {
+                if (videoDrainThread != null) {
+                    videoDrainThread.join(600L);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                videoDrainThread = null;
+            }
+            try {
+                if (audioThread != null) {
+                    audioThread.join(600L);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                audioThread = null;
+            }
+
+            try {
+                if (audioRecord != null) {
+                    audioRecord.release();
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                audioRecord = null;
+            }
+            try {
+                if (audioEncoder != null) {
+                    try { audioEncoder.stop(); } catch (Throwable ignored2) {}
+                    audioEncoder.release();
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                audioEncoder = null;
+            }
+            try {
+                if (virtualDisplay != null) virtualDisplay.release();
+            } catch (Throwable ignored) {
+            } finally {
+                virtualDisplay = null;
+            }
+            try {
+                if (inputSurface != null) inputSurface.release();
+            } catch (Throwable ignored) {
+            } finally {
+                inputSurface = null;
+            }
+            try {
+                if (videoEncoder != null) {
+                    try { videoEncoder.stop(); } catch (Throwable ignored2) {}
+                    videoEncoder.release();
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                videoEncoder = null;
+            }
+            synchronized (muxLock) {
+                try {
+                    if (muxer != null) {
+                        if (muxerStarted) {
+                            try { muxer.stop(); } catch (Throwable ignored2) {}
+                        }
+                        muxer.release();
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    muxer = null;
+                    muxerStarted = false;
+                    videoTrackIndex = -1;
+                    audioTrackIndex = -1;
+                }
+            }
+            try {
+                if (outputPfd != null) outputPfd.close();
+            } catch (Throwable ignored) {
+            } finally {
+                outputPfd = null;
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && outputUri != null) {
+                Uri finalizeUri = outputUri;
+                outputUri = null;
+                try {
+                    if (wroteAnySample) {
+                        ContentValues doneCv = new ContentValues();
+                        doneCv.put(MediaStore.Video.Media.IS_PENDING, 0);
+                        getContentResolver().update(finalizeUri, doneCv, null, null);
+                    } else {
+                        getContentResolver().delete(finalizeUri, null, null);
+                    }
+                } catch (Throwable ignored) {}
+            } else {
+                outputUri = null;
+            }
+            wroteAnySample = false;
+            audioFailed = false;
+            try {
+                if (mediaProjection != null) mediaProjection.stop();
+            } catch (Throwable ignored) {
+            } finally {
+                mediaProjection = null;
+            }
+        } finally {
+            try { stopForeground(true); } catch (Throwable ignored) {}
+            foregroundStarted = false;
+            stopSelf();
+        }
     }
 
     @Override

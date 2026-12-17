@@ -25,14 +25,13 @@ public class AntiFpsDropEngine {
             if (!ShizukuBridge.isReady()) return false;
             boolean applied = ShizukuBridge.applyFixedPerformance(enable);
             if (!applied && ShizukuBridge.pingAndRecover()) {
-                ShizukuBridge.applyFixedPerformance(enable);
+                applied = ShizukuBridge.applyFixedPerformance(enable);
             }
-            return true;
+            return applied;
         }
         StringBuilder cmd = new StringBuilder();
         cmd.append("cmd power set-fixed-performance-mode-enabled ").append(enable ? "true" : "false").append(" 2>/dev/null; ");
-        cmd.append("BACKUP=\"").append(TermonModuleManager.BACKUP_CONF).append("\"; ")
-           .append("if [ ! -f \"$BACKUP\" ]; then echo \"ORIG_SWAPPINESS=$(cat /proc/sys/vm/swappiness 2>/dev/null)\" > \"$BACKUP\"; chmod 644 \"$BACKUP\" 2>/dev/null; fi; ");
+        cmd.append(TermonModuleManager.buildAtomicBackupSnippet());
         if (enable) {
             cmd.append("for p in /sys/devices/system/cpu/cpufreq/policy*; do ")
                .append("maxf=$(cat $p/scaling_max_freq 2>/dev/null); minf=$(cat $p/cpuinfo_min_freq 2>/dev/null); ")
@@ -55,7 +54,9 @@ public class AntiFpsDropEngine {
                .append("[ -w /proc/sys/vm/page-cluster ] && sysctl -w vm.page-cluster=3 2>/dev/null; ")
                .append("[ -w /proc/sys/vm/swappiness ] && sysctl -w vm.swappiness=\"$orig_sw\" 2>/dev/null; true");
         }
-        return SecurityToolkit.runRootCmd(cmd.toString()) != null;
+        synchronized (TermonModuleManager.BACKUP_LOCK) {
+            return SecurityToolkit.runRootCmd(cmd.toString()) != null;
+        }
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<String, Long> LAST_KILL_MS = new java.util.concurrent.ConcurrentHashMap<>();
@@ -373,13 +374,29 @@ public class AntiFpsDropEngine {
     }
 
     public static boolean setRefreshRateRoot(int hz) {
-        String v = String.valueOf(hz);
+        int clamped = Math.max(60, Math.min(144, hz));
+        String v = String.valueOf(clamped);
         String cmd = "settings put system peak_refresh_rate " + v + ".0 2>/dev/null; "
             + "settings put system min_refresh_rate " + v + ".0 2>/dev/null; "
-            + "settings put system user_refresh_rate " + v + " 2>/dev/null; true";
-        if (SecurityToolkit.isRootAvailable()) return SecurityToolkit.runRootCmd(cmd) != null;
-        if (ShizukuBridge.isReady()) return ShizukuBridge.exec(cmd) != null;
-        return false;
+            + "settings put system user_refresh_rate " + v + " 2>/dev/null; "
+            + "settings get system peak_refresh_rate 2>/dev/null";
+        String out = null;
+        if (SecurityToolkit.isRootAvailable()) {
+            out = SecurityToolkit.runRootCmd(cmd);
+        } else if (ShizukuBridge.isReady()) {
+            out = ShizukuBridge.exec(cmd);
+        }
+        if (out == null) return false;
+        String trimmed = out.trim();
+        if (trimmed.isEmpty() || "null".equalsIgnoreCase(trimmed)) return false;
+        try {
+            String[] lines = trimmed.split("\r?\n");
+            String last = lines[lines.length - 1].trim();
+            float applied = Float.parseFloat(last);
+            return Math.abs(applied - clamped) <= 1.5f;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static boolean setHeadsUpBlocked(boolean block) {
@@ -446,8 +463,8 @@ public class AntiFpsDropEngine {
             if (cur > 0) {
                 long max = readLongFile(p[1]);
                 int curMhz = normalizeToMhz(cur);
-                int maxMhz = max > 0 ? normalizeToMhz(max) : Math.max(curMhz, 800);
-                return new int[]{curMhz, Math.max(curMhz, maxMhz)};
+                int maxMhz = max > 0 ? normalizeToMhz(max) : 0;
+                return new int[]{curMhz, maxMhz > 0 ? Math.max(curMhz, maxMhz) : 0};
             }
         }
         try {
@@ -461,8 +478,8 @@ public class AntiFpsDropEngine {
                         if (cur > 0) {
                             long max = readLongFile(new File(d, "max_freq").getAbsolutePath());
                             int curMhz = normalizeToMhz(cur);
-                            int maxMhz = max > 0 ? normalizeToMhz(max) : Math.max(curMhz, 800);
-                            return new int[]{curMhz, Math.max(curMhz, maxMhz)};
+                            int maxMhz = max > 0 ? normalizeToMhz(max) : 0;
+                            return new int[]{curMhz, maxMhz > 0 ? Math.max(curMhz, maxMhz) : 0};
                         }
                     }
                 }
@@ -483,8 +500,8 @@ public class AntiFpsDropEngine {
                     if (cur > 0) {
                         shzGpuEmptyStreak = 0;
                         int curMhz = normalizeToMhz(cur);
-                        int maxMhz = max > 0 ? normalizeToMhz(max) : Math.max(curMhz, 800);
-                        cachedShzGpuFreq = new int[]{curMhz, Math.max(curMhz, maxMhz)};
+                        int maxMhz = max > 0 ? normalizeToMhz(max) : 0;
+                        cachedShzGpuFreq = new int[]{curMhz, maxMhz > 0 ? Math.max(curMhz, maxMhz) : 0};
                         return cachedShzGpuFreq;
                     }
                 }
@@ -708,7 +725,7 @@ public class AntiFpsDropEngine {
                 try { br.close(); } catch (Throwable ignored) {}
             }
         }
-        if (gpuCurMhz > 0 && gpuMaxMhz > 0) {
+        if (gpuCurMhz > 0 && gpuMaxMhz > 0 && gpuMaxMhz >= gpuCurMhz) {
             return Math.max(1, Math.min(100, Math.round((gpuCurMhz * 100f) / gpuMaxMhz)));
         }
         return -1;
@@ -1157,8 +1174,6 @@ public class AntiFpsDropEngine {
                             if (low.contains("mtype=0") || low.contains("cpu") || low.contains("soc") || low.contains("ap_")) {
                                 cachedShzCpuTemp = c;
                             } else if (low.contains("mtype=1") || low.contains("gpu") || low.contains("mali")) {
-                                cachedShzGpuTemp = c;
-                            } else if (cachedShzGpuTemp <= 0 && (low.contains("mtype=3") || low.contains("skin") || low.contains("board"))) {
                                 cachedShzGpuTemp = c;
                             }
                         }

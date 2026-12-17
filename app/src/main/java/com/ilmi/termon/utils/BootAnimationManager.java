@@ -204,12 +204,17 @@ public class BootAnimationManager {
 
     public static String uninstall(Context ctx) {
         if (ctx == null) return "Konteks tidak tersedia";
-        Context app = ctx.getApplicationContext();
-        setUserDisabled(app, true);
-        if (!RootHandler.isRooted()) return "Animasi boot dinonaktifkan";
-        RootShell.cmd("rm -rf " + MODULE_DIR + " 2>/dev/null; true");
-        RootHandler.executeCommand("rm -rf " + MODULE_DIR + " 2>/dev/null; true");
-        return "Animasi boot bawaan dipulihkan (efektif setelah reboot)";
+        if (!BUSY.compareAndSet(false, true)) return "Sedang memproses animasi boot...";
+        try {
+            Context app = ctx.getApplicationContext();
+            setUserDisabled(app, true);
+            if (!RootHandler.isRooted()) return "Animasi boot dinonaktifkan";
+            RootShell.cmd("rm -rf " + MODULE_DIR + " 2>/dev/null; true");
+            RootHandler.executeCommand("rm -rf " + MODULE_DIR + " 2>/dev/null; true");
+            return "Animasi boot bawaan dipulihkan (efektif setelah reboot)";
+        } finally {
+            BUSY.set(false);
+        }
     }
 
     private static String checkPrerequisites(Context ctx) {

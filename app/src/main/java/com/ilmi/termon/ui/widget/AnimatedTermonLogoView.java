@@ -29,12 +29,17 @@ import androidx.dynamicanimation.animation.FloatValueHolder;
 import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 import com.ilmi.termon.R;
+import com.ilmi.termon.ui.AnimationHelper;
+import java.lang.ref.WeakReference;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class AnimatedTermonLogoView extends View {
     private static Bitmap[] cachedDarkPieces;
     private static Bitmap[] cachedRimPieces;
     private static Bitmap cachedUnifiedFull;
     private static Bitmap cachedOutlineMask;
+    private static final ExecutorService LOGO_CACHE_EXEC = Executors.newSingleThreadExecutor();
 
     private static final int[] RIM_SWEEP_COLORS = {
         0x2854626F,
@@ -52,17 +57,26 @@ public class AnimatedTermonLogoView extends View {
         0.00f, 0.22f, 0.36f, 0.45f, 0.50f, 0.55f, 0.64f, 0.78f, 1.00f
     };
 
-    private static final float[] BODY_STARTS = {0.00f, 0.05f, 0.10f, 0.15f};
-    private static final float BODY_SPAN = 0.28f;
-    private static final float[][] BODY_DIRS = {
-        {-0.09f, -0.05f},
-        {0.00f, 0.09f},
-        {0.08f, -0.04f},
-        {0.06f, 0.09f}
+    private static final int[] LOCK_SHEEN_COLORS = {
+        0x00FFFFFF,
+        0x24D8E8FA,
+        0x6BEAF4FF,
+        0x24D8E8FA,
+        0x00FFFFFF
     };
 
-    private static final float[] RIM_STARTS = {0.46f, 0.58f, 0.70f, 0.82f};
-    private static final float RIM_SPAN = 0.18f;
+    private static final float[] LOCK_SHEEN_POS = {
+        0.00f, 0.28f, 0.50f, 0.72f, 1.00f
+    };
+
+    private static final float[] BODY_STARTS = {0.00f, 0.06f, 0.12f, 0.18f};
+    private static final float BODY_SPAN = 0.54f;
+    private static final float[][] BODY_DIRS = {
+        {-0.15f, -0.09f},
+        {0.00f, 0.15f},
+        {0.14f, -0.08f},
+        {0.11f, 0.14f}
+    };
 
     private Bitmap[] darkPieces = new Bitmap[0];
     private Bitmap[] rimPieces = new Bitmap[0];
@@ -73,6 +87,7 @@ public class AnimatedTermonLogoView extends View {
     private final Paint rimPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     private final Paint shadowPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
     private final Paint rimSweepPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.FILTER_BITMAP_FLAG | Paint.DITHER_FLAG);
+    private final Paint lockSheenPaint = new Paint(Paint.ANTI_ALIAS_FLAG | Paint.DITHER_FLAG);
 
     private final RectF srcRect = new RectF();
     private final RectF dstRect = new RectF();
@@ -80,9 +95,11 @@ public class AnimatedTermonLogoView extends View {
     private final Matrix matrix3D = new Matrix();
     private final Matrix maskMatrix = new Matrix();
     private final Matrix sweepMatrix = new Matrix();
+    private final Matrix sheenMatrix = new Matrix();
 
     private BitmapShader maskShader;
     private SweepGradient sweepGradient;
+    private LinearGradient lockSheenGrad;
 
     private float progress = 1f;
     private float tiltX = 0f;
@@ -90,6 +107,9 @@ public class AnimatedTermonLogoView extends View {
     private float orbitPhase = 0f;
     private boolean userTouching = false;
     private boolean lightSurface = false;
+    private boolean idleOrbitEnabled = true;
+    private boolean pendingStartAnim = false;
+    private long pendingStartDurationMs = 980L;
 
     private ValueAnimator introAnim;
     private ValueAnimator orbitAnim;
@@ -112,7 +132,6 @@ public class AnimatedTermonLogoView extends View {
     }
 
     private void init(Context context) {
-        setLayerType(LAYER_TYPE_HARDWARE, null);
         int uiMode = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         lightSurface = (uiMode != Configuration.UI_MODE_NIGHT_YES);
         loadBitmaps(context);
@@ -120,17 +139,23 @@ public class AnimatedTermonLogoView extends View {
         shadowPaint.setColorFilter(new PorterDuffColorFilter(0xFF0B111A, PorterDuff.Mode.SRC_ATOP));
 
         springTiltX = new SpringAnimation(new FloatValueHolder(0f))
-            .setSpring(new SpringForce(0f).setStiffness(SpringForce.STIFFNESS_LOW).setDampingRatio(0.58f));
+            .setSpring(new SpringForce(0f).setStiffness(SpringForce.STIFFNESS_LOW).setDampingRatio(0.76f));
         springTiltX.addUpdateListener((anim, val, vel) -> {
             tiltX = val;
             invalidate();
         });
         springTiltY = new SpringAnimation(new FloatValueHolder(0f))
-            .setSpring(new SpringForce(0f).setStiffness(SpringForce.STIFFNESS_LOW).setDampingRatio(0.58f));
+            .setSpring(new SpringForce(0f).setStiffness(SpringForce.STIFFNESS_LOW).setDampingRatio(0.76f));
         springTiltY.addUpdateListener((anim, val, vel) -> {
             tiltY = val;
             invalidate();
         });
+    }
+
+    public static void prewarmCache(Context ctx) {
+        if (ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        LOGO_CACHE_EXEC.execute(() -> ensureCache(appCtx));
     }
 
     public static Bitmap getUnifiedLogo(Context context) {
@@ -187,44 +212,50 @@ public class AnimatedTermonLogoView extends View {
     }
 
     private void loadBitmaps(Context context) {
-        ensureCache(context);
+        if (context == null) return;
+        boolean ready = false;
         synchronized (AnimatedTermonLogoView.class) {
-            if (cachedUnifiedFull != null && !cachedUnifiedFull.isRecycled()) {
+            if (cachedUnifiedFull != null && !cachedUnifiedFull.isRecycled()
+                && cachedDarkPieces != null && cachedDarkPieces.length > 0
+                && cachedRimPieces != null && cachedRimPieces.length > 0
+                && cachedOutlineMask != null && !cachedOutlineMask.isRecycled()) {
                 unifiedFull = cachedUnifiedFull;
-                darkPieces = cachedDarkPieces != null ? cachedDarkPieces : new Bitmap[0];
-                rimPieces = cachedRimPieces != null ? cachedRimPieces : new Bitmap[0];
+                darkPieces = cachedDarkPieces;
+                rimPieces = cachedRimPieces;
                 outlineMask = cachedOutlineMask;
+                ready = true;
             }
         }
-    }
-
-    private static Bitmap buildHydrogelGrainTile() {
-        final int sz = 64;
-        int[] raw = new int[sz * sz];
-        long seed = 0x5445524DL;
-        for (int i = 0; i < raw.length; i++) {
-            seed = (seed * 6364136223846793005L + 1442695040888963407L);
-            int v = (int) ((seed >>> 24) & 0xFF);
-            raw[i] = v;
-        }
-        int[] px = new int[sz * sz];
-        for (int y = 0; y < sz; y++) {
-            int y1 = (y + 1) & 63;
-            for (int x = 0; x < sz; x++) {
-                int x1 = (x + 1) & 63;
-                int avg = (raw[y * sz + x] + raw[y * sz + x1] + raw[y1 * sz + x] + raw[y1 * sz + x1]) >> 2;
-                int delta = avg - 128;
-                int a = Math.min(22, Math.abs(delta) / 5);
-                if (delta >= 0) {
-                    px[y * sz + x] = (a << 24) | 0x00F1F5F9;
-                } else {
-                    px[y * sz + x] = (a << 24) | 0x000B0F17;
+        if (ready) return;
+        final Context appCtx = context.getApplicationContext();
+        final WeakReference<AnimatedTermonLogoView> ref = new WeakReference<>(this);
+        LOGO_CACHE_EXEC.execute(() -> {
+            ensureCache(appCtx);
+            AnimatedTermonLogoView view = ref.get();
+            if (view == null) return;
+            view.post(() -> {
+                AnimatedTermonLogoView v = ref.get();
+                if (v == null) return;
+                synchronized (AnimatedTermonLogoView.class) {
+                    if (cachedUnifiedFull != null && !cachedUnifiedFull.isRecycled()) {
+                        v.unifiedFull = cachedUnifiedFull;
+                        v.darkPieces = cachedDarkPieces != null ? cachedDarkPieces : new Bitmap[0];
+                        v.rimPieces = cachedRimPieces != null ? cachedRimPieces : new Bitmap[0];
+                        v.outlineMask = cachedOutlineMask;
+                    }
                 }
-            }
-        }
-        Bitmap tile = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
-        tile.setPixels(px, 0, sz, 0, 0, sz, sz);
-        return tile;
+                if (v.getWidth() > 0 && v.getHeight() > 0) {
+                    v.rebuildShaders(v.getWidth(), v.getHeight());
+                }
+                if (v.pendingStartAnim) {
+                    long dur = v.pendingStartDurationMs;
+                    v.pendingStartAnim = false;
+                    v.startLogoAnimation(dur);
+                } else {
+                    v.invalidate();
+                }
+            });
+        });
     }
 
     private static Bitmap buildDarkMetallicPiece(Bitmap piece) {
@@ -317,9 +348,36 @@ public class AnimatedTermonLogoView extends View {
         if (w <= 0 || h <= 0) return null;
         int[] px = new int[w * h];
         int[] out = new int[w * h];
+        int[] hDist = new int[w * h];
         src.getPixels(px, 0, w, 0, 0, w, h);
         int rCheck = Math.max(4, Math.min(8, Math.round(Math.min(w, h) * 0.012f)));
         int rSq = rCheck * rCheck;
+        int inf = rCheck + 2;
+
+        for (int y = 0; y < h; y++) {
+            int rowOff = y * w;
+            int d = inf;
+            for (int x = 0; x < w; x++) {
+                if (((px[rowOff + x] >>> 24) & 0xFF) <= 24) {
+                    d = 0;
+                } else if (d < inf) {
+                    d++;
+                }
+                hDist[rowOff + x] = d;
+            }
+            d = inf;
+            for (int x = w - 1; x >= 0; x--) {
+                if (((px[rowOff + x] >>> 24) & 0xFF) <= 24) {
+                    d = 0;
+                } else if (d < inf) {
+                    d++;
+                }
+                if (d < hDist[rowOff + x]) {
+                    hDist[rowOff + x] = d;
+                }
+            }
+        }
+
         for (int y = 0; y < h; y++) {
             int rowOff = y * w;
             for (int x = 0; x < w; x++) {
@@ -330,15 +388,21 @@ public class AnimatedTermonLogoView extends View {
                 if (x < rCheck || x >= w - rCheck || y < rCheck || y >= h - rCheck) {
                     minDistSq = 1;
                 } else {
-                    for (int dy = -rCheck; dy <= rCheck && minDistSq > 1; dy++) {
-                        int ny = (y + dy) * w;
+                    int hd0 = hDist[idx];
+                    if (hd0 <= rCheck) {
+                        minDistSq = hd0 * hd0;
+                    }
+                    for (int dy = 1; dy <= rCheck && dy * dy < minDistSq; dy++) {
                         int dy2 = dy * dy;
-                        for (int dx = -rCheck; dx <= rCheck; dx++) {
-                            int d2 = dx * dx + dy2;
-                            if (d2 > rSq || d2 >= minDistSq) continue;
-                            if (((px[ny + x + dx] >>> 24) & 0xFF) <= 24) {
-                                minDistSq = d2;
-                            }
+                        int hdUp = hDist[(y - dy) * w + x];
+                        if (hdUp <= rCheck) {
+                            int d2 = dy2 + hdUp * hdUp;
+                            if (d2 < minDistSq) minDistSq = d2;
+                        }
+                        int hdDown = hDist[(y + dy) * w + x];
+                        if (hdDown <= rCheck) {
+                            int d2 = dy2 + hdDown * hdDown;
+                            if (d2 < minDistSq) minDistSq = d2;
                         }
                     }
                 }
@@ -359,15 +423,34 @@ public class AnimatedTermonLogoView extends View {
         if (w <= 0 || h <= 0) return;
         float pad = Math.min(w, h) * 0.06f;
         dstRect.set(pad, pad, w - pad, h - pad);
-        if (outlineMask == null || outlineMask.isRecycled()) return;
-        srcRect.set(0f, 0f, outlineMask.getWidth(), outlineMask.getHeight());
-        maskShader = new BitmapShader(outlineMask, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
-        maskMatrix.reset();
-        maskMatrix.setRectToRect(srcRect, dstRect, Matrix.ScaleToFit.FILL);
-        maskShader.setLocalMatrix(maskMatrix);
 
-        sweepGradient = new SweepGradient(w * 0.5f, h * 0.5f, RIM_SWEEP_COLORS, RIM_SWEEP_POS);
-        rimSweepPaint.setShader(new ComposeShader(maskShader, sweepGradient, PorterDuff.Mode.SRC_IN));
+        if (outlineMask != null && !outlineMask.isRecycled()) {
+            srcRect.set(0f, 0f, outlineMask.getWidth(), outlineMask.getHeight());
+            maskShader = new BitmapShader(outlineMask, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            maskMatrix.reset();
+            maskMatrix.setRectToRect(srcRect, dstRect, Matrix.ScaleToFit.FILL);
+            maskShader.setLocalMatrix(maskMatrix);
+
+            sweepGradient = new SweepGradient(w * 0.5f, h * 0.5f, RIM_SWEEP_COLORS, RIM_SWEEP_POS);
+            rimSweepPaint.setShader(new ComposeShader(maskShader, sweepGradient, PorterDuff.Mode.SRC_IN));
+        }
+
+        if (unifiedFull != null && !unifiedFull.isRecycled()) {
+            srcRect.set(0f, 0f, unifiedFull.getWidth(), unifiedFull.getHeight());
+            BitmapShader unifiedMaskShader = new BitmapShader(unifiedFull, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP);
+            maskMatrix.reset();
+            maskMatrix.setRectToRect(srcRect, dstRect, Matrix.ScaleToFit.FILL);
+            unifiedMaskShader.setLocalMatrix(maskMatrix);
+
+            lockSheenGrad = new LinearGradient(
+                -w * 0.48f, -h * 0.12f,
+                w * 0.14f, h * 0.42f,
+                LOCK_SHEEN_COLORS,
+                LOCK_SHEEN_POS,
+                Shader.TileMode.CLAMP
+            );
+            lockSheenPaint.setShader(new ComposeShader(unifiedMaskShader, lockSheenGrad, PorterDuff.Mode.SRC_IN));
+        }
     }
 
     @Override
@@ -376,15 +459,35 @@ public class AnimatedTermonLogoView extends View {
         rebuildShaders(w, h);
     }
 
+    public void setIdleOrbitEnabled(boolean enabled) {
+        this.idleOrbitEnabled = enabled;
+        if (!enabled) {
+            stopIdleOrbitAndRim();
+            orbitPhase = 0f;
+            invalidate();
+        } else if (isAttachedToWindow() && getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE) {
+            startIdleOrbitAndRim();
+        }
+    }
+
     public void prepareIntro() {
         if (introAnim != null) introAnim.cancel();
+        pendingStartAnim = false;
         progress = 0f;
         invalidate();
     }
 
     public void startLogoAnimation(long durationMs) {
         if (introAnim != null) introAnim.cancel();
-        long d = durationMs > 0L ? Math.min(Math.max(durationMs, 1100L), 1800L) : 1480L;
+        if (unifiedFull == null || unifiedFull.isRecycled()) {
+            pendingStartAnim = true;
+            pendingStartDurationMs = durationMs;
+            progress = 0f;
+            loadBitmaps(getContext());
+            return;
+        }
+        pendingStartAnim = false;
+        long d = durationMs > 0L ? Math.min(Math.max(durationMs, 480L), 1800L) : 980L;
         progress = 0f;
         introAnim = ValueAnimator.ofFloat(0f, 1f);
         introAnim.setDuration(d);
@@ -394,17 +497,20 @@ public class AnimatedTermonLogoView extends View {
             invalidate();
         });
         introAnim.start();
-        startIdleOrbitAndRim();
+        if (idleOrbitEnabled) {
+            startIdleOrbitAndRim();
+        }
     }
 
     private void startIdleOrbitAndRim() {
+        if (!idleOrbitEnabled || !AnimationHelper.animationsEnabled()) return;
         if (orbitAnim != null && orbitAnim.isRunning()) return;
         orbitAnim = ValueAnimator.ofFloat(0f, 1f);
         orbitAnim.setDuration(4600L);
         orbitAnim.setRepeatCount(ValueAnimator.INFINITE);
         orbitAnim.setInterpolator(new LinearInterpolator());
         orbitAnim.addUpdateListener(a -> {
-            if (!isAttachedToWindow() || getWindowVisibility() != VISIBLE || getVisibility() != VISIBLE) {
+            if (!idleOrbitEnabled || !isAttachedToWindow() || getWindowVisibility() != VISIBLE || getVisibility() != VISIBLE) {
                 stopIdleOrbitAndRim();
                 return;
             }
@@ -424,6 +530,7 @@ public class AnimatedTermonLogoView extends View {
     @SuppressLint("ClickableViewAccessibility")
     @Override
     public boolean onTouchEvent(MotionEvent event) {
+        if (!idleOrbitEnabled) return super.onTouchEvent(event);
         float w = getWidth();
         float h = getHeight();
         if (w <= 0f || h <= 0f) return super.onTouchEvent(event);
@@ -464,6 +571,16 @@ public class AnimatedTermonLogoView extends View {
         return 1f - inv * inv * inv * inv * inv;
     }
 
+    private static float easeOutSpring(float t) {
+        float c = Math.max(0f, Math.min(1f, t));
+        if (c >= 1f) return 1f;
+        float inv = 1f - c;
+        float base = 1f - inv * inv * inv * inv;
+        float settle = (float) (Math.exp(-4.8 * c) * Math.sin(c * Math.PI * 1.35) * 0.045f);
+        float blend = 1f - smoothstep(0.92f, 1.0f, c);
+        return base + settle * blend;
+    }
+
     private static float smoothstep(float edge0, float edge1, float x) {
         float t = Math.max(0f, Math.min(1f, (x - edge0) / (edge1 - edge0)));
         return t * t * (3f - 2f * t);
@@ -475,21 +592,24 @@ public class AnimatedTermonLogoView extends View {
         int w = getWidth();
         int h = getHeight();
         if (w <= 0 || h <= 0 || unifiedFull == null || unifiedFull.isRecycled()) return;
-        if (sweepGradient == null && outlineMask != null) {
+        if ((sweepGradient == null && outlineMask != null) || lockSheenGrad == null) {
             rebuildShaders(w, h);
         }
 
         float rad = (float) (orbitPhase * Math.PI * 2.0);
-        float idleWeight = smoothstep(0.88f, 1.0f, progress);
+        float idleRamp = smoothstep(0.62f, 1.0f, progress);
+        float idleWeight = idleOrbitEnabled ? idleRamp : 0f;
         float idleRy = (float) Math.sin(rad) * 11.5f * idleWeight;
         float idleRx = (float) Math.cos(rad) * 6.5f * idleWeight;
-        float breath = 1f + 0.028f * (float) Math.sin(rad * 1.0f) * idleWeight;
+        float breath = 1f + 0.024f * (float) Math.sin(rad) * idleWeight;
 
-        float phase1Ease = easeOutQuint(Math.min(1f, progress / 0.44f));
-        float introScale = (progress < 0.44f ? (0.90f + 0.10f * phase1Ease) : 1f) * breath;
+        float introEase = easeOutQuint(Math.min(1f, progress / 0.62f));
+        float introScale = (0.91f + 0.09f * introEase) * breath;
+        float introRy = (1f - introEase) * -14f;
+        float introRx = (1f - introEase) * 8f;
 
-        float rx = userTouching ? tiltX : (tiltX + idleRx);
-        float ry = userTouching ? tiltY : (tiltY + idleRy);
+        float rx = userTouching ? tiltX : (tiltX + idleRx + introRx);
+        float ry = userTouching ? tiltY : (tiltY + idleRy + introRy);
 
         camera3D.save();
         camera3D.setLocation(0f, 0f, -15f);
@@ -506,66 +626,50 @@ public class AnimatedTermonLogoView extends View {
 
         float extDx = -ry * 0.14f;
         float extDy = rx * 0.14f;
-        if (progress >= 0.44f && lightSurface) {
-            canvas.save();
-            canvas.translate(extDx * 0.65f + 2.0f, extDy * 0.65f + 3.0f);
-            shadowPaint.setAlpha(24);
-            canvas.drawBitmap(unifiedFull, null, dstRect, shadowPaint);
-            canvas.restore();
-        }
-
-        if (darkPieces.length > 0 && progress < 0.99f) {
-            for (int i = 0; i < darkPieces.length; i++) {
-                Bitmap body = darkPieces[i];
-                if (body == null || body.isRecycled()) continue;
-                float bStart = i < BODY_STARTS.length ? BODY_STARTS[i] : (i * 0.05f);
-                float bLocal = (progress - bStart) / BODY_SPAN;
-                if (bLocal <= 0f) continue;
-                float bEase = easeOutQuint(Math.min(1f, bLocal));
-                float dirX = i < BODY_DIRS.length ? BODY_DIRS[i][0] : 0f;
-                float dirY = i < BODY_DIRS.length ? BODY_DIRS[i][1] : 0.07f;
+        if (lightSurface) {
+            float shadowFade = smoothstep(0.32f, 0.72f, progress);
+            if (shadowFade > 0.01f) {
                 canvas.save();
-                canvas.translate((1f - bEase) * w * dirX, (1f - bEase) * h * dirY);
-                bodyPaint.setAlpha(Math.round(255f * smoothstep(0f, 0.35f, bLocal)));
-                canvas.drawBitmap(body, null, dstRect, bodyPaint);
+                canvas.translate(extDx * 0.65f + 2.0f, extDy * 0.65f + 3.0f);
+                shadowPaint.setAlpha(Math.round(24f * shadowFade));
+                canvas.drawBitmap(unifiedFull, null, dstRect, shadowPaint);
                 canvas.restore();
             }
+        }
 
-            if (progress >= 0.45f) {
-                for (int i = 0; i < rimPieces.length; i++) {
-                    Bitmap rim = rimPieces[i];
-                    if (rim == null || rim.isRecycled()) continue;
-                    float rStart = i < RIM_STARTS.length ? RIM_STARTS[i] : (0.46f + i * 0.12f);
-                    float rLocal = (progress - rStart) / RIM_SPAN;
-                    if (rLocal <= 0f) continue;
-                    float clamped = Math.min(1f, rLocal);
-                    float rEase = easeOutQuint(clamped);
-                    float rAlpha = smoothstep(0f, 0.38f, clamped);
-                    float dy = (1f - rEase) * h * 0.065f;
-                    canvas.save();
-                    canvas.translate(0f, dy);
-                    rimPaint.setAlpha(Math.round(215f * rAlpha));
-                    canvas.drawBitmap(rim, null, dstRect, rimPaint);
-                    canvas.restore();
-                }
-            }
-        } else if (darkPieces.length > 0) {
+        if (darkPieces.length > 0) {
+            float rimRampMax = 212f + 28f * idleRamp;
             for (int i = 0; i < darkPieces.length; i++) {
                 Bitmap body = darkPieces[i];
                 if (body == null || body.isRecycled()) continue;
+                float bStart = i < BODY_STARTS.length ? BODY_STARTS[i] : (i * 0.06f);
+                float bLocal = (progress - bStart) / BODY_SPAN;
+                if (bLocal <= 0f) continue;
+                float bClamped = Math.min(1f, bLocal);
+                float bEase = easeOutSpring(bClamped);
+                float dirX = i < BODY_DIRS.length ? BODY_DIRS[i][0] : 0f;
+                float dirY = i < BODY_DIRS.length ? BODY_DIRS[i][1] : 0.07f;
+
+                float asmX = (1f - bEase) * w * dirX;
+                float asmY = (1f - bEase) * h * dirY;
                 float phaseOff = rad + i * 1.35f;
-                float floatY = (float) Math.sin(phaseOff) * h * 0.016f;
-                float floatX = (float) Math.cos(phaseOff) * w * 0.009f;
+                float floatY = (float) Math.sin(phaseOff) * h * 0.014f * idleWeight;
+                float floatX = (float) Math.cos(phaseOff) * w * 0.008f * idleWeight;
+
                 canvas.save();
-                canvas.translate(floatX, floatY);
-                bodyPaint.setAlpha(255);
+                canvas.translate(asmX + floatX, asmY + floatY);
+                bodyPaint.setAlpha(Math.round(255f * smoothstep(0f, 0.30f, bClamped)));
                 canvas.drawBitmap(body, null, dstRect, bodyPaint);
+
                 if (i < rimPieces.length && rimPieces[i] != null && !rimPieces[i].isRecycled()) {
-                    canvas.save();
-                    canvas.translate(-floatX * 0.25f, -floatY * 0.25f);
-                    rimPaint.setAlpha(240);
-                    canvas.drawBitmap(rimPieces[i], null, dstRect, rimPaint);
-                    canvas.restore();
+                    float rimReveal = smoothstep(0.12f, 0.65f, bClamped);
+                    if (rimReveal > 0.005f) {
+                        canvas.save();
+                        canvas.translate(-floatX * 0.25f, -floatY * 0.25f);
+                        rimPaint.setAlpha(Math.round(rimRampMax * rimReveal));
+                        canvas.drawBitmap(rimPieces[i], null, dstRect, rimPaint);
+                        canvas.restore();
+                    }
                 }
                 canvas.restore();
             }
@@ -574,12 +678,24 @@ public class AnimatedTermonLogoView extends View {
             canvas.drawBitmap(unifiedFull, null, dstRect, bodyPaint);
         }
 
-        float sweepFade = smoothstep(0.92f, 1.0f, progress);
-        if (sweepFade > 0.005f && sweepGradient != null) {
-            sweepMatrix.setRotate(orbitPhase * 360f, w * 0.5f, h * 0.5f);
-            sweepGradient.setLocalMatrix(sweepMatrix);
-            rimSweepPaint.setAlpha(Math.round(165f * sweepFade));
-            canvas.drawRect(dstRect, rimSweepPaint);
+        if (progress > 0.48f && progress < 0.88f && lockSheenGrad != null) {
+            float sT = (progress - 0.48f) / 0.40f;
+            float sEase = easeOutQuint(sT);
+            float env = (float) Math.sin(sT * Math.PI);
+            sheenMatrix.setTranslate((sEase * 2.15f - 0.45f) * w, 0f);
+            lockSheenGrad.setLocalMatrix(sheenMatrix);
+            lockSheenPaint.setAlpha(Math.round(255f * env));
+            canvas.drawRect(dstRect, lockSheenPaint);
+        }
+
+        if (idleOrbitEnabled && sweepGradient != null) {
+            float sweepFade = smoothstep(0.55f, 0.95f, progress);
+            if (sweepFade > 0.005f) {
+                sweepMatrix.setRotate(orbitPhase * 360f, w * 0.5f, h * 0.5f);
+                sweepGradient.setLocalMatrix(sweepMatrix);
+                rimSweepPaint.setAlpha(Math.round(150f * sweepFade));
+                canvas.drawRect(dstRect, rimSweepPaint);
+            }
         }
 
         canvas.restore();
@@ -589,7 +705,7 @@ public class AnimatedTermonLogoView extends View {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         loadBitmaps(getContext());
-        if (getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE) {
+        if (idleOrbitEnabled && getVisibility() == VISIBLE && getWindowVisibility() == VISIBLE) {
             startIdleOrbitAndRim();
         }
     }
@@ -597,6 +713,7 @@ public class AnimatedTermonLogoView extends View {
     @Override
     protected void onDetachedFromWindow() {
         super.onDetachedFromWindow();
+        pendingStartAnim = false;
         if (introAnim != null) {
             introAnim.cancel();
             introAnim = null;
@@ -609,7 +726,7 @@ public class AnimatedTermonLogoView extends View {
     @Override
     protected void onVisibilityChanged(@NonNull View changedView, int visibility) {
         super.onVisibilityChanged(changedView, visibility);
-        if (visibility == VISIBLE && getWindowVisibility() == VISIBLE && isAttachedToWindow()) {
+        if (idleOrbitEnabled && visibility == VISIBLE && getWindowVisibility() == VISIBLE && isAttachedToWindow()) {
             startIdleOrbitAndRim();
         } else {
             stopIdleOrbitAndRim();
@@ -619,7 +736,7 @@ public class AnimatedTermonLogoView extends View {
     @Override
     protected void onWindowVisibilityChanged(int visibility) {
         super.onWindowVisibilityChanged(visibility);
-        if (visibility == VISIBLE && getVisibility() == VISIBLE && isAttachedToWindow()) {
+        if (idleOrbitEnabled && visibility == VISIBLE && getVisibility() == VISIBLE && isAttachedToWindow()) {
             startIdleOrbitAndRim();
         } else {
             stopIdleOrbitAndRim();

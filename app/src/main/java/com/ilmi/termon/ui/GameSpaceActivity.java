@@ -11,13 +11,17 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
+import android.graphics.Outline;
 import android.graphics.Paint;
-import android.graphics.RectF;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
+import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.os.BatteryManager;
@@ -27,13 +31,17 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.provider.Settings;
+import android.text.TextPaint;
 import android.text.TextUtils;
 import android.util.DisplayMetrics;
 import android.util.TypedValue;
 import android.view.Choreographer;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewConfiguration;
 import android.view.ViewGroup;
+import android.view.ViewOutlineProvider;
 import android.view.Window;
 import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
@@ -58,7 +66,6 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.ilmi.termon.NativeBridge;
 import com.ilmi.termon.R;
 import com.ilmi.termon.config.ProfileState;
-import com.ilmi.termon.core.AdaptiveRefresh;
 import com.ilmi.termon.core.AntiFpsDropEngine;
 import com.ilmi.termon.core.DailyPerfEngine;
 import com.ilmi.termon.core.GPUManager;
@@ -99,17 +106,23 @@ public class GameSpaceActivity extends AppCompatActivity {
     private GameCarouselAdapter carouselAdapter;
     private LinearSnapHelper snapHelper;
     private LinearLayout controlsStrip;
+    private DockChipHolder chipFps, chipHz, chipSidebar, chipDnd, chipRam, chipDesk;
     private final List<ApplicationInfo> installedGames = new ArrayList<>();
-    private final Map<String, Integer> gameAccentCache = new HashMap<>();
+    private final Map<String, Integer> gameAccentCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, String> gameLabelCache = new java.util.concurrent.ConcurrentHashMap<>();
+    private final android.util.LruCache<String, Drawable> gameIconCache = new android.util.LruCache<>(32);
+    private TextView emptyGamesView;
     private AmbientBackdropLayout rootBackdrop;
     private int currentAmbientColor = 0xFF38BDF8;
     private ValueAnimator ambientAnim;
     private BottomSheetDialog activePresetDialog;
     private int selectedGameIdx = 0;
     private int panelMaxHz = 60;
+    private boolean panelSupports90Hz = false;
     private int cardWidthPx = 0;
     private volatile boolean isLaunchingGame = false;
     private volatile long lastLaunchClickMs = 0L;
+    private volatile Boolean liveAospDeskState = null;
     private boolean destroyed = false;
     private volatile boolean activityVisible = false;
 
@@ -152,6 +165,12 @@ public class GameSpaceActivity extends AppCompatActivity {
         return gd;
     }
 
+    private void styleBox(GradientDrawable gd, int fill, int stroke) {
+        if (gd == null) return;
+        gd.setColor(fill);
+        gd.setStroke(stroke != 0 ? dp(1) : 0, stroke);
+    }
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -168,9 +187,8 @@ public class GameSpaceActivity extends AppCompatActivity {
         }
 
         panelMaxHz = ShizukuBridge.getPanelMaxRefreshHz(this);
+        panelSupports90Hz = ShizukuBridge.panelSupportsHz(this, 90);
         GameSpaceAudio.preload(this);
-        loadInstalledGames();
-        GameSpaceAudio.playStartupChime(this);
 
         try {
             IntentFilter f = new IntentFilter("com.ilmi.termon.ACTION_SYNC_SURFACES");
@@ -187,9 +205,6 @@ public class GameSpaceActivity extends AppCompatActivity {
 
         rootBackdrop = new AmbientBackdropLayout(this);
         final FrameLayout rootWrap = rootBackdrop;
-        if (!installedGames.isEmpty()) {
-            updateAmbientForIndex(selectedGameIdx, false);
-        }
 
         LinearLayout consoleRoot = new LinearLayout(this);
         consoleRoot.setOrientation(LinearLayout.VERTICAL);
@@ -198,7 +213,7 @@ public class GameSpaceActivity extends AppCompatActivity {
         rootWrap.addView(consoleRoot);
 
         ViewCompat.setOnApplyWindowInsetsListener(consoleRoot, (v, insets) -> {
-            androidx.core.graphics.Insets cut = insets.getInsets(WindowInsetsCompat.Type.displayCutout());
+            androidx.core.graphics.Insets cut = insets.getInsets(WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout());
             v.setPadding(dp(16) + cut.left, dp(8) + cut.top, dp(16) + cut.right, dp(8) + cut.bottom);
             return insets;
         });
@@ -286,52 +301,51 @@ public class GameSpaceActivity extends AppCompatActivity {
         LinearLayout.LayoutParams swlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f);
         stageWrap.setLayoutParams(swlp);
 
-        if (installedGames.isEmpty()) {
-            TextView empty = new TextView(this);
-            empty.setText("Belum ada game terdeteksi. Tambah game dari Profil Aplikasi di Pengaturan.");
-            empty.setTextColor(COL_MUTED);
-            empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            empty.setGravity(Gravity.CENTER);
-            empty.setPadding(dp(20), dp(20), dp(20), dp(20));
-            empty.setBackground(box(COL_SURFACE, COL_BORDER, 10f));
-            FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            elp.gravity = Gravity.CENTER;
-            stageWrap.addView(empty, elp);
-        } else {
-            gameCarousel = new RecyclerView(this);
-            gameCarousel.setOverScrollMode(View.OVER_SCROLL_NEVER);
-            gameCarousel.setClipToPadding(false);
-            gameCarousel.setClipChildren(false);
-            gameCarousel.setHasFixedSize(true);
-            gameCarousel.setItemAnimator(null);
-            gameCarousel.setItemViewCacheSize(6);
-            gameCarousel.setNestedScrollingEnabled(false);
-            int sidePad = Math.max(dp(12), (screenW - cardWidthPx) / 2 - dp(16));
-            gameCarousel.setPadding(sidePad, dp(4), sidePad, dp(4));
-            LinearLayoutManager lm = new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false);
-            gameCarousel.setLayoutManager(lm);
-            carouselAdapter = new GameCarouselAdapter();
-            gameCarousel.setAdapter(carouselAdapter);
-            snapHelper = new LinearSnapHelper();
-            snapHelper.attachToRecyclerView(gameCarousel);
-            gameCarousel.addOnScrollListener(new RecyclerView.OnScrollListener() {
-                @Override
-                public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+        emptyGamesView = new TextView(this);
+        emptyGamesView.setText("Belum ada game terdeteksi. Tambah game dari Profil Aplikasi di Pengaturan.");
+        emptyGamesView.setTextColor(COL_MUTED);
+        emptyGamesView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        emptyGamesView.setGravity(Gravity.CENTER);
+        emptyGamesView.setPadding(dp(20), dp(20), dp(20), dp(20));
+        emptyGamesView.setBackground(box(COL_SURFACE, COL_BORDER, 10f));
+        emptyGamesView.setVisibility(View.GONE);
+        FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        elp.gravity = Gravity.CENTER;
+        stageWrap.addView(emptyGamesView, elp);
+
+        gameCarousel = new RecyclerView(this);
+        gameCarousel.setOverScrollMode(View.OVER_SCROLL_NEVER);
+        gameCarousel.setClipToPadding(false);
+        gameCarousel.setClipChildren(false);
+        gameCarousel.setHasFixedSize(true);
+        gameCarousel.setItemAnimator(null);
+        gameCarousel.setItemViewCacheSize(6);
+        gameCarousel.setNestedScrollingEnabled(false);
+        int sidePad = Math.max(dp(12), (screenW - cardWidthPx) / 2 - dp(16));
+        gameCarousel.setPadding(sidePad, dp(4), sidePad, dp(4));
+        LinearLayoutManager lm = new LinearLayoutManager(this, LinearLayoutManager.HORIZONTAL, false);
+        gameCarousel.setLayoutManager(lm);
+        carouselAdapter = new GameCarouselAdapter();
+        gameCarousel.setAdapter(carouselAdapter);
+        snapHelper = new LinearSnapHelper();
+        snapHelper.attachToRecyclerView(gameCarousel);
+        gameCarousel.addOnScrollListener(new RecyclerView.OnScrollListener() {
+            @Override
+            public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
+                applyCoverflowTransform();
+                checkSnappedIndex();
+            }
+            @Override
+            public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
+                if (newState == RecyclerView.SCROLL_STATE_IDLE) {
                     applyCoverflowTransform();
                     checkSnappedIndex();
                 }
-                @Override
-                public void onScrollStateChanged(@NonNull RecyclerView rv, int newState) {
-                    if (newState == RecyclerView.SCROLL_STATE_IDLE) {
-                        applyCoverflowTransform();
-                        checkSnappedIndex();
-                    }
-                }
-            });
-            FrameLayout.LayoutParams rvlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
-            stageWrap.addView(gameCarousel, rvlp);
-            gameCarousel.post(this::applyCoverflowTransform);
-        }
+            }
+        });
+        FrameLayout.LayoutParams rvlp = new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT);
+        stageWrap.addView(gameCarousel, rvlp);
+        loadInstalledGamesAsync();
         consoleRoot.addView(stageWrap);
 
         LinearLayout bottomDock = new LinearLayout(this);
@@ -372,15 +386,51 @@ public class GameSpaceActivity extends AppCompatActivity {
         isLaunchingGame = false;
         handler.removeCallbacks(telemetryLoop);
         handler.post(telemetryLoop);
-        if (getSharedPreferences("termon_sidebar_prefs", MODE_PRIVATE).getBoolean("ratio43_active", false)) {
+        if (getSharedPreferences("termon_sidebar_prefs", MODE_PRIVATE).getBoolean("ratio43_active", false)
+                && !isLaunchingGame
+                && !ShizukuBridge.isWithinDisplayGraceWindow(this)) {
             new Thread(() -> ShizukuBridge.applyRatio43(GameSpaceActivity.this, false)).start();
         }
+        boolean canOverlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
+        if (!canOverlay) {
+            FloatingMonitorService.sSidebarActive = false;
+            FloatingMonitorService.sidebarRunning = false;
+            getSharedPreferences("termon_sidebar_prefs", MODE_PRIVATE).edit().putBoolean("sidebar_enabled", false).apply();
+        }
+        android.app.NotificationManager dndNm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && dndNm != null && dndNm.isNotificationPolicyAccessGranted()) {
+            boolean sysDnd = dndNm.getCurrentInterruptionFilter() != android.app.NotificationManager.INTERRUPTION_FILTER_ALL;
+            boolean prefDnd = getSharedPreferences("termon_sidebar_prefs", MODE_PRIVATE).getBoolean("dnd_blocked", false);
+            if (prefDnd != sysDnd) {
+                getSharedPreferences("termon_sidebar_prefs", MODE_PRIVATE).edit().putBoolean("dnd_blocked", sysDnd).apply();
+                ProfileState.setGamingBoostEnabled(this, sysDnd);
+            }
+        }
+        refreshLiveDesktopFlagStateAsync();
         updateSfxButton();
         renderGamingControls();
         if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
         if (!installedGames.isEmpty() && selectedGameIdx >= 0 && selectedGameIdx < installedGames.size()) {
             updateAmbientForIndex(selectedGameIdx, false);
         }
+    }
+
+    private void refreshLiveDesktopFlagStateAsync() {
+        if (destroyed || teleExecutor.isShutdown()) return;
+        if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
+            liveAospDeskState = null;
+            return;
+        }
+        teleExecutor.execute(() -> {
+            Boolean live = ShizukuBridge.readDesktopSystemFlagsState();
+            if (live != null) {
+                liveAospDeskState = live;
+                getSharedPreferences("termon_desktop_flags", MODE_PRIVATE).edit().putBoolean("aosp_desk_on", live).apply();
+                handler.post(() -> {
+                    if (!destroyed) renderGamingControls();
+                });
+            }
+        });
     }
 
     private void updateSfxButton() {
@@ -396,19 +446,24 @@ public class GameSpaceActivity extends AppCompatActivity {
         float rvCenter = gameCarousel.getWidth() * 0.5f;
         if (rvCenter <= 0f) return;
         float denom = Math.max(1f, cardWidthPx * 0.96f);
+        float camDist = 14000f * getResources().getDisplayMetrics().density;
         int count = gameCarousel.getChildCount();
         for (int i = 0; i < count; i++) {
             View child = gameCarousel.getChildAt(i);
             float childCenter = (child.getLeft() + child.getRight()) * 0.5f;
-            float dist = Math.min(1f, Math.abs(childCenter - rvCenter) / denom);
-            float scale = 1.0f - 0.09f * dist;
-            float alpha = 1.0f - 0.42f * dist;
+            float norm = Math.max(-1f, Math.min(1f, (childCenter - rvCenter) / denom));
+            float dist = Math.abs(norm);
+            float eased = dist * dist * (3f - 2f * dist);
+            float scale = 1.0f - 0.10f * eased;
+            float alpha = 1.0f - 0.44f * eased;
+            child.setCameraDistance(camDist);
+            child.setRotationY(-norm * 10f);
             child.setScaleX(scale);
             child.setScaleY(scale);
-            child.setTranslationY(dp(4) * dist);
+            child.setTranslationY(dp(8) * eased);
             child.setAlpha(alpha);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                child.setTranslationZ((1f - dist) * dp(10));
+                child.setTranslationZ((1f - eased) * dp(12));
             }
         }
     }
@@ -435,19 +490,22 @@ public class GameSpaceActivity extends AppCompatActivity {
         content.setTranslationY(dp(12));
         final boolean[] dismissed = {false};
 
+        GameSpaceAudio.playStartupChime(this);
+
         final FrameLayout overlay = new FrameLayout(this) {
             private final Paint railP = new Paint(Paint.ANTI_ALIAS_FLAG);
             private final Paint progressP = new Paint(Paint.ANTI_ALIAS_FLAG);
-            private final long startMs = SystemClock.uptimeMillis();
+            private long startNanos = 0L;
             private float animT = 0f;
             private final Choreographer.FrameCallback frameCb = new Choreographer.FrameCallback() {
                 @Override
                 public void doFrame(long frameTimeNanos) {
                     if (destroyed || dismissed[0]) return;
-                    long elapsed = SystemClock.uptimeMillis() - startMs;
-                    animT = Math.min(1f, elapsed / 920f);
+                    if (startNanos == 0L) startNanos = frameTimeNanos;
+                    float rawT = Math.min(1f, (frameTimeNanos - startNanos) / 920_000_000f);
+                    animT = SMOOTH_OUT.getInterpolation(rawT);
                     invalidate();
-                    if (animT < 1f) {
+                    if (rawT < 1f) {
                         Choreographer.getInstance().postFrameCallback(this);
                     }
                 }
@@ -486,14 +544,14 @@ public class GameSpaceActivity extends AppCompatActivity {
                 int gh = getHeight();
                 if (gw <= 0 || gh <= 0) return;
                 float cx = gw * 0.5f;
-                float fadeOut = animT > 0.78f ? ((animT - 0.78f) / 0.22f) : 0f;
+                float fadeOut = animT > 0.84f ? ((animT - 0.84f) / 0.16f) : 0f;
                 float vis = 1f - (fadeOut * fadeOut);
 
                 canvas.drawColor(COL_BG);
 
                 float barW = Math.min(gw * 0.26f, dp(132));
                 float barY = gh * 0.84f;
-                float prog = Math.min(1f, animT / 0.82f);
+                float prog = Math.min(1f, animT);
                 railP.setAlpha(Math.round(80 * vis));
                 canvas.drawLine(cx - barW * 0.5f, barY, cx + barW * 0.5f, barY, railP);
                 progressP.setAlpha(Math.round(235 * vis));
@@ -565,27 +623,64 @@ public class GameSpaceActivity extends AppCompatActivity {
         final Runnable finishIntro = () -> {
             if (destroyed || dismissed[0]) return;
             dismissed[0] = true;
-            overlay.animate().alpha(0f).setDuration(220L).setInterpolator(SMOOTH_OUT).withEndAction(() -> {
+            overlay.animate().alpha(0f).setDuration(220L).setInterpolator(SMOOTH_OUT).withLayer().withEndAction(() -> {
                 try { rootWrap.removeView(overlay); } catch (Throwable ignored) {}
             }).start();
-            content.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(240L).setInterpolator(SMOOTH_OUT).start();
+            content.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(240L).setInterpolator(SMOOTH_OUT).withLayer().start();
         };
 
-        overlay.setOnClickListener(v -> finishIntro.run());
+        overlay.setOnClickListener(v -> {
+            GameSpaceAudio.cancelStartupChime(GameSpaceActivity.this);
+            finishIntro.run();
+        });
         handler.postDelayed(finishIntro, 920L);
         return overlay;
     }
 
-    private void loadInstalledGames() {
-        installedGames.clear();
-        PackageManager pm = getPackageManager();
-        for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
-            if (ai == null || ai.packageName == null) continue;
-            if (pm.getLaunchIntentForPackage(ai.packageName) == null) continue;
-            if (GameDetector.isGamePackage(this, ai.packageName)) installedGames.add(ai);
-        }
-        Collections.sort(installedGames, (a, b) -> String.valueOf(pm.getApplicationLabel(a)).compareToIgnoreCase(String.valueOf(pm.getApplicationLabel(b))));
-        if (selectedGameIdx >= installedGames.size()) selectedGameIdx = 0;
+    private void loadInstalledGamesAsync() {
+        final Context appCtx = getApplicationContext();
+        new Thread(() -> {
+            PackageManager pm = appCtx.getPackageManager();
+            List<ApplicationInfo> found = new ArrayList<>();
+            Map<String, String> labels = new HashMap<>();
+            for (ApplicationInfo ai : pm.getInstalledApplications(0)) {
+                if (ai == null || ai.packageName == null) continue;
+                if (pm.getLaunchIntentForPackage(ai.packageName) == null) continue;
+                if (GameDetector.isGamePackage(appCtx, ai.packageName)) {
+                    found.add(ai);
+                    labels.put(ai.packageName, String.valueOf(pm.getApplicationLabel(ai)));
+                }
+            }
+            Collections.sort(found, (a, b) -> {
+                String la = labels.get(a.packageName);
+                String lb = labels.get(b.packageName);
+                return (la != null ? la : "").compareToIgnoreCase(lb != null ? lb : "");
+            });
+            for (ApplicationInfo ai : found) {
+                try {
+                    Drawable ic = pm.getApplicationIcon(ai);
+                    if (ic != null) {
+                        gameIconCache.put(ai.packageName, ic);
+                        computeGameAccentColor(ai.packageName, ic);
+                    }
+                } catch (Throwable ignored) {}
+            }
+            handler.post(() -> {
+                if (destroyed || isFinishing()) return;
+                installedGames.clear();
+                installedGames.addAll(found);
+                gameLabelCache.clear();
+                gameLabelCache.putAll(labels);
+                if (selectedGameIdx >= installedGames.size()) selectedGameIdx = 0;
+                if (emptyGamesView != null) emptyGamesView.setVisibility(installedGames.isEmpty() ? View.VISIBLE : View.GONE);
+                if (gameCarousel != null) gameCarousel.setVisibility(installedGames.isEmpty() ? View.GONE : View.VISIBLE);
+                if (carouselAdapter != null) carouselAdapter.notifyDataSetChanged();
+                if (!installedGames.isEmpty()) {
+                    updateAmbientForIndex(selectedGameIdx, false);
+                    if (gameCarousel != null) gameCarousel.post(this::applyCoverflowTransform);
+                }
+            });
+        }, "gs-scan").start();
     }
 
     private Drawable tintedIcon(int resId, int color) {
@@ -596,14 +691,32 @@ public class GameSpaceActivity extends AppCompatActivity {
         return mut;
     }
 
-    private LinearLayout makeIconButton(int iconRes, String text, int textColor, int bgFill, int strokeColor, int iconDp, int padH, int padV) {
+    private static final class IconButtonHolder {
+        final LinearLayout root;
+        final ImageView icon;
+        final TextView label;
+        final GradientDrawable bg;
+        final int iconRes;
+
+        IconButtonHolder(LinearLayout root, ImageView icon, TextView label, GradientDrawable bg, int iconRes) {
+            this.root = root;
+            this.icon = icon;
+            this.label = label;
+            this.bg = bg;
+            this.iconRes = iconRes;
+        }
+    }
+
+    private IconButtonHolder createIconButtonHolder(int iconRes, String text, int textColor, int bgFill, int strokeColor, int iconDp, int padH, int padV) {
         LinearLayout btn = new LinearLayout(this);
         btn.setOrientation(LinearLayout.HORIZONTAL);
         btn.setGravity(Gravity.CENTER);
         btn.setPadding(dp(padH), dp(padV), dp(padH), dp(padV));
-        btn.setBackground(box(bgFill, strokeColor, 7f));
+        GradientDrawable bg = box(bgFill, strokeColor, 7f);
+        btn.setBackground(bg);
+        ImageView iv = null;
         if (iconRes != 0) {
-            ImageView iv = new ImageView(this);
+            iv = new ImageView(this);
             iv.setImageDrawable(tintedIcon(iconRes, textColor));
             LinearLayout.LayoutParams ilp = new LinearLayout.LayoutParams(dp(iconDp), dp(iconDp));
             ilp.rightMargin = dp(5);
@@ -618,7 +731,22 @@ public class GameSpaceActivity extends AppCompatActivity {
         tv.setSingleLine(true);
         btn.addView(tv);
         AnimationHelper.attachPressScale(btn);
-        return btn;
+        return new IconButtonHolder(btn, iv, tv, bg, iconRes);
+    }
+
+    private void updateIconButtonHolder(IconButtonHolder h, String text, int textColor, int bgFill, int strokeColor, float alpha) {
+        if (h == null) return;
+        h.label.setText(text);
+        h.label.setTextColor(textColor);
+        if (h.icon != null) {
+            h.icon.setColorFilter(textColor, PorterDuff.Mode.SRC_IN);
+        }
+        styleBox(h.bg, bgFill, strokeColor);
+        h.root.setAlpha(alpha);
+    }
+
+    private LinearLayout makeIconButton(int iconRes, String text, int textColor, int bgFill, int strokeColor, int iconDp, int padH, int padV) {
+        return createIconButtonHolder(iconRes, text, textColor, bgFill, strokeColor, iconDp, padH, padV).root;
     }
 
     private static int mixColor(int base, int overlay, float ratio) {
@@ -629,49 +757,109 @@ public class GameSpaceActivity extends AppCompatActivity {
         return Color.argb(Color.alpha(base), r, g, b);
     }
 
-    private int getGameAccentColor(ApplicationInfo ai) {
-        if (ai == null || ai.packageName == null) return 0xFF38BDF8;
-        Integer cached = gameAccentCache.get(ai.packageName);
+    private static int mixColorHsv(int startColor, int endColor, float ratio) {
+        float t = Math.max(0f, Math.min(1f, ratio));
+        float[] a = new float[3];
+        float[] b = new float[3];
+        Color.colorToHSV(startColor, a);
+        Color.colorToHSV(endColor, b);
+        float dh = b[0] - a[0];
+        if (dh > 180f) dh -= 360f;
+        else if (dh < -180f) dh += 360f;
+        float[] out = new float[3];
+        out[0] = (a[0] + dh * t + 360f) % 360f;
+        out[1] = a[1] + (b[1] - a[1]) * t;
+        out[2] = a[2] + (b[2] - a[2]) * t;
+        int alpha = Math.round(Color.alpha(startColor) + (Color.alpha(endColor) - Color.alpha(startColor)) * t);
+        return Color.HSVToColor(alpha, out);
+    }
+
+    private int computeGameAccentColor(String pkg, Drawable d) {
+        if (pkg == null) return 0xFF38BDF8;
+        Integer cached = gameAccentCache.get(pkg);
         if (cached != null) return cached;
         int fallback = 0xFF38BDF8;
         Bitmap bmp = null;
         try {
-            Drawable d = getPackageManager().getApplicationIcon(ai);
             if (d != null) {
-                int sz = 20;
+                int sz = 24;
                 bmp = Bitmap.createBitmap(sz, sz, Bitmap.Config.ARGB_8888);
                 Canvas c = new Canvas(bmp);
-                d.setBounds(0, 0, sz, sz);
-                d.draw(c);
-                float[] hsv = new float[3];
-                float bestScore = -1f;
-                int bestColor = fallback;
-                for (int y = 2; y < sz - 2; y += 2) {
-                    for (int x = 2; x < sz - 2; x += 2) {
-                        int px = bmp.getPixel(x, y);
-                        if (Color.alpha(px) < 180) continue;
-                        Color.colorToHSV(px, hsv);
-                        if (hsv[1] < 0.22f || hsv[2] < 0.22f) continue;
-                        float score = hsv[1] * 1.4f + hsv[2] * 0.6f;
-                        if (score > bestScore) {
-                            bestScore = score;
-                            bestColor = px;
-                        }
+                boolean drawn = false;
+                if (d instanceof BitmapDrawable) {
+                    Bitmap srcBmp = ((BitmapDrawable) d).getBitmap();
+                    if (srcBmp != null && !srcBmp.isRecycled()) {
+                        c.drawBitmap(srcBmp, null, new Rect(0, 0, sz, sz), null);
+                        drawn = true;
                     }
                 }
-                if (bestScore > 0f) {
-                    Color.colorToHSV(bestColor, hsv);
-                    hsv[1] = Math.max(0.42f, Math.min(0.78f, hsv[1]));
-                    hsv[2] = Math.max(0.58f, Math.min(0.88f, hsv[2]));
-                    fallback = Color.HSVToColor(0xFF, hsv);
+                if (!drawn) {
+                    Drawable.ConstantState cs = d.getConstantState();
+                    if (cs != null) {
+                        Drawable copy = cs.newDrawable().mutate();
+                        copy.setBounds(0, 0, sz, sz);
+                        copy.draw(c);
+                        drawn = true;
+                    }
+                }
+                if (drawn) {
+                    final int buckets = 18;
+                    float[] weightSum = new float[buckets];
+                    float[] cosSum = new float[buckets];
+                    float[] sinSum = new float[buckets];
+                    float[] satSum = new float[buckets];
+                    float[] valSum = new float[buckets];
+                    float[] hsv = new float[3];
+                    for (int y = 2; y < sz - 2; y += 2) {
+                        for (int x = 2; x < sz - 2; x += 2) {
+                            int px = bmp.getPixel(x, y);
+                            if (Color.alpha(px) < 180) continue;
+                            Color.colorToHSV(px, hsv);
+                            if (hsv[1] < 0.22f || hsv[2] < 0.22f) continue;
+                            int bIdx = ((int) (hsv[0] / 20f)) % buckets;
+                            if (bIdx < 0) bIdx += buckets;
+                            float w = 0.5f + hsv[1] * 1.2f + hsv[2] * 0.45f;
+                            double rad = Math.toRadians(hsv[0]);
+                            weightSum[bIdx] += w;
+                            cosSum[bIdx] += (float) (Math.cos(rad) * w);
+                            sinSum[bIdx] += (float) (Math.sin(rad) * w);
+                            satSum[bIdx] += hsv[1] * w;
+                            valSum[bIdx] += hsv[2] * w;
+                        }
+                    }
+                    int bestBucket = -1;
+                    float bestWeight = 0f;
+                    for (int i = 0; i < buckets; i++) {
+                        if (weightSum[i] > bestWeight) {
+                            bestWeight = weightSum[i];
+                            bestBucket = i;
+                        }
+                    }
+                    if (bestBucket >= 0 && bestWeight > 0f) {
+                        float meanHue = (float) Math.toDegrees(Math.atan2(sinSum[bestBucket], cosSum[bestBucket]));
+                        if (meanHue < 0f) meanHue += 360f;
+                        float meanSat = satSum[bestBucket] / bestWeight;
+                        float meanVal = valSum[bestBucket] / bestWeight;
+                        hsv[0] = meanHue;
+                        hsv[1] = Math.max(0.42f, Math.min(0.78f, meanSat));
+                        hsv[2] = Math.max(0.58f, Math.min(0.88f, meanVal));
+                        fallback = Color.HSVToColor(0xFF, hsv);
+                    }
                 }
             }
         } catch (Throwable ignored) {
         } finally {
             if (bmp != null && !bmp.isRecycled()) bmp.recycle();
         }
-        gameAccentCache.put(ai.packageName, fallback);
+        gameAccentCache.put(pkg, fallback);
         return fallback;
+    }
+
+    private int getGameAccentColor(ApplicationInfo ai) {
+        if (ai == null || ai.packageName == null) return 0xFF38BDF8;
+        Integer cached = gameAccentCache.get(ai.packageName);
+        if (cached != null) return cached;
+        return 0xFF38BDF8;
     }
 
     private void updateAmbientForIndex(int idx, boolean animate) {
@@ -693,14 +881,15 @@ public class GameSpaceActivity extends AppCompatActivity {
         ambientAnim.addUpdateListener(va -> {
             if (destroyed || rootBackdrop == null) return;
             float f = (Float) va.getAnimatedValue();
-            currentAmbientColor = mixColor(start, target, f);
+            currentAmbientColor = mixColorHsv(start, target, f);
             rootBackdrop.setAmbientColor(currentAmbientColor);
         });
         ambientAnim.start();
     }
 
     private final class AmbientBackdropLayout extends FrameLayout {
-        private final Paint bgGradP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint bgBaseP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint topTintP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint emberSpotP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint vignetteP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint lineP = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -711,40 +900,49 @@ public class GameSpaceActivity extends AppCompatActivity {
             setWillNotDraw(false);
             lineP.setStyle(Paint.Style.STROKE);
             lineP.setStrokeWidth(dp(1f));
-            lineP.setColor(0x2838BDF8);
+            applyColorFilter(ambientColor);
+        }
+
+        private void applyColorFilter(int color) {
+            int opaque = (color & 0x00FFFFFF) | 0xFF000000;
+            PorterDuffColorFilter cf = new PorterDuffColorFilter(opaque, PorterDuff.Mode.SRC_IN);
+            topTintP.setColorFilter(cf);
+            emberSpotP.setColorFilter(cf);
+            lineP.setColorFilter(cf);
         }
 
         void setAmbientColor(int color) {
             if (this.ambientColor == color) return;
             this.ambientColor = color;
-            lineP.setColor((color & 0x00FFFFFF) | 0x2A000000);
-            rebuildShaders(getWidth(), getHeight());
+            applyColorFilter(color);
             invalidate();
-        }
-
-        private void rebuildShaders(int gw, int gh) {
-            if (gw <= 0 || gh <= 0) return;
-            int topTint = mixColor(COL_BG, ambientColor, 0.08f);
-            bgGradP.setShader(new LinearGradient(
-                0f, 0f, gw, gh,
-                new int[]{topTint, COL_BG, 0xFF07080A},
-                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
-            int spotHi = (ambientColor & 0x00FFFFFF) | 0x2E000000;
-            int spotMid = (ambientColor & 0x00FFFFFF) | 0x10000000;
-            emberSpotP.setShader(new RadialGradient(
-                gw * 0.5f, gh * 0.42f, Math.max(gw, gh) * 0.58f,
-                new int[]{spotHi, spotMid, 0x00000000},
-                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
-            vignetteP.setShader(new LinearGradient(
-                0f, gh * 0.72f, 0f, gh,
-                new int[]{0x00000000, 0x26080A0D, 0x52050608},
-                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
         }
 
         @Override
         protected void onSizeChanged(int gw, int gh, int oldw, int oldh) {
             super.onSizeChanged(gw, gh, oldw, oldh);
-            rebuildShaders(gw, gh);
+            if (gw <= 0 || gh <= 0) return;
+            bgBaseP.setShader(new LinearGradient(
+                0f, 0f, gw, gh,
+                new int[]{COL_BG, COL_BG, 0xFF07080A},
+                new float[]{0f, 0.55f, 1f}, Shader.TileMode.CLAMP));
+            topTintP.setShader(new LinearGradient(
+                0f, 0f, gw, gh,
+                new int[]{0x16FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.55f}, Shader.TileMode.CLAMP));
+            emberSpotP.setShader(new RadialGradient(
+                gw * 0.5f, gh * 0.42f, Math.max(gw, gh) * 0.58f,
+                new int[]{0x2EFFFFFF, 0x10FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.48f, 1f}, Shader.TileMode.CLAMP));
+            vignetteP.setShader(new LinearGradient(
+                0f, gh * 0.72f, 0f, gh,
+                new int[]{0x00000000, 0x26080A0D, 0x52050608},
+                new float[]{0f, 0.5f, 1f}, Shader.TileMode.CLAMP));
+            float hy = gh * 0.81f;
+            lineP.setShader(new LinearGradient(
+                gw * 0.06f, hy, gw * 0.94f, hy,
+                new int[]{0x00FFFFFF, 0x2AFFFFFF, 0x2AFFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.18f, 0.82f, 1f}, Shader.TileMode.CLAMP));
         }
 
         @Override
@@ -752,7 +950,8 @@ public class GameSpaceActivity extends AppCompatActivity {
             int gw = getWidth();
             int gh = getHeight();
             if (gw <= 0 || gh <= 0) return;
-            canvas.drawRect(0, 0, gw, gh, bgGradP);
+            canvas.drawRect(0, 0, gw, gh, bgBaseP);
+            canvas.drawRect(0, 0, gw, gh, topTintP);
             canvas.drawRect(0, 0, gw, gh, emberSpotP);
             canvas.drawRect(0, gh * 0.72f, gw, gh, vignetteP);
             float hy = gh * 0.81f;
@@ -761,52 +960,118 @@ public class GameSpaceActivity extends AppCompatActivity {
     }
 
     private class ChamferedGameCard extends LinearLayout {
-        private final Path clipP = new Path();
-        private final RectF boundsRect = new RectF();
+        private final RectF borderRect = new RectF();
         private final Paint borderP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint topSpecP = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint washP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint washBaseP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint washTintP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float cornerRadius;
+        private final int touchSlop;
         private int cardAccent = 0xFF38BDF8;
+        private float downX = 0f;
+        private float downY = 0f;
 
         ChamferedGameCard() {
             super(GameSpaceActivity.this);
             setWillNotDraw(false);
             setOrientation(VERTICAL);
+            cornerRadius = dp(18);
+            touchSlop = ViewConfiguration.get(GameSpaceActivity.this).getScaledTouchSlop();
             borderP.setStyle(Paint.Style.STROKE);
             borderP.setStrokeWidth(dp(1.1f));
             borderP.setColor(0xFF282D38);
             topSpecP.setStyle(Paint.Style.STROKE);
             topSpecP.setStrokeWidth(dp(1.2f));
-            topSpecP.setColor(0x38FFFFFF);
+            topSpecP.setStrokeCap(Paint.Cap.ROUND);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                setOutlineProvider(new ViewOutlineProvider() {
+                    @Override
+                    public void getOutline(View view, Outline outline) {
+                        outline.setRoundRect(0, 0, view.getWidth(), view.getHeight(), cornerRadius);
+                    }
+                });
+                setClipToOutline(true);
+            }
+            applyAccentTint(cardAccent);
+        }
+
+        private boolean isOffCenterCard() {
+            if (gameCarousel == null) return false;
+            int pos = gameCarousel.getChildAdapterPosition(this);
+            return pos != RecyclerView.NO_POSITION && pos != selectedGameIdx;
+        }
+
+        @Override
+        public boolean onInterceptTouchEvent(MotionEvent ev) {
+            if (ev.getActionMasked() == MotionEvent.ACTION_DOWN && isOffCenterCard()) {
+                downX = ev.getX();
+                downY = ev.getY();
+                return true;
+            }
+            return super.onInterceptTouchEvent(ev);
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent ev) {
+            if (isOffCenterCard()) {
+                int action = ev.getActionMasked();
+                if (action == MotionEvent.ACTION_DOWN) {
+                    downX = ev.getX();
+                    downY = ev.getY();
+                    return true;
+                }
+                if (action == MotionEvent.ACTION_UP) {
+                    float dx = ev.getX() - downX;
+                    float dy = ev.getY() - downY;
+                    if (Math.hypot(dx, dy) <= touchSlop && gameCarousel != null) {
+                        int pos = gameCarousel.getChildAdapterPosition(this);
+                        if (pos != RecyclerView.NO_POSITION) {
+                            HapticFeedback.tap(this);
+                            gameCarousel.smoothScrollToPosition(pos);
+                        }
+                    }
+                    return true;
+                }
+            }
+            return super.onTouchEvent(ev);
+        }
+
+        private void applyAccentTint(int color) {
+            borderP.setColor(mixColor(0xFF242833, color, 0.28f));
+            int opaque = (color & 0x00FFFFFF) | 0xFF000000;
+            PorterDuffColorFilter cf = new PorterDuffColorFilter(opaque, PorterDuff.Mode.SRC_IN);
+            washTintP.setColorFilter(cf);
+            topSpecP.setColorFilter(cf);
         }
 
         void setCardAccent(int color) {
             if (this.cardAccent == color) return;
             this.cardAccent = color;
-            borderP.setColor(mixColor(0xFF242833, color, 0.28f));
-            topSpecP.setColor((color & 0x00FFFFFF) | 0x55000000);
-            rebuildWash(getWidth(), getHeight());
+            applyAccentTint(color);
             invalidate();
-        }
-
-        private void rebuildWash(int w, int h) {
-            if (w > 0 && h > 0) {
-                int topLeft = mixColor(0xF5161A23, cardAccent, 0.16f);
-                washP.setShader(new LinearGradient(
-                    0f, 0f, w, h,
-                    new int[]{topLeft, 0xF511141B, 0xFA0B0D11},
-                    new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
-            }
         }
 
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
-            float r = dp(18);
-            boundsRect.set(0f, 0f, w, h);
-            clipP.reset();
-            clipP.addRoundRect(boundsRect, r, r, Path.Direction.CW);
-            rebuildWash(w, h);
+            if (w <= 0 || h <= 0) return;
+            float ins = borderP.getStrokeWidth() * 0.5f;
+            borderRect.set(ins, ins, w - ins, h - ins);
+            washBaseP.setShader(new LinearGradient(
+                0f, 0f, w, h,
+                new int[]{0xF5161A23, 0xF511141B, 0xFA0B0D11},
+                new float[]{0f, 0.45f, 1f}, Shader.TileMode.CLAMP));
+            washTintP.setShader(new LinearGradient(
+                0f, 0f, w, h,
+                new int[]{0x29FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.52f}, Shader.TileMode.CLAMP));
+            float specL = cornerRadius + dp(6);
+            float specR = Math.max(specL + 1f, w - cornerRadius - dp(6));
+            float specY = ins + dp(0.6f);
+            topSpecP.setShader(new LinearGradient(
+                specL, specY, specR, specY,
+                new int[]{0x00FFFFFF, 0x68FFFFFF, 0x68FFFFFF, 0x00FFFFFF},
+                new float[]{0f, 0.22f, 0.78f, 1f}, Shader.TileMode.CLAMP));
         }
 
         @Override
@@ -814,27 +1079,44 @@ public class GameSpaceActivity extends AppCompatActivity {
             int w = getWidth();
             int h = getHeight();
             if (w <= 0 || h <= 0) return;
-            float r = dp(18);
-            int sc = canvas.save();
-            canvas.clipPath(clipP);
-            canvas.drawRect(0, 0, w, h, washP);
+            canvas.drawRect(0, 0, w, h, washBaseP);
+            canvas.drawRect(0, 0, w, h, washTintP);
             super.dispatchDraw(canvas);
-            canvas.restoreToCount(sc);
-            canvas.drawPath(clipP, borderP);
-            canvas.drawLine(r + dp(8), dp(0.9f), w - r - dp(8), dp(0.9f), topSpecP);
+            float ins = borderP.getStrokeWidth() * 0.5f;
+            float innerR = Math.max(0f, cornerRadius - ins);
+            canvas.drawRoundRect(borderRect, innerR, innerR, borderP);
+            float specL = cornerRadius + dp(6);
+            float specR = w - cornerRadius - dp(6);
+            if (specR > specL) {
+                canvas.drawLine(specL, ins + dp(0.6f), specR, ins + dp(0.6f), topSpecP);
+            }
         }
     }
 
     private class GameCardHolder extends RecyclerView.ViewHolder {
         final ChamferedGameCard card;
         final FrameLayout iconFrame;
+        final GradientDrawable iconFrameBg;
         final ImageView ivIcon;
         final TextView tvIndex;
         final TextView tvName;
         final LinearLayout summaryRow;
+        final TextView[] summaryChips = new TextView[3];
+        final GradientDrawable[] summaryBgs = new GradientDrawable[3];
         final LinearLayout modeRow;
+        final TextView[] modePills = new TextView[4];
+        final GradientDrawable[] modeBgs = new GradientDrawable[4];
         final LinearLayout quickRow;
+        final IconButtonHolder boostBtn;
+        final IconButtonHolder hzBtn;
+        final IconButtonHolder dispBtn;
+        final LinearLayout resRow;
+        final TextView[] resPills = new TextView[4];
+        final GradientDrawable[] resBgs = new GradientDrawable[4];
         final LinearLayout btnPlay;
+        final GradientDrawable playBg;
+        final ImageView playIc;
+        final TextView playTv;
 
         GameCardHolder(ChamferedGameCard root) {
             super(root);
@@ -851,7 +1133,8 @@ public class GameSpaceActivity extends AppCompatActivity {
 
             iconFrame = new FrameLayout(GameSpaceActivity.this);
             iconFrame.setPadding(dp(3), dp(3), dp(3), dp(3));
-            iconFrame.setBackground(box(0xFF1A1E26, 0x33FFFFFF, 12f));
+            iconFrameBg = box(0xFF1A1E26, 0x33FFFFFF, 14f);
+            iconFrame.setBackground(iconFrameBg);
             LinearLayout.LayoutParams iflp = new LinearLayout.LayoutParams(dp(50), dp(50));
             iflp.rightMargin = dp(12);
             iconFrame.setLayoutParams(iflp);
@@ -886,13 +1169,40 @@ public class GameSpaceActivity extends AppCompatActivity {
             summaryRow = new LinearLayout(GameSpaceActivity.this);
             summaryRow.setOrientation(LinearLayout.HORIZONTAL);
             summaryRow.setGravity(Gravity.CENTER_VERTICAL);
+            summaryRow.setClickable(true);
             LinearLayout.LayoutParams srlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             srlp.topMargin = dp(4);
             summaryRow.setLayoutParams(srlp);
+            for (int i = 0; i < 3; i++) {
+                TextView chip = new TextView(GameSpaceActivity.this);
+                chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+                chip.setTypeface(null, Typeface.BOLD);
+                chip.setSingleLine(true);
+                chip.setFontFeatureSettings("tnum");
+                chip.setPadding(dp(9), dp(4), dp(9), dp(4));
+                GradientDrawable bg = box(COL_ELEVATED, COL_BORDER, 7f);
+                chip.setBackground(bg);
+                LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                clp.rightMargin = dp(6);
+                chip.setLayoutParams(clp);
+                summaryChips[i] = chip;
+                summaryBgs[i] = bg;
+                summaryRow.addView(chip);
+            }
             info.addView(summaryRow);
 
             heroRow.addView(info);
-            card.addView(heroRow);
+
+            ScrollView cardScroll = new ScrollView(GameSpaceActivity.this);
+            cardScroll.setFillViewport(true);
+            cardScroll.setVerticalScrollBarEnabled(false);
+            cardScroll.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            cardScroll.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+            LinearLayout scrollInner = new LinearLayout(GameSpaceActivity.this);
+            scrollInner.setOrientation(LinearLayout.VERTICAL);
+            scrollInner.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            scrollInner.addView(heroRow);
 
             TextView presetLbl = new TextView(GameSpaceActivity.this);
             presetLbl.setText("PRESET GAME");
@@ -901,53 +1211,112 @@ public class GameSpaceActivity extends AppCompatActivity {
             presetLbl.setTypeface(null, Typeface.BOLD);
             presetLbl.setLetterSpacing(0.12f);
             LinearLayout.LayoutParams pllp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            pllp.topMargin = dp(10);
-            pllp.bottomMargin = dp(5);
+            pllp.topMargin = dp(8);
+            pllp.bottomMargin = dp(4);
             presetLbl.setLayoutParams(pllp);
-            card.addView(presetLbl);
+            scrollInner.addView(presetLbl);
 
             modeRow = new LinearLayout(GameSpaceActivity.this);
             modeRow.setOrientation(LinearLayout.HORIZONTAL);
             modeRow.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            card.addView(modeRow);
+            String[] mLabels = {"Global", "Hemat", "Seimbang", "Turbo"};
+            for (int i = 0; i < 4; i++) {
+                TextView mp = new TextView(GameSpaceActivity.this);
+                mp.setText(mLabels[i]);
+                mp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+                mp.setTypeface(null, Typeface.BOLD);
+                mp.setGravity(Gravity.CENTER);
+                mp.setSingleLine(true);
+                mp.setPadding(dp(4), dp(7), dp(4), dp(7));
+                GradientDrawable bg = box(COL_ELEVATED, COL_BORDER, 7f);
+                mp.setBackground(bg);
+                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (i < 3) mlp.rightMargin = dp(5);
+                mp.setLayoutParams(mlp);
+                AnimationHelper.attachPressScale(mp);
+                modePills[i] = mp;
+                modeBgs[i] = bg;
+                modeRow.addView(mp);
+            }
+            scrollInner.addView(modeRow);
 
             quickRow = new LinearLayout(GameSpaceActivity.this);
             quickRow.setOrientation(LinearLayout.HORIZONTAL);
             LinearLayout.LayoutParams qrlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             qrlp.topMargin = dp(6);
             quickRow.setLayoutParams(qrlp);
-            card.addView(quickRow);
 
-            View spacer = new View(GameSpaceActivity.this);
-            spacer.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
-            card.addView(spacer);
+            boostBtn = createIconButtonHolder(R.drawable.ic_gs_turbo, "Boost: Aktif", COL_TEXT, COL_ACCENT_SURFACE, COL_TITANIUM, 10, 6, 6);
+            LinearLayout.LayoutParams bblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f);
+            bblp.rightMargin = dp(5);
+            boostBtn.root.setLayoutParams(bblp);
+            quickRow.addView(boostBtn.root);
+
+            hzBtn = createIconButtonHolder(R.drawable.ic_gs_hz, "Auto Hz", COL_MUTED, COL_ELEVATED, COL_BORDER, 10, 6, 6);
+            LinearLayout.LayoutParams hzlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f);
+            hzlp.rightMargin = dp(5);
+            hzBtn.root.setLayoutParams(hzlp);
+            quickRow.addView(hzBtn.root);
+
+            dispBtn = createIconButtonHolder(R.drawable.ic_game_res, "iPad View", COL_MUTED, COL_ELEVATED, COL_BORDER, 10, 6, 6);
+            dispBtn.root.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
+            quickRow.addView(dispBtn.root);
+            scrollInner.addView(quickRow);
+
+            resRow = new LinearLayout(GameSpaceActivity.this);
+            resRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams reslp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            reslp.topMargin = dp(6);
+            resRow.setLayoutParams(reslp);
+            String[] rNames = {"100%", "0.75x", "0.65x", "0.50x"};
+            for (int i = 0; i < 4; i++) {
+                TextView rp = new TextView(GameSpaceActivity.this);
+                rp.setText(rNames[i]);
+                rp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
+                rp.setTypeface(null, Typeface.BOLD);
+                rp.setGravity(Gravity.CENTER);
+                rp.setSingleLine(true);
+                rp.setPadding(dp(4), dp(6), dp(4), dp(6));
+                GradientDrawable bg = box(COL_ELEVATED, COL_BORDER, 7f);
+                rp.setBackground(bg);
+                LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+                if (i < 3) plp.rightMargin = dp(5);
+                rp.setLayoutParams(plp);
+                AnimationHelper.attachPressScale(rp);
+                resPills[i] = rp;
+                resBgs[i] = bg;
+                resRow.addView(rp);
+            }
+            scrollInner.addView(resRow);
+
+            cardScroll.addView(scrollInner);
+            card.addView(cardScroll);
 
             btnPlay = new LinearLayout(GameSpaceActivity.this);
             btnPlay.setOrientation(LinearLayout.HORIZONTAL);
             btnPlay.setGravity(Gravity.CENTER);
             btnPlay.setPadding(dp(14), dp(8), dp(16), dp(8));
+            playBg = box(COL_GLOSS_HI, 0xFFFFFFFF, 10f);
+            btnPlay.setBackground(playBg);
             LinearLayout.LayoutParams bplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38));
             bplp.topMargin = dp(8);
             btnPlay.setLayoutParams(bplp);
+            playIc = new ImageView(GameSpaceActivity.this);
+            playIc.setImageDrawable(tintedIcon(R.drawable.ic_gs_play, COL_GLOSS_INK));
+            LinearLayout.LayoutParams pilp = new LinearLayout.LayoutParams(dp(14), dp(14));
+            pilp.rightMargin = dp(6);
+            playIc.setLayoutParams(pilp);
+            btnPlay.addView(playIc);
+            playTv = new TextView(GameSpaceActivity.this);
+            playTv.setText("MAINKAN");
+            playTv.setTextColor(COL_GLOSS_INK);
+            playTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+            playTv.setTypeface(null, Typeface.BOLD);
+            playTv.setLetterSpacing(0.08f);
+            btnPlay.addView(playTv);
             AnimationHelper.attachPressScale(btnPlay);
             card.addView(btnPlay);
         }
-    }
-
-    private TextView makeSummaryChip(String text, int textColor, int fillColor, int strokeColor) {
-        TextView tv = new TextView(this);
-        tv.setText(text);
-        tv.setTextColor(textColor);
-        tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-        tv.setTypeface(null, Typeface.BOLD);
-        tv.setSingleLine(true);
-        tv.setFontFeatureSettings("tnum");
-        tv.setPadding(dp(9), dp(4), dp(9), dp(4));
-        tv.setBackground(box(fillColor, strokeColor, 7f));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(6);
-        tv.setLayoutParams(lp);
-        return tv;
     }
 
     private void openGamePresetSheet(final String pkg, final String label, final Drawable icon, final int accent, final int adapterPos) {
@@ -1057,25 +1426,24 @@ public class GameSpaceActivity extends AppCompatActivity {
                     HapticFeedback.tap(v);
                     GameSpaceAudio.playUiClick(this, true);
                     ShizukuBridge.setSavedGameMode(this, pkg, mv);
-                    if (carouselAdapter != null && adapterPos >= 0 && adapterPos < installedGames.size()) {
-                        carouselAdapter.notifyItemChanged(adapterPos);
-                    }
+                    refreshVisibleCardInPlace(adapterPos);
                     rebuildRef[0].run();
                 });
                 presetModeRow.addView(mp);
             }
             contentCol.addView(presetModeRow);
 
-            boolean hasRoot = RootHandler.isRooted();
+            boolean hasPriv = RootHandler.isRooted() || ShizukuBridge.isReady();
             boolean supRes = ShizukuBridge.supportsPerGameResolution();
             int curDispMode = ShizukuBridge.getSavedGameDisplayMode(this, pkg);
-            boolean dispActive = hasRoot && curDispMode != ShizukuBridge.DISPLAY_MODE_NORMAL;
+            boolean dispActive = hasPriv && curDispMode != ShizukuBridge.DISPLAY_MODE_NORMAL;
             float curRes = supRes ? ShizukuBridge.getSavedGameResolution(this, pkg) : 1.0f;
             boolean resDown = supRes && curRes < 0.99f;
 
             contentCol.addView(makeSheetLabel(supRes ? "RASIO LAYAR & RESOLUSI RENDER" : "RASIO LAYAR & OPTIMASI GAME"));
-            LinearLayout resOrBoostRow = new LinearLayout(this);
-            resOrBoostRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout dispRow = new LinearLayout(this);
+            dispRow.setOrientation(LinearLayout.HORIZONTAL);
+            dispRow.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
             LinearLayout normBtn = makeIconButton(
                 0, "Normal",
@@ -1084,85 +1452,111 @@ public class GameSpaceActivity extends AppCompatActivity {
                 !dispActive ? COL_TITANIUM : COL_BORDER,
                 10, 10, 8
             );
-            LinearLayout.LayoutParams nblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams nblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
             nblp.rightMargin = dp(6);
             normBtn.setLayoutParams(nblp);
             normBtn.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 GameSpaceAudio.playUiClick(this, false);
                 ShizukuBridge.setSavedGameDisplayMode(this, pkg, ShizukuBridge.DISPLAY_MODE_NORMAL);
-                if (carouselAdapter != null && adapterPos >= 0 && adapterPos < installedGames.size()) {
-                    carouselAdapter.notifyItemChanged(adapterPos);
-                }
+                refreshVisibleCardInPlace(adapterPos);
                 rebuildRef[0].run();
             });
-            resOrBoostRow.addView(normBtn);
+            dispRow.addView(normBtn);
 
             LinearLayout tabBtn = makeIconButton(
                 R.drawable.ic_game_res,
-                hasRoot ? "iPad View" : "iPad (Root)",
-                (dispActive && hasRoot) ? COL_TEXT : COL_MUTED,
-                (dispActive && hasRoot) ? COL_ACCENT_SURFACE : COL_ELEVATED,
-                (dispActive && hasRoot) ? COL_TITANIUM : COL_BORDER,
+                hasPriv ? "iPad View" : "iPad (Shizuku/Root)",
+                (dispActive && hasPriv) ? COL_TEXT : COL_MUTED,
+                (dispActive && hasPriv) ? COL_ACCENT_SURFACE : COL_ELEVATED,
+                (dispActive && hasPriv) ? COL_TITANIUM : COL_BORDER,
                 11, 9, 8
             );
-            tabBtn.setAlpha((!hasRoot || (resDown && !dispActive)) ? 0.45f : 1f);
-            LinearLayout.LayoutParams tblp2 = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            tblp2.rightMargin = dp(6);
-            tabBtn.setLayoutParams(tblp2);
+            tabBtn.setAlpha(hasPriv ? 1f : 0.45f);
+            tabBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             tabBtn.setOnClickListener(v -> {
-                if (!RootHandler.isRooted()) {
-                    Toast.makeText(this, "iPad View khusus perangkat Root", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                if (resDown && !dispActive) {
-                    Toast.makeText(this, "Kembalikan resolusi ke 100% dulu untuk iPad View", Toast.LENGTH_SHORT).show();
+                if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
+                    Toast.makeText(this, "Aktifkan Shizuku atau Root untuk iPad View", Toast.LENGTH_SHORT).show();
                     return;
                 }
                 HapticFeedback.tap(v);
                 GameSpaceAudio.playUiClick(this, true);
                 ShizukuBridge.setSavedGameDisplayMode(this, pkg, ShizukuBridge.DISPLAY_MODE_TABLET);
-                if (carouselAdapter != null && adapterPos >= 0 && adapterPos < installedGames.size()) {
-                    carouselAdapter.notifyItemChanged(adapterPos);
+                if (resDown) {
+                    getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                    new Thread(() -> ShizukuBridge.setPerGameResolutionWithVerify(this, pkg, 1.0f)).start();
                 }
+                Toast.makeText(this, "iPad View aktif · Langsung tap MAINKAN", Toast.LENGTH_SHORT).show();
+                refreshVisibleCardInPlace(adapterPos);
                 rebuildRef[0].run();
             });
-            resOrBoostRow.addView(tabBtn);
+            dispRow.addView(tabBtn);
+            contentCol.addView(dispRow);
+
+            LinearLayout resOrBoostRow = new LinearLayout(this);
+            resOrBoostRow.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rblp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            rblp.topMargin = dp(6);
+            resOrBoostRow.setLayoutParams(rblp);
 
             if (supRes) {
                 float[] rVals = {1.0f, 0.75f, 0.65f, 0.50f};
                 String[] rNames = {"100%", "0.75x", "0.65x", "0.50x"};
                 for (int i = 0; i < rVals.length; i++) {
                     final float val = rVals[i];
+                    final String rName = rNames[i];
                     boolean act = (i == 0 && curRes >= 0.99f) || (i > 0 && Math.abs(curRes - val) < 0.04f);
-                    boolean blockedBy43 = dispActive && i > 0;
                     TextView rp = new TextView(this);
-                    rp.setText(rNames[i]);
+                    rp.setText(rName);
                     rp.setTextColor(act ? COL_TEXT : COL_MUTED);
                     rp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
                     rp.setTypeface(null, Typeface.BOLD);
                     rp.setGravity(Gravity.CENTER);
                     rp.setPadding(dp(6), dp(8), dp(6), dp(8));
                     rp.setBackground(box(act ? COL_ACCENT_SURFACE : COL_ELEVATED, act ? COL_TITANIUM : COL_BORDER, 7f));
-                    rp.setAlpha(blockedBy43 ? 0.45f : 1f);
+                    rp.setAlpha(hasPriv ? 1f : 0.45f);
+                    AnimationHelper.attachPressScale(rp);
                     LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
                     if (i < 3) plp.rightMargin = dp(5);
                     rp.setLayoutParams(plp);
                     rp.setOnClickListener(v -> {
-                        if (blockedBy43) {
-                            Toast.makeText(this, "Kembalikan rasio ke Normal dulu untuk menurunkan resolusi", Toast.LENGTH_SHORT).show();
+                        if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
+                            Toast.makeText(this, "Aktifkan Shizuku atau Root untuk ubah resolusi game", Toast.LENGTH_SHORT).show();
                             return;
                         }
                         HapticFeedback.tap(v);
                         GameSpaceAudio.playUiClick(this, true);
+                        final float prevRes = ShizukuBridge.getSavedGameResolution(this, pkg);
+                        final int prevDisp = ShizukuBridge.getSavedGameDisplayMode(this, pkg);
+                        if (val < 0.99f && prevDisp != ShizukuBridge.DISPLAY_MODE_NORMAL) {
+                            ShizukuBridge.setSavedGameDisplayMode(this, pkg, ShizukuBridge.DISPLAY_MODE_NORMAL);
+                        }
+                        if (val >= 0.99f) {
+                            getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                        } else {
+                            getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, val).apply();
+                        }
+                        refreshVisibleCardInPlace(adapterPos);
+                        rebuildRef[0].run();
                         new Thread(() -> {
                             String err = ShizukuBridge.setPerGameResolutionWithVerify(this, pkg, val);
                             handler.post(() -> {
                                 if (!destroyed) {
-                                    if (err != null && !err.isEmpty()) Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
-                                    if (carouselAdapter != null && adapterPos >= 0 && adapterPos < installedGames.size()) {
-                                        carouselAdapter.notifyItemChanged(adapterPos);
+                                    if (err != null && !err.isEmpty()) {
+                                        if (prevRes >= 0.99f) {
+                                            getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                                        } else {
+                                            getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, prevRes).apply();
+                                        }
+                                        ShizukuBridge.setSavedGameDisplayMode(this, pkg, prevDisp);
+                                        Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
+                                    } else {
+                                        String okMsg = val < 0.99f
+                                            ? ("Resolusi " + rName + " diterapkan · Langsung tap MAINKAN")
+                                            : "Resolusi dikembalikan ke 100%";
+                                        Toast.makeText(this, okMsg, Toast.LENGTH_SHORT).show();
                                     }
+                                    refreshVisibleCardInPlace(adapterPos);
                                     rebuildRef[0].run();
                                 }
                             });
@@ -1174,7 +1568,7 @@ public class GameSpaceActivity extends AppCompatActivity {
                 boolean boostOn = ShizukuBridge.getSavedGameAutoBoost(this, pkg);
                 LinearLayout b1 = makeIconButton(
                     R.drawable.ic_gs_turbo,
-                    boostOn ? "Auto Boost: Aktif" : "Auto Boost: Mati",
+                    boostOn ? "Bersihkan RAM saat buka: Aktif" : "Bersihkan RAM saat buka: Mati",
                     boostOn ? COL_TEXT : COL_MUTED,
                     boostOn ? COL_ACCENT_SURFACE : COL_ELEVATED,
                     boostOn ? COL_TITANIUM : COL_BORDER,
@@ -1186,9 +1580,7 @@ public class GameSpaceActivity extends AppCompatActivity {
                     boolean next = !boostOn;
                     GameSpaceAudio.playUiClick(this, next);
                     ShizukuBridge.setSavedGameAutoBoost(this, pkg, next);
-                    if (carouselAdapter != null && adapterPos >= 0 && adapterPos < installedGames.size()) {
-                        carouselAdapter.notifyItemChanged(adapterPos);
-                    }
+                    refreshVisibleCardInPlace(adapterPos);
                     rebuildRef[0].run();
                 });
                 resOrBoostRow.addView(b1);
@@ -1198,11 +1590,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             contentCol.addView(makeSheetLabel("TARGET REFRESH RATE"));
             LinearLayout hzRow = new LinearLayout(this);
             hzRow.setOrientation(LinearLayout.HORIZONTAL);
-            List<Integer> hzChoices = new ArrayList<>();
-            hzChoices.add(0);
-            hzChoices.add(60);
-            if (panelMaxHz >= 85) hzChoices.add(90);
-            if (panelMaxHz >= 115) hzChoices.add(120);
+            List<Integer> hzChoices = buildGameHzChoices();
             int savedHz = ShizukuBridge.getSavedGameTargetHz(this, pkg);
             for (int i = 0; i < hzChoices.size(); i++) {
                 final int hzOpt = hzChoices.get(i);
@@ -1220,16 +1608,14 @@ public class GameSpaceActivity extends AppCompatActivity {
                 pill.setLayoutParams(plp);
                 pill.setOnClickListener(v -> {
                     HapticFeedback.tap(v);
+                    if (hzOpt > 0 && !RootHandler.isRooted() && !ShizukuBridge.isReady()) {
+                        Toast.makeText(this, "Aktifkan Shizuku atau Root untuk kunci Refresh Rate", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
                     GameSpaceAudio.playUiClick(this, true);
                     ShizukuBridge.setSavedGameTargetHz(this, pkg, hzOpt);
-                    if (hzOpt > 0) {
-                        getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).edit().putInt("refresh_hz", hzOpt).apply();
-                        new Thread(() -> AdaptiveRefresh.setRate(hzOpt)).start();
-                    }
                     ProfileState.syncAllSurfaces(this);
-                    if (carouselAdapter != null && adapterPos >= 0 && adapterPos < installedGames.size()) {
-                        carouselAdapter.notifyItemChanged(adapterPos);
-                    }
+                    refreshVisibleCardInPlace(adapterPos);
                     rebuildRef[0].run();
                 });
                 hzRow.addView(pill);
@@ -1253,6 +1639,28 @@ public class GameSpaceActivity extends AppCompatActivity {
         dialog.show();
     }
 
+    private List<Integer> buildGameHzChoices() {
+        List<Integer> hzChoices = new ArrayList<>();
+        hzChoices.add(0);
+        hzChoices.add(60);
+        if (panelSupports90Hz || (panelMaxHz >= 85 && panelMaxHz < 115)) hzChoices.add(90);
+        if (panelMaxHz >= 115) hzChoices.add(120);
+        return hzChoices;
+    }
+
+    private void refreshVisibleCardInPlace(int pos) {
+        if (gameCarousel == null || pos < 0 || pos >= installedGames.size()) return;
+        RecyclerView.ViewHolder vh = gameCarousel.findViewHolderForAdapterPosition(pos);
+        if (vh instanceof GameCardHolder) {
+            ApplicationInfo ai = installedGames.get(pos);
+            String pkg = ai.packageName;
+            String cachedLabel = gameLabelCache.get(pkg);
+            bindGameCardControls((GameCardHolder) vh, ai, pkg, cachedLabel != null ? cachedLabel : pkg);
+        } else if (carouselAdapter != null) {
+            carouselAdapter.notifyItemChanged(pos);
+        }
+    }
+
     private TextView makeSheetLabel(String txt) {
         TextView tv = new TextView(this);
         tv.setText(txt);
@@ -1267,6 +1675,198 @@ public class GameSpaceActivity extends AppCompatActivity {
         return tv;
     }
 
+    private void bindGameCardControls(final GameCardHolder h, final ApplicationInfo ai, final String pkg, final String label) {
+        int savedMode = ShizukuBridge.getSavedGameMode(GameSpaceActivity.this, pkg);
+        int modeSlot = savedMode == 1 ? ProfileState.SLOT_COOL
+            : (savedMode == 2 ? ProfileState.SLOT_BALANCED
+            : (savedMode == 3 ? ProfileState.SLOT_TURBO : ProfileState.SLOT_SMART));
+        String modeLabel = savedMode == 1 ? "Hemat"
+            : (savedMode == 2 ? "Seimbang"
+            : (savedMode == 3 ? "Turbo" : "Global"));
+        int modeAccent = ProfileState.getModeOverlayAccentColor(modeSlot);
+
+        int savedHz = ShizukuBridge.getSavedGameTargetHz(GameSpaceActivity.this, pkg);
+        String hzLabel = savedHz > 0 ? (savedHz + " Hz") : "Auto Hz";
+
+        boolean hasPriv = RootHandler.isRooted() || ShizukuBridge.isReady();
+        boolean supRes = ShizukuBridge.supportsPerGameResolution();
+        int curDispMode = ShizukuBridge.getSavedGameDisplayMode(GameSpaceActivity.this, pkg);
+        boolean dispActive = hasPriv && curDispMode != ShizukuBridge.DISPLAY_MODE_NORMAL;
+        float curRes = supRes ? ShizukuBridge.getSavedGameResolution(GameSpaceActivity.this, pkg) : 1.0f;
+        boolean boostOn = ShizukuBridge.getSavedGameAutoBoost(GameSpaceActivity.this, pkg);
+
+        String extraLabel;
+        if (dispActive) extraLabel = "iPad View";
+        else if (supRes && curRes < 0.99f) extraLabel = String.format(Locale.US, "%.2fx", curRes);
+        else extraLabel = boostOn ? "Auto Boost" : "Normal";
+
+        h.summaryRow.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            GameSpaceAudio.playUiClick(GameSpaceActivity.this, true);
+            int pos = h.getBindingAdapterPosition();
+            openGamePresetSheet(pkg, label, gameIconCache.get(pkg), getGameAccentColor(ai), pos);
+        });
+
+        h.summaryChips[0].setText(modeLabel);
+        h.summaryChips[0].setTextColor(modeAccent);
+        styleBox(h.summaryBgs[0], (modeAccent & 0x00FFFFFF) | 0x22000000, (modeAccent & 0x00FFFFFF) | 0x55000000);
+
+        h.summaryChips[1].setText(hzLabel);
+        h.summaryChips[1].setTextColor(savedHz > 0 ? COL_TEXT : COL_MUTED);
+        styleBox(h.summaryBgs[1], COL_ELEVATED, savedHz > 0 ? COL_TITANIUM : COL_BORDER);
+
+        boolean extraHi = dispActive || boostOn || (supRes && curRes < 0.99f);
+        h.summaryChips[2].setText(extraLabel);
+        h.summaryChips[2].setTextColor(extraHi ? COL_TEXT : COL_MUTED);
+        styleBox(h.summaryBgs[2], COL_ELEVATED, extraHi ? COL_TITANIUM : COL_BORDER);
+
+        int[] mVals = {-1, 1, 2, 3};
+        int[] mSlots = {ProfileState.SLOT_SMART, ProfileState.SLOT_COOL, ProfileState.SLOT_BALANCED, ProfileState.SLOT_TURBO};
+        for (int i = 0; i < 4; i++) {
+            final int mv = mVals[i];
+            boolean act = (savedMode == mv);
+            int mAcc = ProfileState.getModeOverlayAccentColor(mSlots[i]);
+            int mFill = (mAcc & 0x00FFFFFF) | 0x2E000000;
+            h.modePills[i].setTextColor(act ? mAcc : COL_MUTED);
+            styleBox(h.modeBgs[i], act ? mFill : COL_ELEVATED, act ? mAcc : COL_BORDER);
+            h.modePills[i].setOnClickListener(v -> {
+                HapticFeedback.tap(v);
+                GameSpaceAudio.playUiClick(GameSpaceActivity.this, true);
+                ShizukuBridge.setSavedGameMode(GameSpaceActivity.this, pkg, mv);
+                bindGameCardControls(h, ai, pkg, label);
+            });
+        }
+
+        updateIconButtonHolder(
+            h.boostBtn,
+            boostOn ? "Boost: Aktif" : "Boost: Mati",
+            boostOn ? COL_TEXT : COL_MUTED,
+            boostOn ? COL_ACCENT_SURFACE : COL_ELEVATED,
+            boostOn ? COL_TITANIUM : COL_BORDER,
+            1f
+        );
+        h.boostBtn.root.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            boolean next = !ShizukuBridge.getSavedGameAutoBoost(GameSpaceActivity.this, pkg);
+            GameSpaceAudio.playUiClick(GameSpaceActivity.this, next);
+            ShizukuBridge.setSavedGameAutoBoost(GameSpaceActivity.this, pkg, next);
+            bindGameCardControls(h, ai, pkg, label);
+        });
+
+        final List<Integer> hzChoices = buildGameHzChoices();
+        updateIconButtonHolder(
+            h.hzBtn,
+            hzLabel,
+            savedHz > 0 ? COL_TEXT : COL_MUTED,
+            savedHz > 0 ? COL_ACCENT_SURFACE : COL_ELEVATED,
+            savedHz > 0 ? COL_TITANIUM : COL_BORDER,
+            hasPriv ? 1f : 0.45f
+        );
+        h.hzBtn.root.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            int curHzSaved = ShizukuBridge.getSavedGameTargetHz(GameSpaceActivity.this, pkg);
+            int curIdx = hzChoices.indexOf(curHzSaved);
+            int nextHz = hzChoices.get((curIdx + 1) % hzChoices.size());
+            if (nextHz > 0 && !RootHandler.isRooted() && !ShizukuBridge.isReady()) {
+                Toast.makeText(GameSpaceActivity.this, "Aktifkan Shizuku atau Root untuk kunci Refresh Rate", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            GameSpaceAudio.playUiClick(GameSpaceActivity.this, nextHz > 0);
+            ShizukuBridge.setSavedGameTargetHz(GameSpaceActivity.this, pkg, nextHz);
+            bindGameCardControls(h, ai, pkg, label);
+        });
+
+        updateIconButtonHolder(
+            h.dispBtn,
+            dispActive ? "iPad: ON" : (hasPriv ? "iPad View" : "iPad (Root/Shz)"),
+            dispActive ? COL_TEXT : COL_MUTED,
+            dispActive ? COL_ACCENT_SURFACE : COL_ELEVATED,
+            dispActive ? COL_TITANIUM : COL_BORDER,
+            hasPriv ? 1f : 0.45f
+        );
+        h.dispBtn.root.setOnClickListener(v -> {
+            if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
+                HapticFeedback.tap(v);
+                Toast.makeText(GameSpaceActivity.this, "Aktifkan Shizuku atau Root untuk iPad View", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            HapticFeedback.tap(v);
+            boolean curDispOn = ShizukuBridge.getSavedGameDisplayMode(GameSpaceActivity.this, pkg) != ShizukuBridge.DISPLAY_MODE_NORMAL;
+            int nextDisp = curDispOn ? ShizukuBridge.DISPLAY_MODE_NORMAL : ShizukuBridge.DISPLAY_MODE_TABLET;
+            boolean turningOn = nextDisp != ShizukuBridge.DISPLAY_MODE_NORMAL;
+            GameSpaceAudio.playUiClick(GameSpaceActivity.this, turningOn);
+            ShizukuBridge.setSavedGameDisplayMode(GameSpaceActivity.this, pkg, nextDisp);
+            boolean hadDownscale = supRes && ShizukuBridge.getSavedGameResolution(GameSpaceActivity.this, pkg) < 0.99f;
+            if (turningOn && hadDownscale) {
+                getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+            }
+            bindGameCardControls(h, ai, pkg, label);
+            if (turningOn && hadDownscale) {
+                new Thread(() -> ShizukuBridge.setPerGameResolutionWithVerify(GameSpaceActivity.this, pkg, 1.0f)).start();
+            }
+            Toast.makeText(GameSpaceActivity.this, turningOn ? "iPad View aktif · Langsung tap MAINKAN" : "iPad View dimatikan", Toast.LENGTH_SHORT).show();
+        });
+
+        if (supRes) {
+            h.resRow.setVisibility(View.VISIBLE);
+            float[] rVals = {1.0f, 0.75f, 0.65f, 0.50f};
+            String[] rNames = {"100%", "0.75x", "0.65x", "0.50x"};
+            for (int i = 0; i < rVals.length; i++) {
+                final float val = rVals[i];
+                final String rName = rNames[i];
+                boolean act = (i == 0 && curRes >= 0.99f) || (i > 0 && Math.abs(curRes - val) < 0.04f);
+                h.resPills[i].setTextColor(act ? COL_TEXT : COL_MUTED);
+                styleBox(h.resBgs[i], act ? COL_ACCENT_SURFACE : COL_ELEVATED, act ? COL_TITANIUM : COL_BORDER);
+                h.resPills[i].setAlpha(hasPriv ? 1f : 0.45f);
+                h.resPills[i].setOnClickListener(v -> {
+                    if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
+                        HapticFeedback.tap(v);
+                        Toast.makeText(GameSpaceActivity.this, "Aktifkan Shizuku atau Root untuk ubah resolusi game", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    HapticFeedback.tap(v);
+                    GameSpaceAudio.playUiClick(GameSpaceActivity.this, true);
+                    final float prevRes = ShizukuBridge.getSavedGameResolution(GameSpaceActivity.this, pkg);
+                    final int prevDisp = ShizukuBridge.getSavedGameDisplayMode(GameSpaceActivity.this, pkg);
+                    if (val < 0.99f && prevDisp != ShizukuBridge.DISPLAY_MODE_NORMAL) {
+                        ShizukuBridge.setSavedGameDisplayMode(GameSpaceActivity.this, pkg, ShizukuBridge.DISPLAY_MODE_NORMAL);
+                    }
+                    if (val >= 0.99f) {
+                        getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                    } else {
+                        getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, val).apply();
+                    }
+                    bindGameCardControls(h, ai, pkg, label);
+                    new Thread(() -> {
+                        String err = ShizukuBridge.setPerGameResolutionWithVerify(GameSpaceActivity.this, pkg, val);
+                        handler.post(() -> {
+                            if (destroyed) return;
+                            if (err != null && !err.isEmpty()) {
+                                if (prevRes >= 0.99f) {
+                                    getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                                } else {
+                                    getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, prevRes).apply();
+                                }
+                                ShizukuBridge.setSavedGameDisplayMode(GameSpaceActivity.this, pkg, prevDisp);
+                                Toast.makeText(GameSpaceActivity.this, err, Toast.LENGTH_SHORT).show();
+                            } else {
+                                String okMsg = val < 0.99f
+                                    ? ("Resolusi " + rName + " diterapkan · Langsung tap MAINKAN")
+                                    : "Resolusi dikembalikan ke 100%";
+                                Toast.makeText(GameSpaceActivity.this, okMsg, Toast.LENGTH_SHORT).show();
+                            }
+                            if (pkg.equals(h.ivIcon.getTag())) {
+                                bindGameCardControls(h, ai, pkg, label);
+                            }
+                        });
+                    }).start();
+                });
+            }
+        } else {
+            h.resRow.setVisibility(View.GONE);
+        }
+    }
+
     private class GameCarouselAdapter extends RecyclerView.Adapter<GameCardHolder> {
         @NonNull
         @Override
@@ -1278,195 +1878,46 @@ public class GameSpaceActivity extends AppCompatActivity {
         public void onBindViewHolder(@NonNull GameCardHolder h, int position) {
             final ApplicationInfo ai = installedGames.get(position);
             final String pkg = ai.packageName;
-            PackageManager pm = getPackageManager();
-            final String label = String.valueOf(pm.getApplicationLabel(ai));
+            String cachedLabel = gameLabelCache.get(pkg);
+            final String label = cachedLabel != null ? cachedLabel : pkg;
             final int accent = getGameAccentColor(ai);
-            Drawable appIcon = null;
-            try { appIcon = pm.getApplicationIcon(ai); } catch (Throwable ignored) {}
-            final Drawable finalIcon = appIcon;
+            Drawable appIcon = gameIconCache.get(pkg);
 
             h.card.setCardAccent(accent);
-            h.iconFrame.setBackground(box(0xFF1A1E26, (accent & 0x00FFFFFF) | 0x44000000, 14f));
+            styleBox(h.iconFrameBg, 0xFF1A1E26, (accent & 0x00FFFFFF) | 0x44000000);
             h.tvIndex.setText(String.format(Locale.US, "%02d / %02d", position + 1, installedGames.size()));
             h.tvIndex.setTextColor(accent);
             h.tvName.setText(label);
-            if (appIcon != null) h.ivIcon.setImageDrawable(appIcon);
-
-            int savedMode = ShizukuBridge.getSavedGameMode(GameSpaceActivity.this, pkg);
-            int modeSlot = savedMode == 1 ? ProfileState.SLOT_COOL
-                : (savedMode == 2 ? ProfileState.SLOT_BALANCED
-                : (savedMode == 3 ? ProfileState.SLOT_TURBO : ProfileState.SLOT_SMART));
-            String modeLabel = savedMode == 1 ? "Hemat"
-                : (savedMode == 2 ? "Seimbang"
-                : (savedMode == 3 ? "Turbo" : "Global"));
-            int modeAccent = ProfileState.getModeOverlayAccentColor(modeSlot);
-
-            int savedHz = ShizukuBridge.getSavedGameTargetHz(GameSpaceActivity.this, pkg);
-            String hzLabel = savedHz > 0 ? (savedHz + " Hz") : "Auto Hz";
-
-            boolean hasRoot = RootHandler.isRooted();
-            boolean supRes = ShizukuBridge.supportsPerGameResolution();
-            int curDispMode = ShizukuBridge.getSavedGameDisplayMode(GameSpaceActivity.this, pkg);
-            boolean dispActive = hasRoot && curDispMode != ShizukuBridge.DISPLAY_MODE_NORMAL;
-            float curRes = supRes ? ShizukuBridge.getSavedGameResolution(GameSpaceActivity.this, pkg) : 1.0f;
-            boolean boostOn = ShizukuBridge.getSavedGameAutoBoost(GameSpaceActivity.this, pkg);
-
-            String extraLabel;
-            if (dispActive) extraLabel = "iPad View";
-            else if (supRes && curRes < 0.99f) extraLabel = String.format(Locale.US, "%.2fx", curRes);
-            else extraLabel = boostOn ? "Auto Boost" : "Normal";
-
-            h.summaryRow.removeAllViews();
-            h.summaryRow.setOnClickListener(null);
-            h.summaryRow.setClickable(false);
-            h.summaryRow.addView(makeSummaryChip(
-                modeLabel,
-                modeAccent,
-                (modeAccent & 0x00FFFFFF) | 0x22000000,
-                (modeAccent & 0x00FFFFFF) | 0x55000000
-            ));
-            h.summaryRow.addView(makeSummaryChip(
-                hzLabel,
-                savedHz > 0 ? COL_TEXT : COL_MUTED,
-                COL_ELEVATED,
-                savedHz > 0 ? COL_TITANIUM : COL_BORDER
-            ));
-            h.summaryRow.addView(makeSummaryChip(
-                extraLabel,
-                (dispActive || boostOn || (supRes && curRes < 0.99f)) ? COL_TEXT : COL_MUTED,
-                COL_ELEVATED,
-                (dispActive || boostOn || (supRes && curRes < 0.99f)) ? COL_TITANIUM : COL_BORDER
-            ));
-
-            h.modeRow.removeAllViews();
-            int[] mVals = {-1, 1, 2, 3};
-            String[] mLabels = {"Global", "Hemat", "Seimbang", "Turbo"};
-            int[] mSlots = {ProfileState.SLOT_SMART, ProfileState.SLOT_COOL, ProfileState.SLOT_BALANCED, ProfileState.SLOT_TURBO};
-            for (int i = 0; i < 4; i++) {
-                final int mv = mVals[i];
-                boolean act = (savedMode == mv);
-                int mAcc = ProfileState.getModeOverlayAccentColor(mSlots[i]);
-                int mFill = (mAcc & 0x00FFFFFF) | 0x2E000000;
-                TextView mp = new TextView(GameSpaceActivity.this);
-                mp.setText(mLabels[i]);
-                mp.setTextColor(act ? mAcc : COL_MUTED);
-                mp.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
-                mp.setTypeface(null, Typeface.BOLD);
-                mp.setGravity(Gravity.CENTER);
-                mp.setSingleLine(true);
-                mp.setPadding(dp(4), dp(7), dp(4), dp(7));
-                mp.setBackground(box(act ? mFill : COL_ELEVATED, act ? mAcc : COL_BORDER, 7f));
-                LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-                if (i < 3) mlp.rightMargin = dp(5);
-                mp.setLayoutParams(mlp);
-                mp.setOnClickListener(v -> {
-                    HapticFeedback.tap(v);
-                    GameSpaceAudio.playUiClick(GameSpaceActivity.this, true);
-                    ShizukuBridge.setSavedGameMode(GameSpaceActivity.this, pkg, mv);
-                    int pos = h.getBindingAdapterPosition();
-                    if (carouselAdapter != null && pos >= 0 && pos < installedGames.size()) {
-                        carouselAdapter.notifyItemChanged(pos);
-                    }
-                });
-                h.modeRow.addView(mp);
+            h.ivIcon.setTag(pkg);
+            if (appIcon != null) {
+                h.ivIcon.setImageDrawable(appIcon);
+            } else {
+                h.ivIcon.setImageDrawable(null);
+                if (!teleExecutor.isShutdown()) {
+                    teleExecutor.execute(() -> {
+                        try {
+                            Drawable loaded = getPackageManager().getApplicationIcon(ai);
+                            if (loaded != null) {
+                                gameIconCache.put(pkg, loaded);
+                                int acc = computeGameAccentColor(pkg, loaded);
+                                handler.post(() -> {
+                                    if (!destroyed && pkg.equals(h.ivIcon.getTag())) {
+                                        h.ivIcon.setImageDrawable(loaded);
+                                        h.card.setCardAccent(acc);
+                                        styleBox(h.iconFrameBg, 0xFF1A1E26, (acc & 0x00FFFFFF) | 0x44000000);
+                                        h.tvIndex.setTextColor(acc);
+                                    }
+                                });
+                            }
+                        } catch (Throwable ignored) {}
+                    });
+                }
             }
 
-            h.quickRow.removeAllViews();
-            LinearLayout boostBtn = makeIconButton(
-                R.drawable.ic_gs_turbo,
-                boostOn ? "Boost: Aktif" : "Boost: Mati",
-                boostOn ? COL_TEXT : COL_MUTED,
-                boostOn ? COL_ACCENT_SURFACE : COL_ELEVATED,
-                boostOn ? COL_TITANIUM : COL_BORDER,
-                10, 6, 6
-            );
-            LinearLayout.LayoutParams bblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f);
-            bblp.rightMargin = dp(5);
-            boostBtn.setLayoutParams(bblp);
-            boostBtn.setOnClickListener(v -> {
-                HapticFeedback.tap(v);
-                boolean next = !boostOn;
-                GameSpaceAudio.playUiClick(GameSpaceActivity.this, next);
-                ShizukuBridge.setSavedGameAutoBoost(GameSpaceActivity.this, pkg, next);
-                int pos = h.getBindingAdapterPosition();
-                if (carouselAdapter != null && pos >= 0 && pos < installedGames.size()) {
-                    carouselAdapter.notifyItemChanged(pos);
-                }
-            });
-            h.quickRow.addView(boostBtn);
+            bindGameCardControls(h, ai, pkg, label);
 
-            List<Integer> hzChoices = new ArrayList<>();
-            hzChoices.add(0);
-            hzChoices.add(60);
-            if (panelMaxHz >= 85) hzChoices.add(90);
-            if (panelMaxHz >= 115) hzChoices.add(120);
-            LinearLayout hzBtn = makeIconButton(
-                R.drawable.ic_gs_hz,
-                hzLabel,
-                savedHz > 0 ? COL_TEXT : COL_MUTED,
-                savedHz > 0 ? COL_ACCENT_SURFACE : COL_ELEVATED,
-                savedHz > 0 ? COL_TITANIUM : COL_BORDER,
-                10, 6, 6
-            );
-            LinearLayout.LayoutParams hzlp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 0.95f);
-            hzlp.rightMargin = dp(5);
-            hzBtn.setLayoutParams(hzlp);
-            hzBtn.setOnClickListener(v -> {
-                HapticFeedback.tap(v);
-                int curIdx = hzChoices.indexOf(savedHz);
-                int nextHz = hzChoices.get((curIdx + 1) % hzChoices.size());
-                GameSpaceAudio.playUiClick(GameSpaceActivity.this, nextHz > 0);
-                ShizukuBridge.setSavedGameTargetHz(GameSpaceActivity.this, pkg, nextHz);
-                int pos = h.getBindingAdapterPosition();
-                if (carouselAdapter != null && pos >= 0 && pos < installedGames.size()) {
-                    carouselAdapter.notifyItemChanged(pos);
-                }
-            });
-            h.quickRow.addView(hzBtn);
-
-            LinearLayout dispBtn = makeIconButton(
-                R.drawable.ic_game_res,
-                dispActive ? "iPad View" : (hasRoot ? "Layar Normal" : "iPad (Root)"),
-                dispActive ? COL_TEXT : COL_MUTED,
-                dispActive ? COL_ACCENT_SURFACE : COL_ELEVATED,
-                dispActive ? COL_TITANIUM : COL_BORDER,
-                10, 6, 6
-            );
-            dispBtn.setAlpha(hasRoot ? 1f : 0.45f);
-            dispBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.0f));
-            dispBtn.setOnClickListener(v -> {
-                if (!RootHandler.isRooted()) {
-                    HapticFeedback.tap(v);
-                    Toast.makeText(GameSpaceActivity.this, "iPad View khusus perangkat Root", Toast.LENGTH_SHORT).show();
-                    return;
-                }
-                HapticFeedback.tap(v);
-                int nextDisp = dispActive ? ShizukuBridge.DISPLAY_MODE_NORMAL : ShizukuBridge.DISPLAY_MODE_TABLET;
-                GameSpaceAudio.playUiClick(GameSpaceActivity.this, nextDisp != ShizukuBridge.DISPLAY_MODE_NORMAL);
-                ShizukuBridge.setSavedGameDisplayMode(GameSpaceActivity.this, pkg, nextDisp);
-                int pos = h.getBindingAdapterPosition();
-                if (carouselAdapter != null && pos >= 0 && pos < installedGames.size()) {
-                    carouselAdapter.notifyItemChanged(pos);
-                }
-            });
-            h.quickRow.addView(dispBtn);
-
-            h.btnPlay.removeAllViews();
-            h.btnPlay.setBackground(box(COL_GLOSS_HI, 0xFFFFFFFF, 10f));
-            ImageView playIc = new ImageView(GameSpaceActivity.this);
-            playIc.setImageDrawable(tintedIcon(R.drawable.ic_gs_play, COL_GLOSS_INK));
-            LinearLayout.LayoutParams pilp = new LinearLayout.LayoutParams(dp(14), dp(14));
-            pilp.rightMargin = dp(6);
-            playIc.setLayoutParams(pilp);
-            h.btnPlay.addView(playIc);
-            TextView playTv = new TextView(GameSpaceActivity.this);
-            playTv.setText("MAINKAN");
-            playTv.setTextColor(COL_GLOSS_INK);
-            playTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
-            playTv.setTypeface(null, Typeface.BOLD);
-            playTv.setLetterSpacing(0.08f);
-            h.btnPlay.addView(playTv);
-
+            h.playTv.setText("MAINKAN");
+            h.btnPlay.setAlpha(1f);
             h.btnPlay.setOnClickListener(v -> {
                 long now = SystemClock.uptimeMillis();
                 if (isLaunchingGame && (now - lastLaunchClickMs) < 1600L) return;
@@ -1474,14 +1925,17 @@ public class GameSpaceActivity extends AppCompatActivity {
                 lastLaunchClickMs = now;
 
                 HapticFeedback.success(v);
-                GameSpaceAudio.playUiClick(GameSpaceActivity.this, true);
+                GameSpaceAudio.playGameLaunchSound(GameSpaceActivity.this);
+                h.playTv.setText("MEMULAI...");
+                h.btnPlay.setAlpha(0.80f);
 
                 final int gameMode = ShizukuBridge.getSavedGameMode(GameSpaceActivity.this, pkg);
-                if (gameMode >= 0) applyModeSlot(gameMode);
+                if (gameMode >= 0) applyModeSlot(gameMode, pkg);
 
                 final int dispMode = ShizukuBridge.getSavedGameDisplayMode(GameSpaceActivity.this, pkg);
                 final float savedRes = ShizukuBridge.getSavedGameResolution(GameSpaceActivity.this, pkg);
                 final boolean doBoost = ShizukuBridge.getSavedGameAutoBoost(GameSpaceActivity.this, pkg);
+                final int targetHz = ShizukuBridge.getSavedGameTargetHz(GameSpaceActivity.this, pkg);
 
                 if (dispMode != ShizukuBridge.DISPLAY_MODE_NORMAL) {
                     try {
@@ -1493,28 +1947,49 @@ public class GameSpaceActivity extends AppCompatActivity {
                     } catch (Throwable ignored) {}
                 }
                 new Thread(() -> {
-                    if (doBoost && AntiFpsDropEngine.readRamUsedPercent(GameSpaceActivity.this) >= 88) {
+                    if (doBoost) {
                         AntiFpsDropEngine.runQuickMemoryAndTrim(GameSpaceActivity.this);
                     }
-                    if (dispMode != ShizukuBridge.DISPLAY_MODE_NORMAL && RootHandler.isRooted()) {
-                        ShizukuBridge.applyDisplayMode(GameSpaceActivity.this, ShizukuBridge.DISPLAY_MODE_TABLET);
-                        try { Thread.sleep(140L); } catch (Throwable ignored) {}
+                    if (targetHz > 0 && (RootHandler.isRooted() || ShizukuBridge.isReady())) {
+                        ShizukuBridge.setAndVerifyRefreshRate(targetHz);
+                        ShizukuBridge.applyGameFpsCap(pkg, targetHz);
+                    }
+                    if (dispMode != ShizukuBridge.DISPLAY_MODE_NORMAL && (RootHandler.isRooted() || ShizukuBridge.isReady())) {
+                        boolean dispOk = ShizukuBridge.applyDisplayMode(GameSpaceActivity.this, ShizukuBridge.DISPLAY_MODE_TABLET);
+                        if (!dispOk) {
+                            handler.post(() -> {
+                                if (!destroyed) Toast.makeText(GameSpaceActivity.this, "Gagal menerapkan iPad View", Toast.LENGTH_SHORT).show();
+                            });
+                        } else {
+                            try { Thread.sleep(220L); } catch (Throwable ignored) {}
+                        }
                     } else {
-                        ShizukuBridge.applyDisplayMode(GameSpaceActivity.this, ShizukuBridge.DISPLAY_MODE_NORMAL);
-                        if (savedRes < 0.99f && ShizukuBridge.supportsPerGameResolution()) {
+                        if (getSharedPreferences("termon_sidebar_prefs", MODE_PRIVATE).getBoolean("ratio43_active", false)) {
+                            ShizukuBridge.applyDisplayMode(GameSpaceActivity.this, ShizukuBridge.DISPLAY_MODE_NORMAL);
+                        }
+                        if (savedRes < 0.99f && ShizukuBridge.supportsPerGameResolution() && (RootHandler.isRooted() || ShizukuBridge.isReady())) {
                             ShizukuBridge.applyGameDownscale(pkg, savedRes);
                             try { Thread.sleep(120L); } catch (Throwable ignored) {}
                         }
                     }
                     handler.post(() -> {
-                        if (!destroyed) AntiFpsDropEngine.launchFullscreenApp(GameSpaceActivity.this, pkg);
+                        if (!destroyed) {
+                            AntiFpsDropEngine.launchFullscreenApp(GameSpaceActivity.this, pkg);
+                            if (pkg.equals(h.ivIcon.getTag())) {
+                                h.playTv.setText("MAINKAN");
+                                h.btnPlay.setAlpha(1f);
+                            }
+                        }
                     });
-
                 }).start();
-                handler.postDelayed(() -> isLaunchingGame = false, 1500L);
+                handler.postDelayed(() -> {
+                    isLaunchingGame = false;
+                    if (!destroyed && pkg.equals(h.ivIcon.getTag())) {
+                        h.playTv.setText("MAINKAN");
+                        h.btnPlay.setAlpha(1f);
+                    }
+                }, 1500L);
             });
-
-
         }
 
         @Override
@@ -1523,18 +1998,19 @@ public class GameSpaceActivity extends AppCompatActivity {
         }
     }
 
-    private void applyModeSlot(int slot) {
+    private void applyModeSlot(int slot, String targetPkg) {
         ProfileState.setSmartModeEnabled(this, slot == 0);
         int m = slot == 1 ? ProfileState.MODE_COOL : (slot == 3 ? ProfileState.MODE_TURBO : ProfileState.MODE_BALANCED);
         ProfileState.setMode(this, m);
         ProfileState.syncAllSurfaces(this);
+        final String safePkg = targetPkg != null ? targetPkg : "";
         new Thread(() -> {
             if (RootHandler.isRooted()) {
                 if (slot == 3) { GovernorEngine.gaming(); GPUManager.gaming(); }
                 else if (slot == 1) { GovernorEngine.cool(); GPUManager.cool(); }
                 else { GovernorEngine.balanced(); GPUManager.balanced(); }
             } else if (ShizukuBridge.isReady()) {
-                ShizukuBridge.applyTurboShizuku(slot == 3, "");
+                ShizukuBridge.applyTurboShizuku(slot == 3, safePkg);
             }
         }).start();
     }
@@ -1550,6 +2026,7 @@ public class GameSpaceActivity extends AppCompatActivity {
     protected void onDestroy() {
         activityVisible = false;
         destroyed = true;
+        GameSpaceAudio.cancelStartupChime(this);
         if (ambientAnim != null) {
             ambientAnim.cancel();
             ambientAnim = null;
@@ -1563,7 +2040,6 @@ public class GameSpaceActivity extends AppCompatActivity {
         try { teleExecutor.shutdownNow(); } catch (Throwable ignored) {}
         super.onDestroy();
     }
-
 
     private void refreshLiveTelemetry() {
         if (destroyed || teleExecutor.isShutdown()) return;
@@ -1609,7 +2085,11 @@ public class GameSpaceActivity extends AppCompatActivity {
             final String batVal = batPct >= 0 ? (batPct + "%") : "--";
             final String batSub = batC > 0 ? ("BAT " + batC + "°") : "BAT";
             final int batAlert = batC >= 46 ? 2 : (batC >= 42 ? 1 : 0);
-            final float sparkVal = cpuPct >= 0 ? (cpuPct / 100f) : ramFrac;
+
+            final boolean sparkIsCpu = cpuPct >= 0;
+            final float sparkVal = sparkIsCpu ? (cpuPct / 100f) : ramFrac;
+            final int sparkAlert = sparkIsCpu ? cpuAlert : ramAlert;
+            final String sparkLabel = sparkIsCpu ? "CPU" : "RAM";
 
             handler.post(() -> {
                 if (destroyed) return;
@@ -1617,14 +2097,74 @@ public class GameSpaceActivity extends AppCompatActivity {
                 if (gaugeGpu != null) gaugeGpu.update(gpuFrac, gpuVal, gpuSub, gpuAlert);
                 if (gaugeRam != null) gaugeRam.update(ramFrac, ramVal, "RAM", ramAlert);
                 if (gaugeBat != null) gaugeBat.update(batFrac, batVal, batSub, batAlert);
-                if (teleSparkline != null) teleSparkline.pushSample(sparkVal, Math.max(cpuAlert, batAlert));
+                if (teleSparkline != null) teleSparkline.pushSample(sparkVal, sparkAlert, sparkLabel);
             });
         });
     }
 
+    private static final class DockChipHolder {
+        final IconButtonHolder btn;
+        Runnable action;
+
+        DockChipHolder(IconButtonHolder btn) {
+            this.btn = btn;
+        }
+    }
+
+    private DockChipHolder createDockChip(int iconRes, String initialLabel) {
+        IconButtonHolder btn = createIconButtonHolder(iconRes, initialLabel, COL_MUTED, COL_ELEVATED, COL_BORDER, 13, 11, 7);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.rightMargin = dp(6);
+        btn.root.setLayoutParams(lp);
+        final DockChipHolder holder = new DockChipHolder(btn);
+        btn.root.setOnClickListener(v -> {
+            HapticFeedback.tap(v);
+            if (holder.action != null) holder.action.run();
+        });
+        controlsStrip.addView(btn.root);
+        return holder;
+    }
+
+    private void updateDockChip(DockChipHolder holder, String label, boolean active, boolean available, Runnable onClick) {
+        if (holder == null) return;
+        updateIconButtonHolder(
+            holder.btn,
+            label,
+            active ? COL_TEXT : COL_MUTED,
+            active ? 0xFF242A34 : COL_ELEVATED,
+            active ? 0xFFD0D7E2 : COL_BORDER,
+            available ? 1f : 0.45f
+        );
+        holder.action = onClick;
+    }
+
+    private void ensureDockChipsBuilt() {
+        if (controlsStrip == null || chipFps != null) return;
+        chipFps = createDockChip(R.drawable.ic_gs_fps, "FPS Lock");
+        chipHz = createDockChip(R.drawable.ic_gs_hz, "60 Hz");
+        chipSidebar = createDockChip(R.drawable.ic_game_deck, "Sidebar");
+        chipDnd = createDockChip(R.drawable.ic_gs_dnd, "DND");
+        chipRam = createDockChip(R.drawable.ic_gs_ram, "Lega RAM");
+        chipDesk = createDockChip(R.drawable.ic_game_res, "AOSP Desk");
+    }
+
+    private List<Integer> buildDockHzSteps() {
+        List<Integer> steps = new ArrayList<>();
+        steps.add(60);
+        if (panelSupports90Hz || (panelMaxHz >= 85 && panelMaxHz < 115)) {
+            steps.add(90);
+        }
+        if (panelMaxHz >= 115) {
+            steps.add(120);
+        } else if (panelMaxHz > 65 && !steps.contains(panelMaxHz)) {
+            steps.add(panelMaxHz);
+        }
+        return steps;
+    }
+
     private void renderGamingControls() {
         if (controlsStrip == null) return;
-        controlsStrip.removeAllViews();
+        ensureDockChipsBuilt();
         boolean rooted = RootHandler.isRooted();
         boolean shz = ShizukuBridge.isReady();
         boolean privOk = rooted || shz;
@@ -1640,7 +2180,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             || getSharedPreferences("termon_sidebar_prefs", MODE_PRIVATE).getBoolean("dnd_blocked", false));
         int curHz = getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).getInt("refresh_hz", 60);
 
-        addDockChip(R.drawable.ic_gs_fps, "FPS Lock", fpsOn, () -> {
+        updateDockChip(chipFps, "FPS Lock", fpsOn, privOk, () -> {
             if (!rooted && !shz) { Toast.makeText(this, "Aktifkan Shizuku atau Root", Toast.LENGTH_SHORT).show(); return; }
             boolean next = !fpsOn;
             GameSpaceAudio.playUiClick(this, next);
@@ -1651,18 +2191,33 @@ public class GameSpaceActivity extends AppCompatActivity {
             renderGamingControls();
         });
 
-        addDockChip(R.drawable.ic_gs_hz, (panelMaxHz <= 65 || !privOk) ? "60 Hz" : (curHz + " Hz"), privOk && panelMaxHz > 65 && curHz > 60, () -> {
+        final List<Integer> dockHzSteps = buildDockHzSteps();
+        boolean hzCapable = privOk && panelMaxHz > 65;
+        updateDockChip(chipHz, hzCapable ? (curHz + " Hz") : "60 Hz", hzCapable && curHz > 60, hzCapable, () -> {
             if (!rooted && !shz) { Toast.makeText(this, "Aktifkan Shizuku atau Root", Toast.LENGTH_SHORT).show(); return; }
             if (panelMaxHz <= 65) { Toast.makeText(this, "Layar maksimal 60 Hz", Toast.LENGTH_SHORT).show(); return; }
-            int nextHz = curHz <= 60 ? (panelMaxHz >= 115 ? 120 : panelMaxHz) : 60;
+            final int prevHz = getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).getInt("refresh_hz", 60);
+            int idx = dockHzSteps.indexOf(prevHz);
+            final int nextHz = dockHzSteps.get((idx + 1) % dockHzSteps.size());
             GameSpaceAudio.playUiClick(this, nextHz > 60);
             getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).edit().putInt("refresh_hz", nextHz).apply();
-            new Thread(() -> AdaptiveRefresh.setRate(nextHz)).start();
             ProfileState.syncAllSurfaces(this);
             renderGamingControls();
+            new Thread(() -> {
+                boolean verified = ShizukuBridge.setAndVerifyRefreshRate(nextHz);
+                if (!verified) {
+                    handler.post(() -> {
+                        if (destroyed) return;
+                        getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).edit().putInt("refresh_hz", prevHz).apply();
+                        ProfileState.syncAllSurfaces(this);
+                        renderGamingControls();
+                        Toast.makeText(this, "ROM menolak perubahan refresh rate ke " + nextHz + " Hz", Toast.LENGTH_SHORT).show();
+                    });
+                }
+            }).start();
         });
 
-        addDockChip(R.drawable.ic_game_deck, "Sidebar", sidebarOn, () -> {
+        updateDockChip(chipSidebar, "Sidebar", sidebarOn, canOverlay, () -> {
             if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
                 Toast.makeText(this, "Izinkan Tampil di Atas Aplikasi Lain", Toast.LENGTH_SHORT).show();
                 return;
@@ -1684,7 +2239,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             renderGamingControls();
         });
 
-        addDockChip(R.drawable.ic_gs_dnd, "DND", dndOn, () -> {
+        updateDockChip(chipDnd, "DND", dndOn, canDnd, () -> {
             if (!canDnd) {
                 Toast.makeText(this, "Aktifkan izin Jangan Ganggu, Shizuku, atau Root", Toast.LENGTH_SHORT).show();
                 try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)); } catch (Throwable ignored) {}
@@ -1704,7 +2259,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             renderGamingControls();
         });
 
-        addDockChip(R.drawable.ic_gs_ram, "Lega RAM", false, () -> {
+        updateDockChip(chipRam, "Lega RAM", false, true, () -> {
             GameSpaceAudio.playUiClick(this, true);
             new Thread(() -> {
                 String res = DailyPerfEngine.runPanicFreezeForFrozenList(this, getPackageName());
@@ -1714,43 +2269,37 @@ public class GameSpaceActivity extends AppCompatActivity {
             }).start();
         });
 
-        boolean deskActive = privOk && AntiFpsDropEngine.isAospDesktopFlagsEnabled(this);
-        addDockChip(R.drawable.ic_game_res, deskActive ? "AOSP Desk ON" : "AOSP Desk", deskActive, () -> {
-            GameSpaceAudio.playUiClick(this, true);
-            boolean nextState = !AntiFpsDropEngine.isAospDesktopFlagsEnabled(this);
+        boolean storedDesk = liveAospDeskState != null
+            ? liveAospDeskState
+            : AntiFpsDropEngine.isAospDesktopFlagsEnabled(this);
+        boolean deskActive = privOk && storedDesk;
+        updateDockChip(chipDesk, deskActive ? "AOSP Desk ON" : "AOSP Desk", deskActive, privOk, () -> {
+            if (!rooted && !shz) {
+                Toast.makeText(this, "Aktifkan Shizuku atau Root untuk toggle AOSP Desktop", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            boolean curState = liveAospDeskState != null
+                ? liveAospDeskState
+                : AntiFpsDropEngine.isAospDesktopFlagsEnabled(this);
+            boolean nextState = !curState;
+            GameSpaceAudio.playUiClick(this, nextState);
             new Thread(() -> {
                 boolean ok = AntiFpsDropEngine.toggleAospDesktopFlags(this, nextState);
+                Boolean verified = ok ? ShizukuBridge.readDesktopSystemFlagsState() : null;
                 handler.post(() -> {
                     if (destroyed) return;
                     if (ok) {
+                        liveAospDeskState = verified != null ? verified : nextState;
                         Toast.makeText(this, nextState
-                            ? "Flag AOSP Desktop & Freeform aktif (hubungkan layar eksternal / restart app)"
-                            : "Flag AOSP Desktop & Freeform dinonaktifkan", Toast.LENGTH_SHORT).show();
+                            ? "Flag AOSP Desktop & Freeform aktif (beberapa ROM perlu restart perangkat)"
+                            : "Flag AOSP Desktop & Freeform dinonaktifkan (beberapa ROM perlu restart perangkat)", Toast.LENGTH_SHORT).show();
                         renderGamingControls();
                     } else {
-                        Toast.makeText(this, "Aktifkan Shizuku atau Root untuk toggle AOSP Desktop", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, "Gagal mengubah flag AOSP Desktop pada ROM ini", Toast.LENGTH_SHORT).show();
                     }
                 });
             }).start();
         });
-    }
-
-    private void addDockChip(int iconRes, String label, boolean active, Runnable onClick) {
-        LinearLayout chip = makeIconButton(
-            iconRes, label,
-            active ? COL_TEXT : COL_MUTED,
-            active ? 0xFF242A34 : COL_ELEVATED,
-            active ? 0xFFD0D7E2 : COL_BORDER,
-            13, 11, 7
-        );
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.rightMargin = dp(6);
-        chip.setLayoutParams(lp);
-        chip.setOnClickListener(v -> {
-            HapticFeedback.tap(v);
-            onClick.run();
-        });
-        controlsStrip.addView(chip);
     }
 
     private TeleGaugeView addTeleGauge(LinearLayout parent, String label) {
@@ -1768,14 +2317,18 @@ public class GameSpaceActivity extends AppCompatActivity {
         private final Paint strokeP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint segIdleP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint segFillP = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint valP = new Paint(Paint.ANTI_ALIAS_FLAG);
-        private final Paint lblP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint valP = new TextPaint(Paint.ANTI_ALIAS_FLAG);
+        private final TextPaint lblP = new TextPaint(Paint.ANTI_ALIAS_FLAG);
         private final RectF cardRect = new RectF();
         private final RectF segRect = new RectF();
-        private float progress = 0f;
+        private float displayProgress = 0f;
+        private int displayColor = 0xFF38BDF8;
         private String valueText = "--";
         private String subText;
         private int alertLevel = 0;
+        private float alertPulse = 0f;
+        private ValueAnimator valueAnim;
+        private ValueAnimator pulseAnim;
 
         TeleGaugeView(Context ctx, String label) {
             super(ctx);
@@ -1791,7 +2344,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             segIdleP.setColor(0xFF252A34);
 
             segFillP.setStyle(Paint.Style.FILL);
-            segFillP.setColor(0xFF38BDF8);
+            segFillP.setColor(displayColor);
 
             valP.setColor(COL_TEXT);
             valP.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10.5f, getResources().getDisplayMetrics()));
@@ -1806,20 +2359,70 @@ public class GameSpaceActivity extends AppCompatActivity {
         }
 
         void update(float frac, String val, String sub, int alert) {
-            this.progress = Math.max(0f, Math.min(1f, frac));
+            final float targetProg = Math.max(0f, Math.min(1f, frac));
+            final int targetColor = alert >= 2 ? 0xFFF43F5E : (alert == 1 ? 0xFFF59E0B : 0xFF38BDF8);
             this.valueText = val != null ? val : "--";
             this.subText = sub != null ? sub : "";
             this.alertLevel = alert;
-            if (alert >= 2) segFillP.setColor(0xFFF43F5E);
-            else if (alert == 1) segFillP.setColor(0xFFF59E0B);
-            else segFillP.setColor(0xFF38BDF8);
+
+            if (valueAnim != null) {
+                valueAnim.cancel();
+                valueAnim = null;
+            }
+            final float startProg = displayProgress;
+            final int startColor = displayColor;
+            valueAnim = ValueAnimator.ofFloat(0f, 1f);
+            valueAnim.setDuration(260L);
+            valueAnim.setInterpolator(SMOOTH_OUT);
+            valueAnim.addUpdateListener(va -> {
+                float f = (Float) va.getAnimatedValue();
+                displayProgress = startProg + (targetProg - startProg) * f;
+                displayColor = mixColorHsv(startColor, targetColor, f);
+                segFillP.setColor(displayColor);
+                invalidate();
+            });
+            valueAnim.start();
+
+            if (alertLevel >= 1) {
+                if (pulseAnim == null) {
+                    pulseAnim = ValueAnimator.ofFloat(0f, 1f);
+                    pulseAnim.setDuration(720L);
+                    pulseAnim.setRepeatMode(ValueAnimator.REVERSE);
+                    pulseAnim.setRepeatCount(ValueAnimator.INFINITE);
+                    pulseAnim.setInterpolator(SMOOTH_OUT);
+                    pulseAnim.addUpdateListener(va -> {
+                        alertPulse = (Float) va.getAnimatedValue();
+                        invalidate();
+                    });
+                    pulseAnim.start();
+                }
+            } else {
+                if (pulseAnim != null) {
+                    pulseAnim.cancel();
+                    pulseAnim = null;
+                }
+                alertPulse = 0f;
+            }
             invalidate();
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            if (valueAnim != null) {
+                valueAnim.cancel();
+                valueAnim = null;
+            }
+            if (pulseAnim != null) {
+                pulseAnim.cancel();
+                pulseAnim = null;
+            }
         }
 
         @Override
         protected void onSizeChanged(int w, int h, int oldw, int oldh) {
             super.onSizeChanged(w, h, oldw, oldh);
-            float ins = dp(0.6f);
+            float ins = strokeP.getStrokeWidth() * 0.5f + dp(0.2f);
             cardRect.set(ins, ins, w - ins, h - ins);
         }
 
@@ -1828,23 +2431,41 @@ public class GameSpaceActivity extends AppCompatActivity {
             if (cardRect.width() <= 8f) return;
             float r = dp(8f);
             canvas.drawRoundRect(cardRect, r, r, cardP);
+            if (alertLevel >= 1) {
+                int alertBase = alertLevel >= 2 ? 0xFFF43F5E : 0xFFF59E0B;
+                strokeP.setColor(mixColor(0xFF262B35, alertBase, 0.35f + 0.50f * alertPulse));
+            } else {
+                strokeP.setColor(0xFF262B35);
+            }
             canvas.drawRoundRect(cardRect, r, r, strokeP);
 
             float padH = dp(6f);
-            float textY = cardRect.top + dp(15f);
-            canvas.drawText(valueText, cardRect.left + padH, textY, valP);
-            canvas.drawText(subText, cardRect.right - padH, textY - dp(0.5f), lblP);
-
-            int segs = 8;
             float barLeft = cardRect.left + padH;
             float barRight = cardRect.right - padH;
             float barW = Math.max(8f, barRight - barLeft);
+
+            Paint.FontMetrics valFm = valP.getFontMetrics();
+            float topBandBottom = cardRect.bottom - dp(12f);
+            float topBandCenter = (cardRect.top + dp(3f) + topBandBottom) * 0.5f;
+            float valBaseY = topBandCenter - (valFm.ascent + valFm.descent) * 0.5f;
+            float valW = valP.measureText(valueText);
+            canvas.drawText(valueText, barLeft, valBaseY, valP);
+
+            float availSubW = barW - valW - dp(3f);
+            if (availSubW > dp(8f) && !subText.isEmpty()) {
+                CharSequence fitSub = TextUtils.ellipsize(subText, lblP, availSubW, TextUtils.TruncateAt.END);
+                Paint.FontMetrics lblFm = lblP.getFontMetrics();
+                float lblBaseY = topBandCenter - (lblFm.ascent + lblFm.descent) * 0.5f;
+                canvas.drawText(fitSub, 0, fitSub.length(), barRight, lblBaseY, lblP);
+            }
+
+            int segs = 8;
             float gap = dp(2f);
             float segW = (barW - gap * (segs - 1)) / segs;
             float barTop = cardRect.bottom - dp(9.5f);
             float barBot = cardRect.bottom - dp(5f);
-            int active = Math.round(progress * segs);
-            if (progress > 0.01f && active == 0) active = 1;
+            int active = Math.round(displayProgress * segs);
+            if (displayProgress > 0.01f && active == 0) active = 1;
             float sr = dp(1.5f);
             for (int i = 0; i < segs; i++) {
                 float sx = barLeft + i * (segW + gap);
@@ -1861,8 +2482,14 @@ public class GameSpaceActivity extends AppCompatActivity {
         private final Paint lineP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint fillP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint haloP = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint metricLblP = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final Path linePath = new Path();
         private final Path fillPath = new Path();
+        private String metricLabel = "CPU";
+        private int activeColor = 0xFF38BDF8;
+        private float pulseFrac = 0f;
+        private ValueAnimator dotPulseAnim;
 
         TeleSparklineView(Context ctx) {
             super(ctx);
@@ -1872,14 +2499,25 @@ public class GameSpaceActivity extends AppCompatActivity {
             lineP.setStrokeWidth(dp(1.6f));
             lineP.setStrokeCap(Paint.Cap.ROUND);
             lineP.setStrokeJoin(Paint.Join.ROUND);
-            lineP.setColor(0xFFE6ECF4);
             fillP.setStyle(Paint.Style.FILL);
-            fillP.setColor(0x20DCE3EC);
             dotP.setStyle(Paint.Style.FILL);
             dotP.setColor(0xFFFFFFFF);
+            haloP.setStyle(Paint.Style.FILL);
+            metricLblP.setColor(COL_MUTED);
+            metricLblP.setTextSize(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 6.8f, getResources().getDisplayMetrics()));
+            metricLblP.setTypeface(Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD));
+            metricLblP.setLetterSpacing(0.06f);
+            applyMetricColor(activeColor);
         }
 
-        void pushSample(float v, int alert) {
+        private void applyMetricColor(int color) {
+            activeColor = color;
+            lineP.setColor(color);
+            fillP.setColorFilter(new PorterDuffColorFilter((color & 0x00FFFFFF) | 0xFF000000, PorterDuff.Mode.SRC_IN));
+            haloP.setColor(color);
+        }
+
+        void pushSample(float v, int alert, String label) {
             float clamped = Math.max(0.05f, Math.min(1f, v));
             if (count < samples.length) {
                 samples[count++] = clamped;
@@ -1887,17 +2525,45 @@ public class GameSpaceActivity extends AppCompatActivity {
                 System.arraycopy(samples, 1, samples, 0, samples.length - 1);
                 samples[samples.length - 1] = clamped;
             }
-            if (alert >= 2) {
-                lineP.setColor(0xFFEF4444);
-                fillP.setColor(0x24EF4444);
-            } else if (alert == 1) {
-                lineP.setColor(0xFFF59E0B);
-                fillP.setColor(0x24F59E0B);
-            } else {
-                lineP.setColor(0xFFE6ECF4);
-                fillP.setColor(0x20DCE3EC);
+            if (label != null && !label.isEmpty()) {
+                metricLabel = label;
             }
+            int nextColor = alert >= 2 ? 0xFFF43F5E : (alert == 1 ? 0xFFF59E0B : 0xFF38BDF8);
+            if (nextColor != activeColor) {
+                applyMetricColor(nextColor);
+            }
+            if (dotPulseAnim != null) {
+                dotPulseAnim.cancel();
+            }
+            dotPulseAnim = ValueAnimator.ofFloat(0f, 1f);
+            dotPulseAnim.setDuration(550L);
+            dotPulseAnim.setInterpolator(SMOOTH_OUT);
+            dotPulseAnim.addUpdateListener(va -> {
+                pulseFrac = (Float) va.getAnimatedValue();
+                invalidate();
+            });
+            dotPulseAnim.start();
             invalidate();
+        }
+
+        @Override
+        protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+            super.onSizeChanged(w, h, oldw, oldh);
+            if (w <= 0 || h <= 0) return;
+            float padY = dp(4f);
+            fillP.setShader(new LinearGradient(
+                0f, padY, 0f, h - padY,
+                new int[]{0x42FFFFFF, 0x00FFFFFF},
+                null, Shader.TileMode.CLAMP));
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            super.onDetachedFromWindow();
+            if (dotPulseAnim != null) {
+                dotPulseAnim.cancel();
+                dotPulseAnim = null;
+            }
         }
 
         @Override
@@ -1906,36 +2572,44 @@ public class GameSpaceActivity extends AppCompatActivity {
             int h = getHeight();
             if (w <= 4 || h <= 4) return;
             float padY = dp(4f);
+            float padR = dp(3f);
             float usableH = h - padY * 2f;
             canvas.drawLine(0f, h * 0.5f, w, h * 0.5f, gridP);
             canvas.drawLine(0f, h - padY, w, h - padY, gridP);
+
+            Paint.FontMetrics lfm = metricLblP.getFontMetrics();
+            canvas.drawText(metricLabel, dp(1f), -lfm.ascent + dp(0.5f), metricLblP);
+
             if (count < 2) return;
             linePath.reset();
             fillPath.reset();
-            float stepX = w / (float) (samples.length - 1);
-            float startX = w - (count - 1) * stepX;
-            float lastX = startX;
-            float lastY = h - padY;
-            for (int i = 0; i < count; i++) {
+            float usableW = Math.max(4f, w - padR);
+            float stepX = usableW / (float) (samples.length - 1);
+            float startX = usableW - (count - 1) * stepX;
+            float prevX = startX;
+            float prevY = (h - padY) - samples[0] * usableH;
+            linePath.moveTo(prevX, prevY);
+            fillPath.moveTo(prevX, h - padY);
+            fillPath.lineTo(prevX, prevY);
+
+            for (int i = 1; i < count; i++) {
                 float x = startX + i * stepX;
                 float y = (h - padY) - samples[i] * usableH;
-                if (i == 0) {
-                    linePath.moveTo(x, y);
-                    fillPath.moveTo(x, h - padY);
-                    fillPath.lineTo(x, y);
-                } else {
-                    linePath.lineTo(x, y);
-                    fillPath.lineTo(x, y);
-                }
-                lastX = x;
-                lastY = y;
+                float cx = (prevX + x) * 0.5f;
+                linePath.cubicTo(cx, prevY, cx, y, x, y);
+                fillPath.cubicTo(cx, prevY, cx, y, x, y);
+                prevX = x;
+                prevY = y;
             }
-            fillPath.lineTo(lastX, h - padY);
+            fillPath.lineTo(prevX, h - padY);
             fillPath.close();
             canvas.drawPath(fillPath, fillP);
             canvas.drawPath(linePath, lineP);
-            canvas.drawCircle(lastX, lastY, dp(2.1f), dotP);
+
+            float haloR = dp(2.2f) + dp(3.4f) * pulseFrac;
+            haloP.setAlpha(Math.round(130f * (1f - pulseFrac)));
+            canvas.drawCircle(prevX, prevY, haloR, haloP);
+            canvas.drawCircle(prevX, prevY, dp(2.0f), dotP);
         }
     }
-
 }

@@ -15,6 +15,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
+import android.provider.Settings;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -32,11 +33,14 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class SecurityToolkit {
 
     private static final String PREFS = "termon_sec_toolkit";
     private static final String KEY_FW_UIDS = "fw_blocked_uids";
+    private static final String KEY_FW_BOOT_COUNT = "fw_boot_count";
 
     public static class AppEntry {
         public final String label;
@@ -91,6 +95,72 @@ public class SecurityToolkit {
                 try { p.destroyForcibly(); } catch (Throwable ignored) {}
             }
         }
+    }
+
+    private static boolean runRootCmdSuccess(String cmd) {
+        Process p = null;
+        try {
+            p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
+                int lines = 0;
+                while (br.readLine() != null && lines < 220) {
+                    lines++;
+                }
+            }
+            if (!p.waitFor(8, TimeUnit.SECONDS)) {
+                p.destroyForcibly();
+                return false;
+            }
+            return p.exitValue() == 0;
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (p != null) {
+                try { p.destroyForcibly(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private static int readBootCount(Context ctx) {
+        try {
+            return Settings.Global.getInt(ctx.getContentResolver(), Settings.Global.BOOT_COUNT, -1);
+        } catch (Throwable ignored) {
+            return -1;
+        }
+    }
+
+    private static Set<String> reconcileFirewallBlockedUids(Context ctx, SharedPreferences sp) {
+        Set<String> saved = new HashSet<>(sp.getStringSet(KEY_FW_UIDS, Collections.emptySet()));
+        int curBoot = readBootCount(ctx);
+        int savedBoot = sp.getInt(KEY_FW_BOOT_COUNT, -2);
+        if (isRootAvailable()) {
+            String rules = runRootCmd("iptables -S OUTPUT 2>/dev/null; ip6tables -S OUTPUT 2>/dev/null");
+            if (rules != null) {
+                Set<String> live = new HashSet<>();
+                Pattern pat = Pattern.compile("--uid-owner\\s+(\\d+)\\s+-j\\s+DROP");
+                for (String ln : rules.split("\\r?\\n")) {
+                    Matcher m = pat.matcher(ln);
+                    if (m.find()) {
+                        live.add(m.group(1));
+                    }
+                }
+                if (!live.equals(saved) || curBoot != savedBoot) {
+                    sp.edit()
+                        .putStringSet(KEY_FW_UIDS, live)
+                        .putInt(KEY_FW_BOOT_COUNT, curBoot)
+                        .apply();
+                }
+                return live;
+            }
+        }
+        if (curBoot >= 0 && savedBoot != curBoot && !saved.isEmpty()) {
+            sp.edit()
+                .putStringSet(KEY_FW_UIDS, Collections.emptySet())
+                .putInt(KEY_FW_BOOT_COUNT, curBoot)
+                .apply();
+            return Collections.emptySet();
+        }
+        return saved;
     }
 
     public static String auditSideloadAndCa(Context ctx) {
@@ -228,7 +298,7 @@ public class SecurityToolkit {
         StringBuilder sb = new StringBuilder();
         sb.append("Domain: ").append(host.isEmpty() ? "(tidak terbaca)" : host).append("\n");
         if (flags.isEmpty()) {
-            sb.append("Status: Tidak ditemukan indikator phishing dasar (HTTPS valid).\nTetap pastikan ejaan domain benar sebelum masuk akun.");
+            sb.append("Status: Tidak ditemukan indikator phishing dasar (Skema HTTPS diasumsikan, cek lokal tanpa uji sertifikat).\nTetap pastikan ejaan domain benar sebelum masuk akun.");
         } else {
             sb.append("Status: PERLU WASPADA (").append(flags.size()).append(" temuan)\n");
             for (String f : flags) {
@@ -340,7 +410,7 @@ public class SecurityToolkit {
         List<AppEntry> out = new ArrayList<>();
         if (ctx == null) return out;
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        Set<String> blockedSet = sp.getStringSet(KEY_FW_UIDS, Collections.emptySet());
+        Set<String> blockedSet = reconcileFirewallBlockedUids(ctx, sp);
         try {
             PackageManager pm = ctx.getPackageManager();
             String selfPkg = ctx.getPackageName();
@@ -363,18 +433,24 @@ public class SecurityToolkit {
     }
 
     public static boolean toggleAppFirewall(Context ctx, int uid, boolean block) {
-        if (uid < 10000 || uid > 199999) return false;
+        if (ctx == null || uid < 10000 || uid > 199999) return false;
         if (!isRootAvailable()) return false;
-        String cmd = block
-            ? ("iptables -C OUTPUT -m owner --uid-owner " + uid + " -j DROP 2>/dev/null || iptables -I OUTPUT -m owner --uid-owner " + uid + " -j DROP")
-            : ("iptables -D OUTPUT -m owner --uid-owner " + uid + " -j DROP 2>/dev/null; true");
-        String res = runRootCmd(cmd);
-        if (res == null) return false;
+        String v4Cmd = block
+            ? ("(iptables -C OUTPUT -m owner --uid-owner " + uid + " -j DROP 2>/dev/null || iptables -I OUTPUT -m owner --uid-owner " + uid + " -j DROP)")
+            : ("while iptables -C OUTPUT -m owner --uid-owner " + uid + " -j DROP 2>/dev/null; do iptables -D OUTPUT -m owner --uid-owner " + uid + " -j DROP || exit 1; done");
+        String v6Cmd = block
+            ? ("if command -v ip6tables >/dev/null 2>&1; then ip6tables -C OUTPUT -m owner --uid-owner " + uid + " -j DROP 2>/dev/null || ip6tables -I OUTPUT -m owner --uid-owner " + uid + " -j DROP; fi")
+            : ("if command -v ip6tables >/dev/null 2>&1; then while ip6tables -C OUTPUT -m owner --uid-owner " + uid + " -j DROP 2>/dev/null; do ip6tables -D OUTPUT -m owner --uid-owner " + uid + " -j DROP || exit 1; done; fi");
+        boolean ok = runRootCmdSuccess(v4Cmd + " && " + v6Cmd);
+        if (!ok) return false;
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Set<String> cur = new HashSet<>(sp.getStringSet(KEY_FW_UIDS, Collections.emptySet()));
         if (block) cur.add(String.valueOf(uid));
         else cur.remove(String.valueOf(uid));
-        sp.edit().putStringSet(KEY_FW_UIDS, cur).apply();
+        sp.edit()
+            .putStringSet(KEY_FW_UIDS, cur)
+            .putInt(KEY_FW_BOOT_COUNT, readBootCount(ctx))
+            .apply();
         return true;
     }
 
@@ -418,7 +494,13 @@ public class SecurityToolkit {
     public static boolean setAppSuspendedRoot(String pkg, boolean suspend) {
         if (!isRootAvailable() || pkg == null || !pkg.matches("^[a-zA-Z0-9._]+$")) return false;
         String cmd = suspend ? ("pm suspend " + pkg) : ("pm unsuspend " + pkg);
-        String out = runRootCmd(cmd);
-        return out != null && !out.toLowerCase(Locale.US).contains("error") && !out.toLowerCase(Locale.US).contains("exception");
+        String out = runRootCmd(cmd + " 2>&1; echo __EXIT:$?");
+        if (out == null || out.trim().isEmpty()) return false;
+        String low = out.toLowerCase(Locale.US);
+        if (!out.contains("__EXIT:0")) return false;
+        if (low.contains("unknown command") || low.contains("error") || low.contains("exception") || low.contains("failed")) {
+            return false;
+        }
+        return true;
     }
 }

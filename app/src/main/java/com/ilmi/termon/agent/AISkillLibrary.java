@@ -56,6 +56,7 @@ public class AISkillLibrary {
     private final Map<String, SkillEntry> cache = new LinkedHashMap<>();
     private boolean assetsLoaded = false;
     private long lastCustomDirMod = -1L;
+    private String lastCustomDirFingerprint = "";
 
     public AISkillLibrary(Context context) {
         this.appContext = context.getApplicationContext();
@@ -88,9 +89,30 @@ public class AISkillLibrary {
         );
     }
 
+    private String computeCustomDirFingerprint() {
+        if (!customSkillsDir.exists() || !customSkillsDir.isDirectory()) return "";
+        File[] extras = customSkillsDir.listFiles();
+        if (extras == null || extras.length == 0) return "";
+        java.util.Arrays.sort(extras, (a, b) -> a.getName().compareTo(b.getName()));
+        StringBuilder sb = new StringBuilder();
+        for (File f : extras) {
+            if (f != null && f.isFile() && f.getName().endsWith(".md")) {
+                sb.append(f.getName()).append(':').append(f.length()).append(':').append(f.lastModified()).append(';');
+            }
+        }
+        return sb.toString();
+    }
+
+    public synchronized void invalidateCache() {
+        lastCustomDirMod = -1L;
+        lastCustomDirFingerprint = "";
+        cache.clear();
+    }
+
     private void reloadIfNeeded() {
         long mod = customSkillsDir.exists() ? customSkillsDir.lastModified() : 0L;
-        if (assetsLoaded && mod == lastCustomDirMod && !cache.isEmpty()) return;
+        String fp = computeCustomDirFingerprint();
+        if (assetsLoaded && mod == lastCustomDirMod && fp.equals(lastCustomDirFingerprint) && !cache.isEmpty()) return;
         reload();
     }
 
@@ -99,6 +121,7 @@ public class AISkillLibrary {
         cache.clear();
         cache.putAll(assetCache);
         lastCustomDirMod = customSkillsDir.exists() ? customSkillsDir.lastModified() : 0L;
+        lastCustomDirFingerprint = computeCustomDirFingerprint();
         File[] extras = customSkillsDir.listFiles();
         if (extras != null) {
             for (File f : extras) {
@@ -110,8 +133,8 @@ public class AISkillLibrary {
                             String key = entry.name.toLowerCase(Locale.US);
                             if (assetCache.containsKey(key)) continue;
                             SkillSecurityScanner.ScanResult scan = SkillSecurityScanner.scan(entry.name, content);
-                            if (scan.isBlocked()) {
-                                com.ilmi.termon.Logger.add("[AISkillLibrary] Blocked CRITICAL skill file: " + f.getName() + " (" + scan.toCompactSummary() + ")");
+                            if (scan.isBlocked() || scan.hasWarning()) {
+                                com.ilmi.termon.Logger.add("[AISkillLibrary] Blocked skill file (" + scan.riskLevel.name() + "): " + f.getName() + " (" + scan.toCompactSummary() + ")");
                                 continue;
                             }
                             cache.put(key, entry);
@@ -184,12 +207,21 @@ public class AISkillLibrary {
         if (name == null) return null;
         reloadIfNeeded();
         String key = name.trim().toLowerCase(Locale.US).replace(".md", "");
-        if (key.startsWith("@")) key = key.substring(1);
+        while (key.startsWith("@")) key = key.substring(1).trim();
+        if (key.isEmpty()) return null;
         SkillEntry direct = cache.get(key);
         if (direct != null) return direct.body;
+        if (key.length() < 2) return null;
         for (SkillEntry e : cache.values()) {
-            if (e.name.toLowerCase(Locale.US).contains(key) || e.triggers.contains(key)) {
+            if (e.name.toLowerCase(Locale.US).contains(key)) {
                 return e.body;
+            }
+            for (String kw : e.triggers.split(",")) {
+                String k = kw.trim();
+                while (k.startsWith("@")) k = k.substring(1).trim();
+                if (!k.isEmpty() && k.equals(key)) {
+                    return e.body;
+                }
             }
         }
         return null;

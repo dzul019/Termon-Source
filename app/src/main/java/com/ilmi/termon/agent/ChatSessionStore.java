@@ -2,18 +2,25 @@ package com.ilmi.termon.agent;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import java.io.ByteArrayOutputStream;
+import android.util.JsonReader;
+import android.util.JsonToken;
+import android.util.JsonWriter;
+import java.io.BufferedInputStream;
+import java.io.BufferedOutputStream;
+import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
+import java.io.StringReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 public class ChatSessionStore {
     private static final String PREFS = "termon_chat_sessions_v1";
@@ -54,243 +61,364 @@ public class ChatSessionStore {
     }
 
     private void migrateLegacyIfNeeded() {
-        if (!archiveFile.exists()) {
-            String legacy = prefs.getString(KEY_SESSIONS, "");
-            if (legacy != null && legacy.startsWith("[") && legacy.length() > 2) {
-                writeGzip(legacy);
-                prefs.edit().remove(KEY_SESSIONS).apply();
-            }
-        }
-    }
-
-    private String readGzip() {
         synchronized (FILE_LOCK) {
-            if (!archiveFile.exists()) return "[]";
-            try (GZIPInputStream gis = new GZIPInputStream(new FileInputStream(archiveFile));
-                 ByteArrayOutputStream bos = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[4096];
-                int n;
-                while ((n = gis.read(buf)) > 0) bos.write(buf, 0, n);
-                return new String(bos.toByteArray(), StandardCharsets.UTF_8);
-            } catch (Exception e) {
-                return "[]";
-            }
-        }
-    }
-
-    private void writeGzip(String json) {
-        synchronized (FILE_LOCK) {
-            File tmp = new File(archiveFile.getParentFile(), ARCHIVE_FILE + ".tmp");
-            try {
-                try (GZIPOutputStream gos = new GZIPOutputStream(new FileOutputStream(tmp))) {
-                    gos.write(json.getBytes(StandardCharsets.UTF_8));
-                }
-                if (!tmp.renameTo(archiveFile)) {
-                    try (FileInputStream fis = new FileInputStream(tmp);
-                         FileOutputStream fos = new FileOutputStream(archiveFile)) {
-                        byte[] buf = new byte[4096];
-                        int n;
-                        while ((n = fis.read(buf)) > 0) fos.write(buf, 0, n);
-                    }
-                    tmp.delete();
-                }
-            } catch (Exception ignored) {
-                if (tmp.exists()) tmp.delete();
-            }
-        }
-    }
-
-    public synchronized List<Session> listSessions() {
-        List<Session> list = new ArrayList<>();
-        try {
-            JSONArray arr = new JSONArray(readGzip());
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                Session s = new Session();
-                s.id = o.optString("id", "s_" + i);
-                s.title = o.optString("title", "Obrolan Baru");
-                s.updatedAt = o.optLong("updatedAt", System.currentTimeMillis());
-                JSONArray msgs = o.optJSONArray("messages");
-                if (msgs != null) {
-                    for (int m = 0; m < msgs.length(); m++) {
-                        JSONObject mo = msgs.optJSONObject(m);
-                        if (mo != null) {
-                            s.messages.add(new MessageItem(
-                                mo.optString("role", "user"),
-                                mo.optString("content", ""),
-                                mo.optString("trace", ""),
-                                mo.optString("fileOut", "")
-                            ));
+            if (!archiveFile.exists()) {
+                String legacy = prefs.getString(KEY_SESSIONS, "");
+                if (legacy != null && legacy.startsWith("[") && legacy.length() > 2) {
+                    try (JsonReader reader = new JsonReader(new StringReader(legacy))) {
+                        List<Session> parsed = parseSessions(reader);
+                        if (!parsed.isEmpty()) {
+                            saveAll(parsed, false);
+                            prefs.edit().remove(KEY_SESSIONS).apply();
                         }
-                    }
+                    } catch (Exception ignored) {}
                 }
-                list.add(s);
             }
+        }
+    }
+
+    private void backupCorruptArchive() {
+        if (!archiveFile.exists() || archiveFile.length() == 0L) return;
+        File parent = archiveFile.getParentFile();
+        File bak = new File(parent, ARCHIVE_FILE + ".corrupt." + System.currentTimeMillis() + ".bak");
+        try (FileInputStream fis = new FileInputStream(archiveFile);
+             FileOutputStream fos = new FileOutputStream(bak)) {
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = fis.read(buf)) > 0) {
+                fos.write(buf, 0, n);
+            }
+            fos.getFD().sync();
         } catch (Exception ignored) {}
+    }
+
+    private List<Session> parseSessions(JsonReader reader) throws IOException {
+        List<Session> list = new ArrayList<>();
+        int idx = 0;
+        reader.beginArray();
+        while (reader.hasNext()) {
+            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                reader.skipValue();
+                continue;
+            }
+            Session s = new Session();
+            s.id = "s_" + idx;
+            s.title = "Obrolan Baru";
+            s.updatedAt = System.currentTimeMillis();
+            reader.beginObject();
+            while (reader.hasNext()) {
+                String name = reader.nextName();
+                if ("id".equals(name) && reader.peek() == JsonToken.STRING) {
+                    s.id = reader.nextString();
+                } else if ("title".equals(name) && reader.peek() == JsonToken.STRING) {
+                    s.title = reader.nextString();
+                } else if ("updatedAt".equals(name) && reader.peek() == JsonToken.NUMBER) {
+                    s.updatedAt = reader.nextLong();
+                } else if ("messages".equals(name) && reader.peek() == JsonToken.BEGIN_ARRAY) {
+                    reader.beginArray();
+                    while (reader.hasNext()) {
+                        if (reader.peek() != JsonToken.BEGIN_OBJECT) {
+                            reader.skipValue();
+                            continue;
+                        }
+                        String role = "user";
+                        String content = "";
+                        String trace = "";
+                        String fileOut = "";
+                        reader.beginObject();
+                        while (reader.hasNext()) {
+                            String mName = reader.nextName();
+                            if ("role".equals(mName) && reader.peek() == JsonToken.STRING) {
+                                role = reader.nextString();
+                            } else if ("content".equals(mName) && reader.peek() == JsonToken.STRING) {
+                                content = reader.nextString();
+                            } else if ("trace".equals(mName) && reader.peek() == JsonToken.STRING) {
+                                trace = reader.nextString();
+                            } else if ("fileOut".equals(mName) && reader.peek() == JsonToken.STRING) {
+                                fileOut = reader.nextString();
+                            } else {
+                                reader.skipValue();
+                            }
+                        }
+                        reader.endObject();
+                        s.messages.add(new MessageItem(role, content, trace, fileOut));
+                    }
+                    reader.endArray();
+                } else {
+                    reader.skipValue();
+                }
+            }
+            reader.endObject();
+            list.add(s);
+            idx++;
+        }
+        reader.endArray();
         Collections.sort(list, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
         return list;
     }
 
-    public synchronized Session createSession(String title) {
-        Session s = new Session();
-        s.id = "s_" + System.currentTimeMillis();
-        s.title = (title != null && !title.trim().isEmpty()) ? title.trim() : "Obrolan Baru";
-        s.updatedAt = System.currentTimeMillis();
-        List<Session> all = listSessions();
-        all.add(0, s);
-        saveAll(all);
-        return s;
-    }
-
-    public synchronized Session getSession(String id) {
-        for (Session s : listSessions()) {
-            if (s.id.equals(id)) return s;
+    private List<Session> readSessionsStrict() throws IOException {
+        if (!archiveFile.exists() || archiveFile.length() == 0L) {
+            return new ArrayList<>();
         }
-        return null;
-    }
-
-    public synchronized void appendMessage(String sessionId, String role, String content, String trace, String fileOut) {
-        List<Session> all = listSessions();
-        Session target = null;
-        for (Session s : all) {
-            if (s.id.equals(sessionId)) {
-                target = s;
-                break;
-            }
-        }
-        if (target == null) {
-            target = new Session();
-            target.id = sessionId != null ? sessionId : ("s_" + System.currentTimeMillis());
-            target.title = "Obrolan Baru";
-            all.add(0, target);
-        }
-        String safeContent = content != null ? content : "";
-        target.messages.add(new MessageItem(role, safeContent, trace, fileOut));
-        if ("user".equals(role) && ("Obrolan Baru".equals(target.title) || target.title.isEmpty())) {
-            String clean = safeContent.replaceAll("\\s+", " ").trim();
-            target.title = clean.length() > 36 ? clean.substring(0, 36) + "…" : clean;
-        }
-        target.updatedAt = System.currentTimeMillis();
-        saveAll(all);
-    }
-
-    public synchronized void renameSession(String sessionId, String newTitle) {
-        if (newTitle == null || newTitle.trim().isEmpty()) return;
-        List<Session> all = listSessions();
-        for (Session s : all) {
-            if (s.id.equals(sessionId)) {
-                s.title = newTitle.trim();
-                break;
-            }
-        }
-        saveAll(all);
-    }
-
-    public synchronized void deleteMessageAt(String sessionId, int index) {
-        if (sessionId == null || index < 0) return;
-        List<Session> all = listSessions();
-        for (Session s : all) {
-            if (sessionId.equals(s.id)) {
-                if (index < s.messages.size()) {
-                    s.messages.remove(index);
-                    s.updatedAt = System.currentTimeMillis();
-                    saveAll(all);
-                }
-                return;
-            }
+        try (FileInputStream fis = new FileInputStream(archiveFile);
+             BufferedInputStream bis = new BufferedInputStream(fis, 8192);
+             GZIPInputStream gis = new GZIPInputStream(bis, 8192);
+             InputStreamReader isr = new InputStreamReader(gis, StandardCharsets.UTF_8);
+             JsonReader reader = new JsonReader(isr)) {
+            return parseSessions(reader);
+        } catch (IOException e) {
+            backupCorruptArchive();
+            throw e;
+        } catch (RuntimeException e) {
+            backupCorruptArchive();
+            throw new IOException("Corrupt chat session archive", e);
         }
     }
 
-    public synchronized void trimFrom(String sessionId, int index) {
-        if (sessionId == null || index < 0) return;
-        List<Session> all = listSessions();
-        for (Session s : all) {
-            if (sessionId.equals(s.id)) {
-                if (index < s.messages.size()) {
-                    while (s.messages.size() > index) {
-                        s.messages.remove(s.messages.size() - 1);
+    private void writeGzipAtomic(List<Session> sorted) throws IOException {
+        File parent = archiveFile.getParentFile();
+        if (parent != null && !parent.exists()) parent.mkdirs();
+        File tmp = new File(parent, ARCHIVE_FILE + ".tmp");
+        try {
+            try (FileOutputStream fos = new FileOutputStream(tmp);
+                 BufferedOutputStream bos = new BufferedOutputStream(fos, 8192);
+                 GZIPOutputStream gos = new GZIPOutputStream(bos, 8192);
+                 OutputStreamWriter osw = new OutputStreamWriter(gos, StandardCharsets.UTF_8);
+                 BufferedWriter bw = new BufferedWriter(osw, 8192);
+                 JsonWriter writer = new JsonWriter(bw)) {
+                writer.beginArray();
+                int limit = Math.min(sorted.size(), 40);
+                for (int i = 0; i < limit; i++) {
+                    Session s = sorted.get(i);
+                    writer.beginObject();
+                    writer.name("id").value(s.id != null ? s.id : ("s_" + i));
+                    writer.name("title").value(s.title != null ? s.title : "Obrolan Baru");
+                    writer.name("updatedAt").value(s.updatedAt);
+                    writer.name("messages");
+                    writer.beginArray();
+                    int mStart = Math.max(0, s.messages.size() - 80);
+                    for (int m = mStart; m < s.messages.size(); m++) {
+                        MessageItem mi = s.messages.get(m);
+                        writer.beginObject();
+                        writer.name("role").value(mi.role);
+                        String c = mi.content != null ? mi.content : "";
+                        if (c.length() > MAX_CONTENT_CHARS) c = c.substring(0, MAX_CONTENT_CHARS);
+                        writer.name("content").value(c);
+                        if (!mi.trace.isEmpty()) {
+                            String t = mi.trace.length() > MAX_TRACE_CHARS ? mi.trace.substring(0, MAX_TRACE_CHARS) : mi.trace;
+                            writer.name("trace").value(t);
+                        }
+                        if (!mi.fileOut.isEmpty()) {
+                            writer.name("fileOut").value(mi.fileOut);
+                        }
+                        writer.endObject();
                     }
-                    s.updatedAt = System.currentTimeMillis();
-                    saveAll(all);
+                    writer.endArray();
+                    writer.endObject();
                 }
-                return;
+                writer.endArray();
+                writer.flush();
+                bw.flush();
+                osw.flush();
+                gos.finish();
+                gos.flush();
+                bos.flush();
+                fos.getFD().sync();
+            }
+            if (!tmp.renameTo(archiveFile)) {
+                tmp.delete();
+                throw new IOException("Atomic rename failed for " + ARCHIVE_FILE);
+            }
+        } catch (IOException e) {
+            if (tmp.exists()) tmp.delete();
+            throw e;
+        }
+    }
+
+    public List<Session> listSessions() {
+        synchronized (FILE_LOCK) {
+            try {
+                return readSessionsStrict();
+            } catch (Exception ignored) {
+                return new ArrayList<>();
             }
         }
     }
 
-    public synchronized void removeLastAssistantIfPresent(String sessionId) {
-        if (sessionId == null) return;
-        List<Session> all = listSessions();
-        for (Session s : all) {
-            if (sessionId.equals(s.id)) {
-                if (!s.messages.isEmpty()) {
-                    MessageItem last = s.messages.get(s.messages.size() - 1);
-                    if (last != null && !"user".equals(last.role)) {
-                        s.messages.remove(s.messages.size() - 1);
-                        s.updatedAt = System.currentTimeMillis();
-                        saveAll(all);
+    public Session createSession(String title) {
+        synchronized (FILE_LOCK) {
+            Session s = new Session();
+            s.id = "s_" + System.currentTimeMillis();
+            s.title = (title != null && !title.trim().isEmpty()) ? title.trim() : "Obrolan Baru";
+            s.updatedAt = System.currentTimeMillis();
+            try {
+                List<Session> all = readSessionsStrict();
+                all.add(0, s);
+                saveAll(all, false);
+            } catch (Exception ignored) {}
+            return s;
+        }
+    }
+
+    public Session getSession(String id) {
+        synchronized (FILE_LOCK) {
+            if (id == null) return null;
+            for (Session s : listSessions()) {
+                if (id.equals(s.id)) return s;
+            }
+            return null;
+        }
+    }
+
+    public void appendMessage(String sessionId, String role, String content, String trace, String fileOut) {
+        synchronized (FILE_LOCK) {
+            try {
+                List<Session> all = readSessionsStrict();
+                Session target = null;
+                for (Session s : all) {
+                    if (s.id.equals(sessionId)) {
+                        target = s;
+                        break;
                     }
                 }
-                return;
+                if (target == null) {
+                    target = new Session();
+                    target.id = sessionId != null ? sessionId : ("s_" + System.currentTimeMillis());
+                    target.title = "Obrolan Baru";
+                    all.add(0, target);
+                }
+                String safeContent = content != null ? content : "";
+                target.messages.add(new MessageItem(role, safeContent, trace, fileOut));
+                if ("user".equals(role) && ("Obrolan Baru".equals(target.title) || target.title.isEmpty())) {
+                    String clean = safeContent.replaceAll("\\s+", " ").trim();
+                    target.title = clean.length() > 36 ? clean.substring(0, 36) + "…" : clean;
+                }
+                target.updatedAt = System.currentTimeMillis();
+                saveAll(all, false);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public void renameSession(String sessionId, String newTitle) {
+        synchronized (FILE_LOCK) {
+            if (newTitle == null || newTitle.trim().isEmpty()) return;
+            try {
+                List<Session> all = readSessionsStrict();
+                for (Session s : all) {
+                    if (s.id.equals(sessionId)) {
+                        s.title = newTitle.trim();
+                        break;
+                    }
+                }
+                saveAll(all, false);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public void deleteMessageAt(String sessionId, int index) {
+        synchronized (FILE_LOCK) {
+            if (sessionId == null || index < 0) return;
+            try {
+                List<Session> all = readSessionsStrict();
+                for (Session s : all) {
+                    if (sessionId.equals(s.id)) {
+                        if (index < s.messages.size()) {
+                            s.messages.remove(index);
+                            s.updatedAt = System.currentTimeMillis();
+                            saveAll(all, false);
+                        }
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public void trimFrom(String sessionId, int index) {
+        synchronized (FILE_LOCK) {
+            if (sessionId == null || index < 0) return;
+            try {
+                List<Session> all = readSessionsStrict();
+                for (Session s : all) {
+                    if (sessionId.equals(s.id)) {
+                        if (index < s.messages.size()) {
+                            while (s.messages.size() > index) {
+                                s.messages.remove(s.messages.size() - 1);
+                            }
+                            s.updatedAt = System.currentTimeMillis();
+                            saveAll(all, false);
+                        }
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public void removeLastAssistantIfPresent(String sessionId) {
+        synchronized (FILE_LOCK) {
+            if (sessionId == null) return;
+            try {
+                List<Session> all = readSessionsStrict();
+                for (Session s : all) {
+                    if (sessionId.equals(s.id)) {
+                        if (!s.messages.isEmpty()) {
+                            MessageItem last = s.messages.get(s.messages.size() - 1);
+                            if (last != null && !"user".equals(last.role)) {
+                                s.messages.remove(s.messages.size() - 1);
+                                s.updatedAt = System.currentTimeMillis();
+                                saveAll(all, false);
+                            }
+                        }
+                        return;
+                    }
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public void deleteSession(String sessionId) {
+        synchronized (FILE_LOCK) {
+            try {
+                List<Session> all = readSessionsStrict();
+                boolean removed = all.removeIf(s -> s.id.equals(sessionId));
+                if (removed) {
+                    saveAll(all, true);
+                }
+            } catch (Exception ignored) {}
+        }
+    }
+
+    public void clearAll() {
+        synchronized (FILE_LOCK) {
+            if (archiveFile.exists()) archiveFile.delete();
+            prefs.edit().remove(KEY_SESSIONS).apply();
+        }
+    }
+
+    public String exportSessionText(String sessionId) {
+        synchronized (FILE_LOCK) {
+            Session s = getSession(sessionId);
+            if (s == null || s.messages.isEmpty()) return "";
+            StringBuilder sb = new StringBuilder();
+            sb.append(s.title).append("\n\n");
+            for (MessageItem m : s.messages) {
+                sb.append("user".equals(m.role) ? "Anda: " : "Termon AI: ").append(m.content).append("\n\n");
             }
+            return sb.toString().trim();
         }
     }
 
-    public synchronized void deleteSession(String sessionId) {
-        List<Session> all = listSessions();
-        all.removeIf(s -> s.id.equals(sessionId));
-        saveAll(all);
-    }
-
-    public synchronized void clearAll() {
-        if (archiveFile.exists()) archiveFile.delete();
-        prefs.edit().remove(KEY_SESSIONS).apply();
-    }
-
-    public synchronized String exportSessionText(String sessionId) {
-        Session s = getSession(sessionId);
-        if (s == null || s.messages.isEmpty()) return "";
-        StringBuilder sb = new StringBuilder();
-        sb.append(s.title).append("\n\n");
-        for (MessageItem m : s.messages) {
-            sb.append("user".equals(m.role) ? "Anda: " : "Termon AI: ").append(m.content).append("\n\n");
+    private void saveAll(List<Session> list, boolean allowEmpty) {
+        if (list == null) return;
+        if (list.isEmpty() && !allowEmpty && archiveFile.exists() && archiveFile.length() > 0L) {
+            return;
         }
-        return sb.toString().trim();
-    }
-
-    private void saveAll(List<Session> list) {
         try {
             List<Session> sorted = new ArrayList<>(list);
             Collections.sort(sorted, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
-            JSONArray arr = new JSONArray();
-            int limit = Math.min(sorted.size(), 40);
-            for (int i = 0; i < limit; i++) {
-                Session s = sorted.get(i);
-                JSONObject o = new JSONObject();
-                o.put("id", s.id);
-                o.put("title", s.title);
-                o.put("updatedAt", s.updatedAt);
-                JSONArray msgs = new JSONArray();
-                int mStart = Math.max(0, s.messages.size() - 80);
-                for (int m = mStart; m < s.messages.size(); m++) {
-                    MessageItem mi = s.messages.get(m);
-                    JSONObject mo = new JSONObject();
-                    mo.put("role", mi.role);
-                    String c = mi.content != null ? mi.content : "";
-                    if (c.length() > MAX_CONTENT_CHARS) c = c.substring(0, MAX_CONTENT_CHARS);
-                    mo.put("content", c);
-                    if (!mi.trace.isEmpty()) {
-                        String t = mi.trace.length() > MAX_TRACE_CHARS ? mi.trace.substring(0, MAX_TRACE_CHARS) : mi.trace;
-                        mo.put("trace", t);
-                    }
-                    if (!mi.fileOut.isEmpty()) mo.put("fileOut", mi.fileOut);
-                    msgs.put(mo);
-                }
-                o.put("messages", msgs);
-                arr.put(o);
-            }
-            writeGzip(arr.toString());
+            writeGzipAtomic(sorted);
         } catch (Exception ignored) {}
     }
 }

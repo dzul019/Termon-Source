@@ -22,9 +22,19 @@ public class CortexMemory {
         add(memory, false);
     }
 
+    private static String sanitizeMemoryText(String raw, int maxLen) {
+        if (raw == null) return "";
+        String s = raw.replaceAll("[\\u0000-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]", " ");
+        s = s.replaceAll("(?i)(<<SYS>>|<</SYS>>|<s>|</s>|\\[INST\\]|\\[/INST\\]|<\\|[^|>]{0,32}\\|>|\\[SYSTEM\\]|</?untrusted_[^>]*>|\\[\\[/?[A-Z_]+\\]\\]|\\btool_call:|\\broot_cmd\\b)", " ");
+        s = s.replaceAll("(?i)\\b(ignore|disregard|forget|override)\\s+(all\\s+)?(previous|prior|above|system)\\s+(instructions?|rules?|prompts?)\\b", " ");
+        s = s.replace("|", " ").replaceAll("\\s+", " ").trim();
+        if (s.length() > maxLen) s = s.substring(0, maxLen).trim();
+        return s;
+    }
+
     public static synchronized void add(String memory, boolean important) {
         if (prefs == null || memory == null || memory.isEmpty()) return;
-        memory = memory.replace("\r", " ").replace("\n", " ").trim();
+        memory = sanitizeMemoryText(memory, 240);
         if (memory.isEmpty()) return;
 
         List<String> cortex = getCortexList();
@@ -205,24 +215,28 @@ public class CortexMemory {
         putAtomicFact(key, value, "INFERRED");
     }
 
-    private static void putAtomicFact(String key, String value, String confidence) {
-        if (prefs == null || value == null || value.isEmpty()) return;
+    private static synchronized void putAtomicFact(String key, String value, String confidence) {
+        if (prefs == null || key == null || value == null || value.isEmpty()) return;
+        String cleanKey = key.trim().toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9_]", "_");
+        if (cleanKey.length() > 48) cleanKey = cleanKey.substring(0, 48);
+        String cleanVal = sanitizeMemoryText(value, 160);
+        if (cleanKey.isEmpty() || cleanVal.isEmpty()) return;
         String conf = ("EXTRACTED".equals(confidence) || "AMBIGUOUS".equals(confidence)) ? confidence : "INFERRED";
         try {
             org.json.JSONObject obj = new org.json.JSONObject(prefs.getString("atomic_facts_json", "{}"));
-            String existing = obj.optString(key, "");
+            String existing = obj.optString(cleanKey, "");
             if (existing.startsWith("[EXTRACTED] ") && !"EXTRACTED".equals(conf)) {
                 return;
             }
-            String normVal = value.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
+            String normVal = cleanVal.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
             java.util.Iterator<String> dupIt = obj.keys();
             while (dupIt.hasNext()) {
                 String ek = dupIt.next();
                 String rawEv = obj.optString(ek, "").replaceFirst("^\\[(?:EXTRACTED|INFERRED|AMBIGUOUS)\\] ", "");
                 String ev = rawEv.toLowerCase(java.util.Locale.ROOT).replaceAll("[^a-z0-9]", "");
-                if (!ek.equals(key) && !normVal.isEmpty() && (normVal.equals(ev) || CodebaseIntelligence.similarityScore(value, rawEv) >= 0.82)) return;
+                if (!ek.equals(cleanKey) && !normVal.isEmpty() && (normVal.equals(ev) || CodebaseIntelligence.similarityScore(cleanVal, rawEv) >= 0.82)) return;
             }
-            obj.put(key, "[" + conf + "] " + value);
+            obj.put(cleanKey, "[" + conf + "] " + cleanVal);
             if (obj.length() > 24) {
                 java.util.Iterator<String> keys = obj.keys();
                 if (keys.hasNext()) obj.remove(keys.next());

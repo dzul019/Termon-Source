@@ -1,21 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <color name="white">#FFFFFF</color>
-    <color name="bg">#F5F4F0</color>
+    <color name="bg">#F6F6F7</color>
     <color name="card">#FFFFFF</color>
-    <color name="card2">#ECEAE4</color>
-    <color name="stroke">#DFDDD4</color>
+    <color name="card2">#EFEFF1</color>
+    <color name="card3">#E5E5E9</color>
+    <color name="stroke">#1A111113</color>
+    <color name="stroke_specular">#00FFFFFF</color>
     <color name="accent">#111113</color>
     <color name="on_accent">#FAFAFA</color>
+    <color name="accent_signal">#0284C7</color>
     <color name="accent_glow">#14111113</color>
+    <color name="positive">#15803D</color>
     <color name="text">#111113</color>
-    <color name="text_secondary">#575652</color>
-    <color name="text_tertiary">#63615B</color>
+    <color name="text_secondary">#52525B</color>
+    <color name="text_tertiary">#71717A</color>
     <color name="red">#B91C1C</color>
-    <color name="orange">#B45309</color>
+    <color name="on_error">#FFFFFF</color>
+    <color name="orange">#A84B05</color>
     <color name="yellow">#854D0E</color>
     <color name="blue">#0369A1</color>
-    <color name="outline">#D6D3C9</color>
+    <color name="outline">#1A111113</color>
     <color name="ic_launcher_background">#FF09090B</color>
     <color name="gradient_start">#111113</color>
     <color name="gradient_end">#27272A</color>

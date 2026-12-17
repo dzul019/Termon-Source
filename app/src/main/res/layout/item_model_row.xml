@@ -70,7 +70,7 @@
         android:background="@drawable/badge_bg"
         android:text="Gratis"
         android:textColor="@color/text_secondary"
-        android:textSize="10sp"
+        android:textSize="11sp"
         android:fontFamily="sans-serif-medium"
         android:visibility="gone"/>
 

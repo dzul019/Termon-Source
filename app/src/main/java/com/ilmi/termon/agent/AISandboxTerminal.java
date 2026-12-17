@@ -746,8 +746,9 @@ public class AISandboxTerminal {
     private String checkSafety(String cmd) {
         if (cmd == null || cmd.trim().isEmpty()) return "Perintah kosong.";
         String lowCmdSafe = cmd.toLowerCase(java.util.Locale.ROOT);
-        if (lowCmdSafe.contains("system(") || lowCmdSafe.contains(" -exec") || lowCmdSafe.contains(" -ok ") || lowCmdSafe.contains("xargs ")) {
-            return "Eksekusi sub-perintah (system/-exec/xargs) tidak diizinkan di sandbox.";
+        if (lowCmdSafe.contains("system(") || lowCmdSafe.contains(" -exec") || lowCmdSafe.contains(" -ok ") || lowCmdSafe.contains("xargs ")
+            || lowCmdSafe.contains("--unzip-command") || lowCmdSafe.contains(" -tt") || lowCmdSafe.contains("\t-tt")) {
+            return "Eksekusi sub-perintah (system/-exec/xargs/zip -TT/--unzip-command) tidak diizinkan di sandbox.";
         }
         if (cmd.contains("$") || cmd.contains("`") || cmd.contains("\n") || cmd.contains("\r")
             || cmd.contains("<(") || cmd.contains(">(") || cmd.contains(";") || cmd.contains("|") || cmd.contains("&")
@@ -770,8 +771,27 @@ public class AISandboxTerminal {
         for (String tok : cmd.trim().split("\\s+")) {
             String t = tok.replace("'", "").replace("\"", "").replace("\\", "");
             if (t.isEmpty()) continue;
+            String tLow = t.toLowerCase(java.util.Locale.ROOT);
+            if (tLow.equals("-tt") || tLow.startsWith("-tt=") || tLow.startsWith("--unzip-command")) {
+                return "Flag eksekusi perintah zip (-TT/--unzip-command) tidak diizinkan di sandbox.";
+            }
             if (t.startsWith("/") || t.startsWith("~") || t.contains("..") || t.contains(".?") || t.contains(".*") || t.contains(".[") || t.contains("/etc/") || t.contains("/data/") || t.contains("/mnt/") || t.contains("/cache/") || t.contains("/system/")) {
                 return "Path absolut, parent traversal, atau glob sensitif tidak diizinkan di sandbox.";
+            }
+            if (CodebaseIntelligence.isSensitivePath(t)) {
+                return "Akses ke file sensitif (" + t + ") tidak diizinkan di sandbox.";
+            }
+            int eq = t.indexOf('=');
+            if (eq > 0 && eq + 1 < t.length() && CodebaseIntelligence.isSensitivePath(t.substring(eq + 1))) {
+                return "Akses ke file sensitif (" + t + ") tidak diizinkan di sandbox.";
+            }
+            if (!t.startsWith("-")) {
+                try {
+                    File candidate = new File(getSandboxDir(), t);
+                    if (CodebaseIntelligence.isSensitivePath(candidate.getCanonicalPath())) {
+                        return "Akses ke file sensitif (" + t + ") tidak diizinkan di sandbox.";
+                    }
+                } catch (Exception ignored) {}
             }
         }
         String[] segments = cmd.split("[|;&]+");
@@ -1031,9 +1051,18 @@ public class AISandboxTerminal {
             File target = resolveSafePath(relPath);
             File parent = target.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
-            backupBeforeEdit(target);
-            try (FileOutputStream fos = new FileOutputStream(target)) {
+            boolean appendTrajectory = "trajectories.jsonl".equals(target.getName());
+            if (!appendTrajectory) {
+                backupBeforeEdit(target);
+            }
+            try (FileOutputStream fos = new FileOutputStream(target, appendTrajectory)) {
+                if (appendTrajectory && target.length() > 0L && !content.startsWith("\n")) {
+                    fos.write('\n');
+                }
                 fos.write(content.getBytes(StandardCharsets.UTF_8));
+                if (appendTrajectory && !content.endsWith("\n")) {
+                    fos.write('\n');
+                }
             }
             CodebaseIntelligence.invalidateFileHash(target);
             if (relPath.startsWith("skills/")) skillLibrary.reload();
@@ -1177,42 +1206,145 @@ public class AISandboxTerminal {
             return false;
         }
         byte[] raw = addr.getAddress();
-        if (raw != null && raw.length == 4) {
+        if (raw == null) return false;
+        if (raw.length == 4) {
             int b0 = raw[0] & 0xFF;
             int b1 = raw[1] & 0xFF;
-            if (b0 == 0 || b0 == 127 || b0 == 10) return false;
+            int b2 = raw[2] & 0xFF;
+            if (b0 == 0 || b0 == 127 || b0 == 10 || b0 >= 224) return false;
             if (b0 == 100 && b1 >= 64 && b1 <= 127) return false;
             if (b0 == 169 && b1 == 254) return false;
             if (b0 == 172 && b1 >= 16 && b1 <= 31) return false;
             if (b0 == 192 && b1 == 168) return false;
-        } else if (raw != null && raw.length == 16) {
-            int first = raw[0] & 0xFF;
-            if ((first & 0xFE) == 0xFC) return false;
-            boolean isV4Mapped = true;
-            for (int i = 0; i < 10; i++) {
-                if (raw[i] != 0) { isV4Mapped = false; break; }
+            if (b0 == 192 && b1 == 0 && (b2 == 0 || b2 == 2)) return false;
+            if (b0 == 198 && (b1 == 18 || b1 == 19)) return false;
+            if (b0 == 198 && b1 == 51 && b2 == 100) return false;
+            if (b0 == 203 && b1 == 0 && b2 == 113) return false;
+            return true;
+        }
+        if (raw.length == 16) {
+            int b0 = raw[0] & 0xFF;
+            int b1 = raw[1] & 0xFF;
+            int b2 = raw[2] & 0xFF;
+            int b3 = raw[3] & 0xFF;
+            if ((b0 & 0xFE) == 0xFC) return false;
+            if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return false;
+            if (b0 == 0xFE && (b1 & 0xC0) == 0xC0) return false;
+            if (b0 == 0xFF) return false;
+            if (b0 == 0x20 && b1 == 0x02) return false;
+            if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return false;
+            if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B) return false;
+            if (b0 == 0x01 && b1 == 0x00 && b2 == 0x00 && b3 == 0x00 && raw[4] == 0 && raw[5] == 0 && raw[6] == 0 && raw[7] == 0) {
+                return false;
             }
-            if (isV4Mapped && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
-                try {
-                    byte[] v4 = new byte[]{raw[12], raw[13], raw[14], raw[15]};
-                    return isPublicAddress(InetAddress.getByAddress(v4));
-                } catch (Exception e) {
+            boolean first10Zero = true;
+            for (int i = 0; i < 10; i++) {
+                if (raw[i] != 0) { first10Zero = false; break; }
+            }
+            if (first10Zero) {
+                int b10 = raw[10] & 0xFF;
+                int b11 = raw[11] & 0xFF;
+                if ((b10 == 0xFF && b11 == 0xFF) || (b10 == 0x00 && b11 == 0x00)) {
                     return false;
                 }
             }
+            boolean first8Zero = true;
+            for (int i = 0; i < 8; i++) {
+                if (raw[i] != 0) { first8Zero = false; break; }
+            }
+            if (first8Zero && (raw[8] & 0xFF) == 0xFF && (raw[9] & 0xFF) == 0xFF && raw[10] == 0 && raw[11] == 0) {
+                return false;
+            }
+            return true;
         }
-        return true;
+        return false;
+    }
+
+    private InetAddress resolveAndVerifyPublicUrl(URL url) throws Exception {
+        if (url == null) return null;
+        String proto = url.getProtocol().toLowerCase(java.util.Locale.ROOT);
+        if (!"https".equals(proto) && !"http".equals(proto)) return null;
+        String host = url.getHost();
+        if (host == null || host.trim().isEmpty()) return null;
+        InetAddress[] addrs = InetAddress.getAllByName(host);
+        if (addrs == null || addrs.length == 0) return null;
+        for (InetAddress addr : addrs) {
+            if (!isPublicAddress(addr)) return null;
+        }
+        return addrs[0];
     }
 
     private boolean isPublicUrl(URL url) throws Exception {
-        String proto = url.getProtocol().toLowerCase(java.util.Locale.ROOT);
-        if (!"https".equals(proto) && !"http".equals(proto)) return false;
-        InetAddress[] addrs = InetAddress.getAllByName(url.getHost());
-        if (addrs == null || addrs.length == 0) return false;
-        for (InetAddress addr : addrs) {
-            if (!isPublicAddress(addr)) return false;
+        return resolveAndVerifyPublicUrl(url) != null;
+    }
+
+    private HttpURLConnection openPinnedConnection(URL url, int connectTimeoutMs, int readTimeoutMs) throws Exception {
+        InetAddress pinned = resolveAndVerifyPublicUrl(url);
+        if (pinned == null) {
+            throw new SecurityException("URL lokal/privat tidak diizinkan.");
         }
-        return true;
+        String originalHost = url.getHost();
+        int port = url.getPort();
+        String hostHeader = port != -1 ? (originalHost + ":" + port) : originalHost;
+        String ipLiteral = pinned.getHostAddress();
+        int scopeIdx = ipLiteral.indexOf('%');
+        if (scopeIdx > 0) ipLiteral = ipLiteral.substring(0, scopeIdx);
+        if (ipLiteral.contains(":")) ipLiteral = "[" + ipLiteral + "]";
+        URL pinnedUrl = new URL(url.getProtocol(), ipLiteral, port, url.getFile());
+        HttpURLConnection conn = (HttpURLConnection) pinnedUrl.openConnection(java.net.Proxy.NO_PROXY);
+        conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(connectTimeoutMs);
+        conn.setReadTimeout(readTimeoutMs);
+        conn.setRequestProperty("Host", hostHeader);
+        if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+            javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
+            final javax.net.ssl.SSLSocketFactory delegate = javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
+            final String sniHost = originalHost;
+            https.setSSLSocketFactory(new javax.net.ssl.SSLSocketFactory() {
+                @Override
+                public String[] getDefaultCipherSuites() {
+                    return delegate.getDefaultCipherSuites();
+                }
+                @Override
+                public String[] getSupportedCipherSuites() {
+                    return delegate.getSupportedCipherSuites();
+                }
+                @Override
+                public Socket createSocket(Socket s, String host, int p, boolean autoClose) throws java.io.IOException {
+                    return delegate.createSocket(s, sniHost, p, autoClose);
+                }
+                @Override
+                public Socket createSocket(String host, int p) throws java.io.IOException {
+                    Socket raw = new Socket();
+                    raw.connect(new InetSocketAddress(pinned, p), connectTimeoutMs);
+                    return delegate.createSocket(raw, sniHost, p, true);
+                }
+                @Override
+                public Socket createSocket(String host, int p, InetAddress localHost, int localPort) throws java.io.IOException {
+                    Socket raw = new Socket();
+                    raw.bind(new InetSocketAddress(localHost, localPort));
+                    raw.connect(new InetSocketAddress(pinned, p), connectTimeoutMs);
+                    return delegate.createSocket(raw, sniHost, p, true);
+                }
+                @Override
+                public Socket createSocket(InetAddress host, int p) throws java.io.IOException {
+                    Socket raw = new Socket();
+                    raw.connect(new InetSocketAddress(pinned, p), connectTimeoutMs);
+                    return delegate.createSocket(raw, sniHost, p, true);
+                }
+                @Override
+                public Socket createSocket(InetAddress address, int p, InetAddress localAddress, int localPort) throws java.io.IOException {
+                    Socket raw = new Socket();
+                    raw.bind(new InetSocketAddress(localAddress, localPort));
+                    raw.connect(new InetSocketAddress(pinned, p), connectTimeoutMs);
+                    return delegate.createSocket(raw, sniHost, p, true);
+                }
+            });
+            https.setHostnameVerifier((hostname, session) ->
+                javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(sniHost, session)
+            );
+        }
+        return conn;
     }
 
     public String webSearch(String query) {
@@ -1459,8 +1591,11 @@ public class AISandboxTerminal {
     private String checkCodeFile(String relPath) {
         try {
             File f = resolveSafePath(relPath);
+            if (CodebaseIntelligence.isSensitivePath(f.getCanonicalPath()) || CodebaseIntelligence.isSensitivePath(relPath)) {
+                return "[BLOCKED] File sensitif tidak diizinkan untuk diperiksa.";
+            }
             if (!f.exists() || f.isDirectory()) return "ERROR: File tidak ditemukan: " + relPath;
-            String content = readFileText(f, 4 * 1024 * 1024);
+            String content = CodebaseIntelligence.redactSecrets(readFileText(f, 4 * 1024 * 1024));
             String[] lines = content.split("\r?\n", -1);
             String low = f.getName().toLowerCase(java.util.Locale.ROOT);
             List<String> issues = new java.util.ArrayList<>();
@@ -1512,7 +1647,7 @@ public class AISandboxTerminal {
                     sb.append("\n- ").append(warnings.get(i));
                 }
             }
-            return sb.toString().trim();
+            return CodebaseIntelligence.redactSecrets(sb.toString().trim());
         } catch (Exception e) {
             return "ERROR check_code: " + e.getMessage();
         }
@@ -1890,10 +2025,26 @@ public class AISandboxTerminal {
         }
     }
 
+    private boolean isLikelyTextFile(File f) {
+        if (f == null || !f.isFile() || f.length() > 2L * 1024L * 1024L) return false;
+        try (FileInputStream fis = new FileInputStream(f)) {
+            byte[] probe = new byte[512];
+            int n = fis.read(probe);
+            for (int i = 0; i < n; i++) {
+                if (probe[i] == 0) return false;
+            }
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
     private int zipRecursive(ZipOutputStream zos, File file, String entryName, String outCanon, String tmpCanon, java.util.Set<String> seenEntries, long[] totalBytes) throws Exception {
         if (seenEntries.size() >= MAX_ZIP_FILES || totalBytes[0] >= 50L * 1024L * 1024L) return 0;
         if (file == null || !file.exists()) return 0;
         String fCanon = file.getCanonicalPath();
+        if (!isInsideSandbox(file)) return 0;
+        if (CodebaseIntelligence.isSensitivePath(fCanon) || CodebaseIntelligence.isSensitivePath(entryName)) return 0;
         if (fCanon.equals(outCanon) || fCanon.equals(tmpCanon)) return 0;
         String fname = file.getName();
         if (file.isFile() && (fname.startsWith(".") || fname.endsWith(".bak") || fname.toLowerCase(java.util.Locale.ROOT).endsWith(".zip"))) {
@@ -1920,13 +2071,23 @@ public class AISandboxTerminal {
         while (cleanEntry.startsWith("/")) cleanEntry = cleanEntry.substring(1);
         if (cleanEntry.isEmpty() || !seenEntries.add(cleanEntry)) return 0;
         zos.putNextEntry(new ZipEntry(cleanEntry));
-        try (FileInputStream fis = new FileInputStream(file)) {
-            byte[] buf = new byte[4096];
-            int n;
-            while ((n = fis.read(buf)) != -1) {
-                if (totalBytes[0] + n > 50L * 1024L * 1024L) break;
-                totalBytes[0] += n;
-                zos.write(buf, 0, n);
+        if (isLikelyTextFile(file)) {
+            String raw = readFileText(file, 2 * 1024 * 1024);
+            byte[] redacted = CodebaseIntelligence.redactSecrets(raw).getBytes(StandardCharsets.UTF_8);
+            int toWrite = (int) Math.min(redacted.length, Math.max(0L, 50L * 1024L * 1024L - totalBytes[0]));
+            if (toWrite > 0) {
+                totalBytes[0] += toWrite;
+                zos.write(redacted, 0, toWrite);
+            }
+        } else {
+            try (FileInputStream fis = new FileInputStream(file)) {
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = fis.read(buf)) != -1) {
+                    if (totalBytes[0] + n > 50L * 1024L * 1024L) break;
+                    totalBytes[0] += n;
+                    zos.write(buf, 0, n);
+                }
             }
         }
         zos.closeEntry();
@@ -2118,12 +2279,12 @@ public class AISandboxTerminal {
             URL currentUrl = new URL(urlStr.trim());
             int code = 0;
             for (int hop = 0; hop < 4; hop++) {
-                if (!isPublicUrl(currentUrl)) return "[BLOCKED] URL lokal/privat tidak diizinkan.";
                 if (conn != null) conn.disconnect();
-                conn = (HttpURLConnection) currentUrl.openConnection();
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(12000);
+                try {
+                    conn = openPinnedConnection(currentUrl, 10000, 12000);
+                } catch (SecurityException se) {
+                    return "[BLOCKED] URL lokal/privat tidak diizinkan.";
+                }
                 conn.setRequestProperty("User-Agent", "TermonAI/1.0");
                 code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -2174,12 +2335,12 @@ public class AISandboxTerminal {
 
             int code = 0;
             for (int hop = 0; hop < 5; hop++) {
-                if (!isPublicUrl(currentUrl)) return "[BLOCKED] URL lokal/privat tidak diizinkan.";
                 if (conn != null) conn.disconnect();
-                conn = (HttpURLConnection) currentUrl.openConnection();
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(25000);
+                try {
+                    conn = openPinnedConnection(currentUrl, 10000, 25000);
+                } catch (SecurityException se) {
+                    return "[BLOCKED] URL lokal/privat tidak diizinkan.";
+                }
                 conn.setRequestProperty("User-Agent", "TermonAI/1.0");
                 code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -2421,6 +2582,9 @@ public class AISandboxTerminal {
         try {
             File f = new File(getSandboxDir(), unquote(relPath));
             if (!isInsideSandbox(f) || !f.isFile()) return "File tidak ditemukan di sandbox.";
+            if (CodebaseIntelligence.isSensitivePath(f.getCanonicalPath()) || CodebaseIntelligence.isSensitivePath(relPath)) {
+                return "[BLOCKED] File sensitif tidak diizinkan untuk di-hash.";
+            }
             java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             try (java.io.FileInputStream fis = new java.io.FileInputStream(f)) {
                 byte[] buf = new byte[8192];
@@ -2429,7 +2593,7 @@ public class AISandboxTerminal {
             }
             StringBuilder hex = new StringBuilder();
             for (byte b : md.digest()) hex.append(String.format(java.util.Locale.US, "%02x", b));
-            return "File: " + relPath + "\nUkuran: " + f.length() + " byte\nSHA-256: " + hex.toString();
+            return CodebaseIntelligence.redactSecrets("File: " + relPath + "\nUkuran: " + f.length() + " byte\nSHA-256: " + hex.toString());
         } catch (Exception e) {
             return "Gagal hash: " + e.getMessage();
         }
@@ -2471,15 +2635,14 @@ public class AISandboxTerminal {
         if (!u.startsWith("http://") && !u.startsWith("https://")) u = "https://" + u;
         try {
             java.net.URL url = new java.net.URL(u);
-            if (!isPublicUrl(url)) {
+            java.net.HttpURLConnection conn;
+            try {
+                conn = openPinnedConnection(url, 7000, 7000);
+            } catch (SecurityException se) {
                 return "Ditolak: target alamat lokal/privat tidak diizinkan.";
             }
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
             try {
-                conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("HEAD");
-                conn.setConnectTimeout(7000);
-                conn.setReadTimeout(7000);
                 conn.setRequestProperty("User-Agent", "Termon/1.0");
                 int code = conn.getResponseCode();
                 StringBuilder sb = new StringBuilder("HTTP " + code + " (" + url.getHost() + ")\n");
@@ -3412,11 +3575,31 @@ public class AISandboxTerminal {
             out.append("\nURL: https://youtu.be/").append(videoId).append('\n');
 
             if (!captionUrl.isEmpty()) {
-                HttpURLConnection cConn = (HttpURLConnection) new URL(captionUrl).openConnection();
-                cConn.setConnectTimeout(10000);
-                cConn.setReadTimeout(12000);
-                String xml = readLimitedText(cConn.getInputStream(), 250000);
-                cConn.disconnect();
+                URL capCur = new URL(captionUrl);
+                HttpURLConnection cConn = null;
+                String xml = "";
+                try {
+                    int capCode = 0;
+                    for (int hop = 0; hop < 3; hop++) {
+                        if (cConn != null) cConn.disconnect();
+                        cConn = openPinnedConnection(capCur, 10000, 12000);
+                        capCode = cConn.getResponseCode();
+                        if (capCode == 301 || capCode == 302 || capCode == 303 || capCode == 307 || capCode == 308) {
+                            String loc = cConn.getHeaderField("Location");
+                            if (loc == null || loc.trim().isEmpty()) break;
+                            capCur = new URL(capCur, loc.trim());
+                            continue;
+                        }
+                        break;
+                    }
+                    if (cConn != null && capCode >= 200 && capCode < 300) {
+                        xml = readLimitedText(cConn.getInputStream(), 250000);
+                    }
+                } catch (SecurityException se) {
+                    return "[BLOCKED] URL caption lokal/privat tidak diizinkan.";
+                } finally {
+                    if (cConn != null) cConn.disconnect();
+                }
                 Matcher tm = Pattern.compile("<text[^>]*>(.*?)</text>", Pattern.DOTALL).matcher(xml);
                 StringBuilder trText = new StringBuilder();
                 while (tm.find() && trText.length() < 16000) {
@@ -3451,12 +3634,12 @@ public class AISandboxTerminal {
             URL cur = new URL(target);
             int code = 0;
             for (int hop = 0; hop < 4; hop++) {
-                if (!isPublicUrl(cur)) return "[BLOCKED] URL lokal/privat tidak diizinkan.";
                 if (conn != null) conn.disconnect();
-                conn = (HttpURLConnection) cur.openConnection();
-                conn.setInstanceFollowRedirects(false);
-                conn.setConnectTimeout(10000);
-                conn.setReadTimeout(14000);
+                try {
+                    conn = openPinnedConnection(cur, 10000, 14000);
+                } catch (SecurityException se) {
+                    return "[BLOCKED] URL lokal/privat tidak diizinkan.";
+                }
                 conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36");
                 code = conn.getResponseCode();
                 if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
@@ -3520,18 +3703,15 @@ public class AISandboxTerminal {
             if (!tmpFile.exists()) return "[BLOCKED] Gagal mengunduh skill: " + res;
             String body = readFileText(tmpFile, 128 * 1024);
             SkillSecurityScanner.ScanResult scan = SkillSecurityScanner.scan(slug, body);
-            if (scan.isBlocked()) {
+            if (scan.isBlocked() || scan.hasWarning()) {
                 tmpFile.delete();
-                return "[BLOCKED] Skill ditolak oleh pemindai keamanan: " + scan.toCompactSummary() + "\n" + scan.toDetailedReport();
+                return "[BLOCKED] Skill ditolak oleh pemindai keamanan (memerlukan tinjauan dan konfirmasi manual pengguna): " + scan.toCompactSummary() + "\n" + scan.toDetailedReport();
             }
             if (!tmpFile.renameTo(finalFile)) {
                 tmpFile.delete();
                 return "[BLOCKED] Gagal memindahkan skill terverifikasi.";
             }
             skillLibrary.reload();
-            if (scan.hasWarning()) {
-                return "Skill dipasang ke skills/" + slug + " - " + res + "\n[PERINGATAN KEAMANAN] " + scan.toCompactSummary() + "\n" + scan.toDetailedReport();
-            }
             return "Skill dipasang ke skills/" + slug + " - " + res;
         } catch (Throwable t) {
             tmpFile.delete();
@@ -3645,6 +3825,9 @@ public class AISandboxTerminal {
         if (rawArg == null || rawArg.trim().isEmpty()) return "Format: outline <nama_file>";
         try {
             File f = resolveSafePath(unquote(rawArg));
+            if (CodebaseIntelligence.isSensitivePath(f.getCanonicalPath()) || CodebaseIntelligence.isSensitivePath(rawArg)) {
+                return "[BLOCKED] File sensitif tidak diizinkan untuk dibaca.";
+            }
             if (!f.exists() || !f.isFile()) return "File tidak ditemukan di sesi ini: " + unquote(rawArg);
             Pattern symPat = Pattern.compile(
                 "^\\s*(?:export\\s+)?(?:async\\s+)?(?:function\\s+[A-Za-z0-9_$]+|class\\s+[A-Za-z0-9_$]+|(?:const|let|var)\\s+[A-Za-z0-9_$]+\\s*=\\s*(?:async\\s*)?(?:\\(|function)|(?:public|private|protected)\\s+(?:static\\s+)?[A-Za-z0-9_<>\\[\\]]+\\s+[A-Za-z0-9_$]+\\s*\\(|def\\s+[A-Za-z0-9_]+\\s*\\(|case\\s+['\"`][^'\"`]{1,40}['\"`]\\s*:)"
@@ -3666,7 +3849,7 @@ public class AISandboxTerminal {
             }
             String header = "=== OUTLINE " + f.getName() + " (" + totalLines + " baris, " + (f.length() / 1024) + " KB | " + found + " simbol) ===\n";
             if (found == 0) return header + "(Tidak ada simbol fungsi/kelas standar; gunakan grep <kata> " + f.getName() + ")";
-            return (header + sb.toString()).trim();
+            return CodebaseIntelligence.redactSecrets((header + sb.toString()).trim());
         } catch (Exception e) {
             return "[outline error] " + e.getMessage();
         }
@@ -3691,15 +3874,13 @@ public class AISandboxTerminal {
                     URL curUrl = new URL(providers[i]);
                     int code = -1;
                     for (int hop = 0; hop < 4; hop++) {
-                        if (!isPublicUrl(curUrl)) {
+                        if (conn != null) conn.disconnect();
+                        try {
+                            conn = openPinnedConnection(curUrl, 12000, 22000);
+                        } catch (SecurityException se) {
                             code = -1;
                             break;
                         }
-                        if (conn != null) conn.disconnect();
-                        conn = (HttpURLConnection) curUrl.openConnection();
-                        conn.setInstanceFollowRedirects(false);
-                        conn.setConnectTimeout(12000);
-                        conn.setReadTimeout(22000);
                         conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36");
                         code = conn.getResponseCode();
                         if (code >= 300 && code < 400) {

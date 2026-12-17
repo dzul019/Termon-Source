@@ -10,7 +10,6 @@ import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
-import android.os.Looper;
 import androidx.core.app.NotificationCompat;
 import com.ilmi.termon.Logger;
 import com.ilmi.termon.NativeBridge;
@@ -66,7 +65,10 @@ public class ThermalDaemonService extends Service {
                 }
             }
 
-            if (ThermalPredictor.overheating(temp)) {
+            if (temp > 0 && temp < 68
+                    && !"emergency".equals(lastAppliedState)
+                    && !"cool".equals(lastAppliedState)
+                    && ThermalPredictor.overheating(temp)) {
                 GovernorEngine.balanced();
             }
 

@@ -50,12 +50,13 @@
 
     <TextView
         android:id="@+id/btnDeleteSession"
-        android:layout_width="30dp"
-        android:layout_height="30dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:layout_marginStart="6dp"
         android:gravity="center"
         android:text="×"
         android:textColor="@color/text_tertiary"
         android:textSize="17sp"
+        android:contentDescription="Hapus obrolan"
         android:background="?attr/selectableItemBackgroundBorderless"/>
 </LinearLayout>

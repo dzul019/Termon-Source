@@ -57,7 +57,6 @@ public class MiniTermonLogoView extends View {
     }
 
     private void init(Context context) {
-        setLayerType(LAYER_TYPE_HARDWARE, null);
         int uiMode = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         lightSurface = (uiMode != Configuration.UI_MODE_NIGHT_YES);
         depthPaint.setColorFilter(new PorterDuffColorFilter(lightSurface ? 0xFF334155 : 0xFF141B24, PorterDuff.Mode.SRC_ATOP));

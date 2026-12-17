@@ -126,10 +126,12 @@ public final class NativeDeepTools {
     private static File resolveSafeFile(File sandboxDir, String rawPath) {
         if (sandboxDir == null || rawPath == null || rawPath.isEmpty()) return null;
         String clean = rawPath.replace("\"", "").replace("'", "").trim();
+        if (CodebaseIntelligence.isSensitivePath(clean)) return null;
         File candidate = clean.startsWith("/") ? new File(clean) : new File(sandboxDir, clean);
         try {
             String base = sandboxDir.getCanonicalPath();
             String target = candidate.getCanonicalPath();
+            if (CodebaseIntelligence.isSensitivePath(target)) return null;
             if (target.equals(base) || target.startsWith(base + File.separator)) {
                 return new File(target);
             }
@@ -140,8 +142,11 @@ public final class NativeDeepTools {
     private static String execApkInfo(Context ctx, File sandboxDir, String arg) {
         if (arg.isEmpty()) return "[ERROR] Gunakan: deep_apk_info <package_name_atau_file.apk>";
         File local = resolveSafeFile(sandboxDir, arg);
+        if (CodebaseIntelligence.isSensitivePath(arg)) {
+            return "[BLOCKED] File sensitif tidak diizinkan untuk dibaca.";
+        }
         if (local != null && local.isFile()) {
-            return inspectApkFile(local);
+            return CodebaseIntelligence.redactSecrets(inspectApkFile(local));
         }
         if (ctx != null && PKG_PATTERN.matcher(arg).matches()) {
             return inspectInstalledPackage(ctx, arg);
@@ -238,6 +243,7 @@ public final class NativeDeepTools {
 
     private static String execBinaryStrings(File sandboxDir, String arg) {
         String[] parts = arg.split("\\s+", 2);
+        if (CodebaseIntelligence.isSensitivePath(parts[0])) return "[BLOCKED] File sensitif tidak diizinkan untuk dibaca.";
         File f = resolveSafeFile(sandboxDir, parts[0]);
         if (f == null || !f.isFile()) return "[ERROR] File tidak ditemukan di sandbox: " + parts[0];
         String filter = parts.length > 1 ? parts[1].trim().toLowerCase(Locale.US) : "";
@@ -274,10 +280,11 @@ public final class NativeDeepTools {
         sb.append("[EVIDENCE:binary_strings] ").append(f.getName())
             .append(" (").append(hits.size()).append(" temuan, filter='").append(filter).append("'):\n");
         for (String h : hits) sb.append("  ").append(h).append("\n");
-        return sb.toString().trim();
+        return CodebaseIntelligence.redactSecrets(sb.toString().trim());
     }
 
     private static String execFileMagic(File sandboxDir, String path) {
+        if (CodebaseIntelligence.isSensitivePath(path)) return "[BLOCKED] File sensitif tidak diizinkan untuk dibaca.";
         File f = resolveSafeFile(sandboxDir, path);
         if (f == null || !f.isFile()) return "[ERROR] File tidak ditemukan di sandbox: " + path;
         byte[] head = new byte[16];
@@ -319,9 +326,9 @@ public final class NativeDeepTools {
             }
         }
         String magic = detectMagic(head, headLen);
-        return String.format(Locale.US,
+        return CodebaseIntelligence.redactSecrets(String.format(Locale.US,
             "[EVIDENCE:file_magic] %s\nSize: %d bytes | Format: %s | Entropy: %.2f/8.00\nSHA-256: %s",
-            f.getName(), f.length(), magic, entropy, sha256);
+            f.getName(), f.length(), magic, entropy, sha256));
     }
 
     private static String detectMagic(byte[] b, int len) {
@@ -337,6 +344,7 @@ public final class NativeDeepTools {
 
     private static String execHexDump(File sandboxDir, String arg) {
         String[] parts = arg.split("\\s+");
+        if (CodebaseIntelligence.isSensitivePath(parts[0])) return "[BLOCKED] File sensitif tidak diizinkan untuk dibaca.";
         File f = resolveSafeFile(sandboxDir, parts[0]);
         if (f == null || !f.isFile()) return "[ERROR] File tidak ditemukan di sandbox: " + parts[0];
         long offset = 0L;
@@ -370,10 +378,11 @@ public final class NativeDeepTools {
             }
             sb.append(" |").append(asc).append("|\n");
         }
-        return sb.toString().trim();
+        return CodebaseIntelligence.redactSecrets(sb.toString().trim());
     }
 
     private static String execSqliteSchema(File sandboxDir, String path) {
+        if (CodebaseIntelligence.isSensitivePath(path)) return "[BLOCKED] File sensitif tidak diizinkan untuk dibaca.";
         File f = resolveSafeFile(sandboxDir, path);
         if (f == null || !f.isFile()) return "[ERROR] Database tidak ditemukan di sandbox: " + path;
         SQLiteDatabase db = null;
@@ -390,7 +399,7 @@ public final class NativeDeepTools {
                         .append(sql != null ? sql.replace("\n", " ") : "").append("\n");
                 }
             }
-            return sb.toString().trim();
+            return CodebaseIntelligence.redactSecrets(sb.toString().trim());
         } catch (Throwable t) {
             return "[ERROR] Gagal membaca SQLite: " + t.getMessage();
         } finally {
@@ -615,7 +624,8 @@ public final class NativeDeepTools {
     }
 
     private static void collectAuditFiles(File dirOrFile, List<File> out, int limit) {
-        if (out.size() >= limit) return;
+        if (out.size() >= limit || dirOrFile == null) return;
+        if (CodebaseIntelligence.isSensitivePath(dirOrFile.getAbsolutePath())) return;
         if (dirOrFile.isFile()) {
             out.add(dirOrFile);
             return;

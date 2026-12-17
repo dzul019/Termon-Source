@@ -18,8 +18,8 @@
 
         <ImageButton
             android:id="@+id/btnBackSecNet"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_marginEnd="12dp"
             android:background="@drawable/badge_bg"
             android:foreground="?attr/selectableItemBackgroundBorderless"
@@ -42,11 +42,6 @@
                 android:textSize="20sp"
                 android:textStyle="bold"/>
 
-            <TextView
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:visibility="gone"
-                android:text=""/>
         </LinearLayout>
 
         <TextView
@@ -58,7 +53,7 @@
             android:paddingVertical="4dp"
             android:text="STANDAR"
             android:textColor="@color/text_secondary"
-            android:textSize="10.5sp"
+            android:textSize="11sp"
             android:textStyle="bold"
             android:letterSpacing="0.06"/>
     </LinearLayout>
@@ -75,7 +70,8 @@
         <TextView
             android:id="@+id/tabSecAll"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="44dp"
+            android:minHeight="48dp"
             android:layout_weight="1"
             android:gravity="center"
             android:background="@drawable/active_pill_bg"
@@ -87,7 +83,8 @@
         <TextView
             android:id="@+id/tabSecPrivacy"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="44dp"
+            android:minHeight="48dp"
             android:layout_weight="1"
             android:gravity="center"
             android:text="Privasi"
@@ -97,7 +94,8 @@
         <TextView
             android:id="@+id/tabSecNetwork"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="44dp"
+            android:minHeight="48dp"
             android:layout_weight="1"
             android:gravity="center"
             android:text="Jaringan"
@@ -107,7 +105,8 @@
         <TextView
             android:id="@+id/tabSecRoot"
             android:layout_width="0dp"
-            android:layout_height="38dp"
+            android:layout_height="44dp"
+            android:minHeight="48dp"
             android:layout_weight="1"
             android:gravity="center"
             android:text="Root"
@@ -224,7 +223,7 @@
                             android:paddingVertical="4dp"
                             android:text="SIAP"
                             android:textColor="@color/text_secondary"
-                            android:textSize="10.5sp"
+                            android:textSize="11sp"
                             android:textStyle="bold"/>
                     </LinearLayout>
 
@@ -688,6 +687,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
+                                    android:fontFeatureSettings="tnum"
                                     android:text="Latensi jaringan dan enkripsi DNS"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
@@ -873,6 +873,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
+                                    android:fontFeatureSettings="tnum"
                                     android:text="Blokir domain iklan di file hosts sistem"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
@@ -1183,7 +1184,7 @@
 
                         <View
                             android:layout_width="match_parent"
-                            android:layout_height="1dp"
+                            android:layout_height="0.5dp"
                             android:background="@color/stroke"
                             android:layout_marginHorizontal="14dp"/>
 

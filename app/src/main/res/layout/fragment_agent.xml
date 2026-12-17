@@ -25,8 +25,8 @@
 
             <ImageButton
                 android:id="@+id/btnOpenDrawer"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:padding="9dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_nav_menu"
@@ -44,7 +44,8 @@
                 <TextView
                     android:id="@+id/btnModelPicker"
                     android:layout_width="wrap_content"
-                    android:layout_height="44dp"
+            android:minWidth="48dp"
+                    android:layout_height="48dp"
                     android:gravity="center_vertical"
                     android:paddingStart="10dp"
                     android:paddingEnd="8dp"
@@ -90,8 +91,8 @@
 
             <ImageButton
                 android:id="@+id/btnTaskProgress"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:padding="8dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_task_progress"
@@ -102,8 +103,8 @@
 
             <ImageButton
                 android:id="@+id/btnNewChat"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:padding="9dp"
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_nav_new_chat"
@@ -334,7 +335,7 @@
                                         android:layout_height="17dp"
                                         android:src="@drawable/ic_lab_thermal"
                                         app:tint="@color/text"
-                                        android:contentDescription="Performa"/>
+                                        android:contentDescription="Kontrol HP"/>
 
                                     <TextView
                                         android:layout_width="match_parent"
@@ -342,7 +343,7 @@
                                         android:layout_marginTop="6dp"
                                         android:maxLines="1"
                                         android:ellipsize="end"
-                                        android:text="Suhu &amp; Performa"
+                                        android:text="Kontrol HP"
                                         android:textColor="@color/text"
                                         android:textSize="13sp"
                                         android:fontFamily="sans-serif-medium"/>
@@ -351,7 +352,7 @@
                                         android:layout_width="match_parent"
                                         android:layout_height="wrap_content"
                                         android:layout_marginTop="2dp"
-                                        android:text="Optimalisasi thermal perangkat"
+                                        android:text="Buka app, kirim chat &amp; cek HP"
                                         android:textColor="@color/text_secondary"
                                         android:textSize="11sp"
                                         android:maxLines="2"
@@ -372,8 +373,8 @@
 
                     <TextView
                         android:id="@+id/btnScrollBottom"
-                        android:layout_width="44dp"
-                        android:layout_height="44dp"
+                        android:layout_width="48dp"
+                        android:layout_height="48dp"
                         android:layout_gravity="bottom|end"
                         android:layout_marginEnd="14dp"
                         android:layout_marginBottom="10dp"
@@ -423,7 +424,8 @@
                     <TextView
                         android:id="@+id/btnVnCancel"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+            android:minWidth="44dp"
+                        android:layout_height="44dp"
                         android:gravity="center"
                         android:paddingHorizontal="10dp"
                         android:text="Batal"
@@ -437,7 +439,8 @@
                     <TextView
                         android:id="@+id/btnVnSend"
                         android:layout_width="wrap_content"
-                        android:layout_height="40dp"
+            android:minWidth="44dp"
+                        android:layout_height="44dp"
                         android:layout_marginStart="6dp"
                         android:gravity="center"
                         android:paddingHorizontal="12dp"
@@ -476,7 +479,7 @@
                             android:layout_weight="1"
                             android:text="MODE SKILL (@)"
                             android:textColor="@color/text_tertiary"
-                            android:textSize="10sp"
+                            android:textSize="11sp"
                             android:letterSpacing="0.06"
                             android:fontFamily="sans-serif-medium"/>
 
@@ -513,81 +516,84 @@
                 <LinearLayout
                     android:id="@+id/modeSwitchBar"
                     android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:layout_height="32dp"
                     android:layout_gravity="center_horizontal"
                     android:layout_marginBottom="6dp"
-                    android:background="@drawable/input_field_bg"
+                    android:background="@drawable/bg_termon_seg_container"
+                    android:gravity="center_vertical"
                     android:orientation="horizontal"
-                    android:padding="3dp">
+                    android:padding="2dp">
 
                     <TextView
                         android:id="@+id/btnModeObrolan"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
-                        android:background="@drawable/active_pill_bg"
+                        android:layout_height="28dp"
+                        android:background="@android:color/transparent"
                         android:clickable="true"
                         android:focusable="true"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
-                        android:paddingHorizontal="16dp"
+                        android:paddingHorizontal="12dp"
                         android:text="Obrolan"
-                        android:textColor="@color/bg"
-                        android:textSize="12sp"/>
+                        android:textColor="@color/text"
+                        android:textSize="11.5sp"/>
 
                     <TextView
                         android:id="@+id/btnModeTugas"
                         android:layout_width="wrap_content"
-                        android:layout_height="36dp"
+                        android:layout_height="28dp"
                         android:background="@android:color/transparent"
                         android:clickable="true"
                         android:focusable="true"
                         android:fontFamily="sans-serif-medium"
                         android:gravity="center"
-                        android:paddingHorizontal="16dp"
+                        android:paddingHorizontal="12dp"
                         android:text="Tugas"
                         android:textColor="@color/text_secondary"
-                        android:textSize="12sp"/>
-                </LinearLayout>
+                        android:textSize="11.5sp"/>
 
-                <LinearLayout
-                    android:id="@+id/taskDepthBar"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="center_horizontal"
-                    android:layout_marginTop="6dp"
-                    android:background="@drawable/badge_bg"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:padding="3dp"
-                    android:visibility="gone">
-
-                    <TextView
-                        android:id="@+id/btnDepthClean"
+                    <LinearLayout
+                        android:id="@+id/taskDepthBar"
                         android:layout_width="wrap_content"
                         android:layout_height="28dp"
-                        android:background="@drawable/active_pill_bg"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:paddingHorizontal="12dp"
-                        android:text="Standar"
-                        android:textColor="@color/on_accent"
-                        android:textSize="11sp"
-                        android:textStyle="bold"/>
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal"
+                        android:visibility="gone">
 
-                    <TextView
-                        android:id="@+id/btnDepthDeep"
-                        android:layout_width="wrap_content"
-                        android:layout_height="28dp"
-                        android:background="@android:color/transparent"
-                        android:clickable="true"
-                        android:focusable="true"
-                        android:gravity="center"
-                        android:paddingHorizontal="12dp"
-                        android:text="Deep"
-                        android:textColor="@color/text_secondary"
-                        android:textSize="11sp"
-                        android:textStyle="bold"/>
+                        <View
+                            android:layout_width="1dp"
+                            android:layout_height="14dp"
+                            android:layout_marginHorizontal="4dp"
+                            android:background="@color/stroke"/>
+
+                        <TextView
+                            android:id="@+id/btnDepthClean"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:background="@android:color/transparent"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:fontFamily="sans-serif-medium"
+                            android:gravity="center"
+                            android:paddingHorizontal="10dp"
+                            android:text="Standar"
+                            android:textColor="@color/text"
+                            android:textSize="11sp"/>
+
+                        <TextView
+                            android:id="@+id/btnDepthDeep"
+                            android:layout_width="wrap_content"
+                            android:layout_height="28dp"
+                            android:background="@android:color/transparent"
+                            android:clickable="true"
+                            android:focusable="true"
+                            android:fontFamily="sans-serif-medium"
+                            android:gravity="center"
+                            android:paddingHorizontal="10dp"
+                            android:text="Deep"
+                            android:textColor="@color/text_secondary"
+                            android:textSize="11sp"/>
+                    </LinearLayout>
                 </LinearLayout>
 
                 <LinearLayout
@@ -691,8 +697,8 @@
 
                         <ImageButton
                             android:id="@+id/btnRemoveAttachment"
-                            android:layout_width="44dp"
-                            android:layout_height="44dp"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
                             android:layout_marginStart="6dp"
                             android:padding="12dp"
                             android:scaleType="fitCenter"
@@ -742,8 +748,8 @@
 
                                 <ImageButton
                                     android:id="@+id/btnAttach"
-                                    android:layout_width="44dp"
-                                    android:layout_height="44dp"
+                                    android:layout_width="48dp"
+                                    android:layout_height="48dp"
                                     android:background="?attr/selectableItemBackgroundBorderless"
                                     android:src="@drawable/ic_attach"
                                     android:contentDescription="Lampirkan file"
@@ -751,8 +757,8 @@
 
                                 <TextView
                                     android:id="@+id/btnSkillTrigger"
-                                    android:layout_width="44dp"
-                                    android:layout_height="44dp"
+                                    android:layout_width="48dp"
+                                    android:layout_height="48dp"
                                     android:layout_marginStart="1dp"
                                     android:gravity="center"
                                     android:text="@"
@@ -765,8 +771,8 @@
 
                                 <ImageButton
                                     android:id="@+id/btnAiTools"
-                                    android:layout_width="44dp"
-                                    android:layout_height="44dp"
+                                    android:layout_width="48dp"
+                                    android:layout_height="48dp"
                                     android:layout_marginStart="1dp"
                                     android:padding="11dp"
                                     android:scaleType="fitCenter"
@@ -776,8 +782,8 @@
 
                                 <ImageButton
                                     android:id="@+id/btnEnhancePrompt"
-                                    android:layout_width="44dp"
-                                    android:layout_height="44dp"
+                                    android:layout_width="48dp"
+                                    android:layout_height="48dp"
                                     android:layout_marginStart="1dp"
                                     android:padding="11dp"
                                     android:scaleType="fitCenter"
@@ -806,8 +812,8 @@
 
                         <ImageButton
                             android:id="@+id/btnMic"
-                            android:layout_width="44dp"
-                            android:layout_height="44dp"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
                             android:layout_marginEnd="6dp"
                             android:background="?attr/selectableItemBackgroundBorderless"
                             android:src="@drawable/ic_mic"
@@ -816,8 +822,8 @@
 
                         <ImageButton
                             android:id="@+id/btnSend"
-                            android:layout_width="44dp"
-                            android:layout_height="44dp"
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
                             android:background="@drawable/send_btn_bg"
                             android:src="@drawable/ic_send"
                             android:contentDescription="Kirim pesan"
@@ -859,7 +865,8 @@
                             android:id="@+id/btnBackFromSense"
                             style="@style/Thermald.Button.Outlined"
                             android:layout_width="wrap_content"
-                            android:layout_height="44dp"
+            android:minWidth="48dp"
+                            android:layout_height="48dp"
                             android:layout_marginEnd="6dp"
                             android:text="Kembali"
                             android:textSize="12sp"/>
@@ -868,7 +875,8 @@
                             android:id="@+id/btnScanAllSense"
                             style="@style/Thermald.Button.Filled"
                             android:layout_width="wrap_content"
-                            android:layout_height="44dp"
+            android:minWidth="48dp"
+                            android:layout_height="48dp"
                             android:text="Pindai Semua"
                             android:textSize="12sp"/>
                     </LinearLayout>
@@ -877,7 +885,8 @@
                         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="8dp">
                                 <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="KONTEKS PERANGKAT" android:textColor="@color/text_secondary" android:textSize="11sp" android:textStyle="bold"/>
-                                <com.google.android.material.button.MaterialButton android:id="@+id/btnRefreshContext" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Segarkan" android:textSize="11sp"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnRefreshContext" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content"
+            android:minWidth="48dp" android:layout_height="48dp" android:text="Segarkan" android:textSize="11sp"/>
                             </LinearLayout>
                             <TextView android:id="@+id/txtContext" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="Ketuk Pindai Semua atau Segarkan" android:textColor="@color/text" android:textSize="12sp"/>
                         </LinearLayout>
@@ -887,7 +896,8 @@
                         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="8dp">
                                 <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="STATUS JARINGAN" android:textColor="@color/text_secondary" android:textSize="11sp" android:textStyle="bold"/>
-                                <com.google.android.material.button.MaterialButton android:id="@+id/btnRefreshNetwork" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Segarkan" android:textSize="11sp"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnRefreshNetwork" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content"
+            android:minWidth="48dp" android:layout_height="48dp" android:text="Segarkan" android:textSize="11sp"/>
                             </LinearLayout>
                             <TextView android:id="@+id/txtNetwork" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="Ketuk Pindai Semua atau Segarkan" android:textColor="@color/text" android:textSize="12sp"/>
                         </LinearLayout>
@@ -897,7 +907,8 @@
                         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="8dp">
                                 <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="AUDIO ROUTING" android:textColor="@color/text_secondary" android:textSize="11sp" android:textStyle="bold"/>
-                                <com.google.android.material.button.MaterialButton android:id="@+id/btnRefreshAudio" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Segarkan" android:textSize="11sp"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnRefreshAudio" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content"
+            android:minWidth="48dp" android:layout_height="48dp" android:text="Segarkan" android:textSize="11sp"/>
                             </LinearLayout>
                             <TextView android:id="@+id/txtAudio" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="Ketuk Pindai Semua atau Segarkan" android:textColor="@color/text" android:textSize="12sp"/>
                         </LinearLayout>
@@ -907,8 +918,10 @@
                         <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical">
                             <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical" android:layout_marginBottom="8dp">
                                 <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:text="HARDWARE SENSORS" android:textColor="@color/text_secondary" android:textSize="11sp" android:textStyle="bold"/>
-                                <com.google.android.material.button.MaterialButton android:id="@+id/btnStartSensors" style="@style/Thermald.Button.Filled" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Start" android:textSize="11sp" android:layout_marginEnd="6dp"/>
-                                <com.google.android.material.button.MaterialButton android:id="@+id/btnStopSensors" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content" android:layout_height="44dp" android:text="Stop" android:textSize="11sp"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnStartSensors" style="@style/Thermald.Button.Filled" android:layout_width="wrap_content"
+            android:minWidth="48dp" android:layout_height="48dp" android:text="Start" android:textSize="11sp" android:layout_marginEnd="6dp"/>
+                                <com.google.android.material.button.MaterialButton android:id="@+id/btnStopSensors" style="@style/Thermald.Button.Outlined" android:layout_width="wrap_content"
+            android:minWidth="48dp" android:layout_height="48dp" android:text="Stop" android:textSize="11sp"/>
                             </LinearLayout>
                             <TextView android:id="@+id/txtSensors" android:layout_width="match_parent" android:layout_height="wrap_content" android:fontFamily="monospace" android:text="Sensors idle" android:textColor="@color/text" android:textSize="12sp"/>
                         </LinearLayout>
@@ -968,8 +981,8 @@
 
                 <ImageButton
                     android:id="@+id/btnCloseSidebar"
-                    android:layout_width="44dp"
-                    android:layout_height="44dp"
+                    android:layout_width="48dp"
+                    android:layout_height="48dp"
                     android:padding="9dp"
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_close_small"
@@ -993,7 +1006,7 @@
                     <TextView
                         android:id="@+id/btnSidebarNewChat"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="48dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="6dp"
                         android:gravity="center"
@@ -1006,7 +1019,8 @@
                     <TextView
                         android:id="@+id/btnSidebarIncognito"
                         android:layout_width="wrap_content"
-                        android:layout_height="44dp"
+            android:minWidth="48dp"
+                        android:layout_height="48dp"
                         android:paddingHorizontal="11dp"
                         android:gravity="center"
                         android:text="Incognito"
@@ -1043,7 +1057,7 @@
                 <TextView
                     android:id="@+id/chipSidebarA11y"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="44dp"
                     android:layout_weight="1"
                     android:layout_marginEnd="6dp"
                     android:background="@drawable/badge_bg"
@@ -1061,7 +1075,7 @@
                 <TextView
                     android:id="@+id/chipSidebarNotif"
                     android:layout_width="0dp"
-                    android:layout_height="40dp"
+                    android:layout_height="44dp"
                     android:layout_weight="1"
                     android:background="@drawable/badge_bg"
                     android:clickable="true"
@@ -1104,11 +1118,11 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="RIWAYAT"
+                    android:text="Riwayat"
                     android:textColor="@color/text_tertiary"
-                    android:textSize="10sp"
+                    android:textSize="11sp"
                     android:fontFamily="sans-serif-medium"
-                    android:letterSpacing="0.08"/>
+                    android:letterSpacing="0"/>
 
                 <TextView
                     android:id="@+id/tvSidebarTokenUsage"
@@ -1116,8 +1130,9 @@
                     android:layout_height="wrap_content"
                     android:text="0 tok"
                     android:textColor="@color/text_tertiary"
-                    android:textSize="10sp"
-                    android:fontFamily="sans-serif-medium"/>
+                    android:textSize="11sp"
+                    android:fontFamily="sans-serif-medium"
+                    android:fontFeatureSettings="tnum"/>
             </LinearLayout>
 
             <FrameLayout
@@ -1201,9 +1216,10 @@
                     </LinearLayout>
 
                     <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
                         android:src="@drawable/ic_chevron_right"
+                        app:tint="@color/text_tertiary"
                         android:contentDescription="Buka"/>
                 </LinearLayout>
 
@@ -1255,9 +1271,10 @@
                     </LinearLayout>
 
                     <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
                         android:src="@drawable/ic_chevron_right"
+                        app:tint="@color/text_tertiary"
                         android:contentDescription="Buka"/>
                 </LinearLayout>
 
@@ -1293,9 +1310,10 @@
                         android:fontFamily="sans-serif-medium"/>
 
                     <ImageView
-                        android:layout_width="18dp"
-                        android:layout_height="18dp"
+                        android:layout_width="16dp"
+                        android:layout_height="16dp"
                         android:src="@drawable/ic_chevron_right"
+                        app:tint="@color/text_tertiary"
                         android:contentDescription="Buka"/>
                 </LinearLayout>
 
@@ -1308,7 +1326,7 @@
                     <TextView
                         android:id="@+id/btnSidebarExport"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="48dp"
                         android:layout_weight="1"
                         android:layout_marginEnd="6dp"
                         android:gravity="center"
@@ -1317,12 +1335,13 @@
                         android:textSize="12sp"
                         android:fontFamily="sans-serif-medium"
                         android:background="@drawable/badge_bg"
-                        android:maxLines="1"/>
+                        android:maxLines="1"
+                        android:ellipsize="end"/>
 
                     <TextView
                         android:id="@+id/btnSidebarClearAll"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="48dp"
                         android:layout_weight="1"
                         android:gravity="center"
                         android:text="Hapus Semua"
@@ -1330,7 +1349,8 @@
                         android:textSize="12sp"
                         android:fontFamily="sans-serif-medium"
                         android:background="@drawable/badge_bg"
-                        android:maxLines="1"/>
+                        android:maxLines="1"
+                        android:ellipsize="end"/>
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>

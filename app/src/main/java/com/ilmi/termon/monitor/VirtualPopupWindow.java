@@ -1,5 +1,7 @@
 package com.ilmi.termon.monitor;
 
+import android.animation.ArgbEvaluator;
+import android.animation.ValueAnimator;
 import android.annotation.SuppressLint;
 import android.content.ComponentName;
 import android.content.Context;
@@ -18,6 +20,7 @@ import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
+import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
 import android.os.Looper;
@@ -32,7 +35,9 @@ import android.view.Surface;
 import android.view.TextureView;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.view.WindowManager;
+import android.view.animation.PathInterpolator;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -49,6 +54,10 @@ import java.util.concurrent.Executors;
 import rikka.shizuku.Shizuku;
 
 public class VirtualPopupWindow {
+    private static final Object POPUP_LOCK = new Object();
+    private static final Handler STATIC_MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final PathInterpolator ENTER_SPRING = new PathInterpolator(0.22f, 1.0f, 0.36f, 1.0f);
+    private static final PathInterpolator EXIT_EASE = new PathInterpolator(0.4f, 0.0f, 1.0f, 1.0f);
     private static volatile VirtualPopupWindow activePopup;
 
     private final Context ctx;
@@ -83,34 +92,60 @@ public class VirtualPopupWindow {
         if (ctx == null || wm == null || pkg == null || pkg.isEmpty()) return false;
         dismiss();
         boolean canPriv = RootHandler.isRooted() || ShizukuBridge.isReady();
+        final Context appCtx = ctx.getApplicationContext();
         if (!canPriv) {
-            Toast.makeText(ctx, "Aktifkan Shizuku atau Root untuk membuka aplikasi pop-up", Toast.LENGTH_SHORT).show();
+            STATIC_MAIN_HANDLER.post(() -> Toast.makeText(appCtx, "Aktifkan Shizuku atau Root untuk membuka aplikasi pop-up", Toast.LENGTH_SHORT).show());
             return AntiFpsDropEngine.launchFullscreenApp(ctx, pkg);
         }
-        final Context appCtx = ctx.getApplicationContext();
         new Thread(() -> AntiFpsDropEngine.onActiveAppOpened(appCtx, pkg)).start();
         if (android.os.Build.VERSION.SDK_INT >= 34) {
             final Rect targetBounds = bounds != null ? bounds : AntiFpsDropEngine.computeFreeformBounds(appCtx);
             new Thread(() -> {
                 boolean ok = AntiFpsDropEngine.launchFreeformApp(appCtx, pkg, targetBounds);
                 if (!ok) {
-                    new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                    STATIC_MAIN_HANDLER.post(() -> {
                         VirtualPopupWindow popup = new VirtualPopupWindow(appCtx, wm, pkg, label);
-                        activePopup = popup;
+                        VirtualPopupWindow prev;
+                        synchronized (POPUP_LOCK) {
+                            prev = activePopup;
+                            activePopup = popup;
+                        }
+                        if (prev != null && prev != popup) prev.closeInternal();
                         popup.show(overlayType);
                     });
                 }
             }).start();
             return true;
         }
-        VirtualPopupWindow popup = new VirtualPopupWindow(ctx, wm, pkg, label);
-        activePopup = popup;
-        return popup.show(overlayType);
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            VirtualPopupWindow popup = new VirtualPopupWindow(ctx, wm, pkg, label);
+            VirtualPopupWindow prev;
+            synchronized (POPUP_LOCK) {
+                prev = activePopup;
+                activePopup = popup;
+            }
+            if (prev != null && prev != popup) prev.closeInternal();
+            return popup.show(overlayType);
+        }
+        STATIC_MAIN_HANDLER.post(() -> {
+            VirtualPopupWindow popup = new VirtualPopupWindow(appCtx, wm, pkg, label);
+            VirtualPopupWindow prev;
+            synchronized (POPUP_LOCK) {
+                prev = activePopup;
+                activePopup = popup;
+            }
+            if (prev != null && prev != popup) prev.closeInternal();
+            popup.show(overlayType);
+        });
+        return true;
     }
 
     public static void dismiss() {
-        VirtualPopupWindow cur = activePopup;
-        activePopup = null;
+        VirtualPopupWindow cur;
+        synchronized (POPUP_LOCK) {
+            cur = activePopup;
+            activePopup = null;
+        }
         if (cur != null) cur.closeInternal();
     }
 
@@ -141,7 +176,24 @@ public class VirtualPopupWindow {
     }
 
     private int chromeHeightPx() {
-        return dp(49);
+        return dp(40) + dp(1) + dp(22) + dp(2);
+    }
+
+    private int getTopSafeInset() {
+        int top = 0;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && wm != null) {
+                WindowInsets wi = wm.getCurrentWindowMetrics().getWindowInsets();
+                top = Math.max(0, wi.getInsetsIgnoringVisibility(WindowInsets.Type.displayCutout() | WindowInsets.Type.statusBars()).top);
+            }
+        } catch (Throwable ignored) {}
+        if (top <= 0) {
+            try {
+                int resId = ctx.getResources().getIdentifier("status_bar_height", "dimen", "android");
+                if (resId > 0) top = ctx.getResources().getDimensionPixelSize(resId);
+            } catch (Throwable ignored) {}
+        }
+        return top;
     }
 
     private void computeDefaultWindowSize() {
@@ -190,38 +242,114 @@ public class VirtualPopupWindow {
         return gd;
     }
 
-    private TextView makeHeaderBtn(String txt, int textColor) {
-        TextView b = new TextView(ctx);
-        b.setText(txt);
-        b.setTextColor(textColor);
-        b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
-        b.setTypeface(null, Typeface.BOLD);
-        b.setGravity(Gravity.CENTER);
-        b.setBackground(box(0xFF1C2028, 0x2CFFFFFF, 8f));
+    @SuppressLint("ClickableViewAccessibility")
+    private static final int ICON_BACK = 0;
+    private static final int ICON_EXPAND = 1;
+    private static final int ICON_CLOSE = 2;
+
+    private static final class HeaderIconButton extends View {
+        private final int iconType;
+        private final Paint bgPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Paint iconPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final float strokePx;
+
+        HeaderIconButton(Context ctx, int iconType, int bgColor, int iconColor, float strokePx) {
+            super(ctx);
+            this.iconType = iconType;
+            this.strokePx = strokePx;
+            bgPaint.setStyle(Paint.Style.FILL);
+            bgPaint.setColor(bgColor);
+            iconPaint.setStyle(Paint.Style.STROKE);
+            iconPaint.setColor(iconColor);
+            iconPaint.setStrokeWidth(strokePx);
+            iconPaint.setStrokeCap(Paint.Cap.ROUND);
+            iconPaint.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            float w = getWidth();
+            float h = getHeight();
+            if (w <= 0f || h <= 0f) return;
+            float cx = w * 0.5f;
+            float cy = h * 0.5f;
+            float r = Math.min(w, h) * 0.5f;
+            canvas.drawCircle(cx, cy, r, bgPaint);
+            float u = r * 0.36f;
+            if (iconType == ICON_BACK) {
+                float ox = u * 0.16f;
+                canvas.drawLine(cx + u * 0.55f - ox, cy - u, cx - u * 0.45f - ox, cy, iconPaint);
+                canvas.drawLine(cx - u * 0.45f - ox, cy, cx + u * 0.55f - ox, cy + u, iconPaint);
+            } else if (iconType == ICON_EXPAND) {
+                float l = cx - u * 0.85f;
+                float t = cy - u * 0.85f;
+                float ri = cx + u * 0.85f;
+                float b = cy + u * 0.85f;
+                float head = u * 0.92f;
+                canvas.drawLine(l, b, ri, t, iconPaint);
+                canvas.drawLine(ri - head, t, ri, t, iconPaint);
+                canvas.drawLine(ri, t, ri, t + head, iconPaint);
+            } else {
+                float d = u * 0.82f;
+                canvas.drawLine(cx - d, cy - d, cx + d, cy + d, iconPaint);
+                canvas.drawLine(cx + d, cy - d, cx - d, cy + d, iconPaint);
+            }
+        }
+    }
+
+    private View makeHeaderBtn(int iconType, int bgColor, int iconColor) {
+        HeaderIconButton b = new HeaderIconButton(ctx, iconType, bgColor, iconColor, dp(1.65f));
+        b.setClickable(true);
+        b.setOnTouchListener((v, ev) -> {
+            int act = ev.getActionMasked();
+            if (act == MotionEvent.ACTION_DOWN) {
+                v.animate().scaleX(0.88f).scaleY(0.88f).alpha(0.72f).setDuration(80L).start();
+            } else if (act == MotionEvent.ACTION_UP || act == MotionEvent.ACTION_CANCEL) {
+                v.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(140L).setInterpolator(ENTER_SPRING).start();
+            }
+            return false;
+        });
         return b;
     }
 
     private static final class CornerGripView extends View {
+        private static final int COL_IDLE = 0xB8E6ECF4;
+        private static final int COL_ACTIVE = 0xFFFFFFFF;
+        private static final ArgbEvaluator ARGB_EVAL = new ArgbEvaluator();
         private final boolean rightSide;
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         private final RectF arcRect = new RectF();
+        private final float baseStrokePx;
         private boolean active = false;
+        private float activeFrac = 0f;
+        private ValueAnimator activeAnim;
 
         CornerGripView(Context ctx, boolean rightSide, float strokePx) {
             super(ctx);
             this.rightSide = rightSide;
+            this.baseStrokePx = strokePx;
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeCap(Paint.Cap.ROUND);
             paint.setStrokeWidth(strokePx);
-            paint.setColor(0xB8E6ECF4);
+            paint.setColor(COL_IDLE);
         }
 
         void setActive(boolean active) {
-            if (this.active != active) {
-                this.active = active;
-                paint.setColor(active ? 0xFFFFFFFF : 0xB8E6ECF4);
-                invalidate();
+            if (this.active == active) return;
+            this.active = active;
+            if (activeAnim != null) {
+                activeAnim.cancel();
             }
+            activeAnim = ValueAnimator.ofFloat(activeFrac, active ? 1f : 0f);
+            activeAnim.setDuration(140L);
+            activeAnim.setInterpolator(ENTER_SPRING);
+            activeAnim.addUpdateListener(a -> {
+                activeFrac = (float) a.getAnimatedValue();
+                paint.setColor((int) ARGB_EVAL.evaluate(activeFrac, COL_IDLE, COL_ACTIVE));
+                paint.setStrokeWidth(baseStrokePx * (1f + 0.35f * activeFrac));
+                invalidate();
+            });
+            activeAnim.start();
         }
 
         @Override
@@ -245,8 +373,7 @@ public class VirtualPopupWindow {
     private View.OnTouchListener makeResizeTouchListener(final CornerGripView grip, final boolean rightSide) {
         return new View.OnTouchListener() {
             private float startRawX, startRawY;
-            private int startW, startH, startX, startY, sw, sh, chromeH, minContentW, maxContentW;
-            private long lastUpdateMs = 0L;
+            private int startW, startH, startX, startY, sw, sh, chromeH, minContentW, maxContentW, minTopY;
 
             @Override
             public boolean onTouch(View v, MotionEvent e) {
@@ -259,35 +386,33 @@ public class VirtualPopupWindow {
                         sw = liveDm.widthPixels;
                         sh = liveDm.heightPixels;
                         chromeH = chromeHeightPx();
+                        minTopY = Math.max(dp(12), getTopSafeInset() + dp(4));
                         minContentW = dp(170);
-                        maxContentW = Math.max(minContentW, Math.min(sw - dp(16), Math.round((sh - dp(48) - chromeH) * windowAspect)));
+                        maxContentW = Math.max(minContentW, Math.min(sw - dp(16), Math.round((sh - minTopY - dp(16) - chromeH) * windowAspect)));
                         startRawX = e.getRawX();
                         startRawY = e.getRawY();
                         startW = winW;
                         startH = winH;
                         startX = wmParams.x;
                         startY = wmParams.y;
-                        lastUpdateMs = 0L;
                         return true;
                     case MotionEvent.ACTION_MOVE: {
-                        long now = SystemClock.uptimeMillis();
-                        if (now - lastUpdateMs < 16L) return true;
                         float dx = e.getRawX() - startRawX;
                         float dy = e.getRawY() - startRawY;
                         float effDx = rightSide ? dx : -dx;
                         float deltaW = Math.abs(effDx) >= Math.abs(dy * windowAspect) ? effDx : (dy * windowAspect);
                         int newW = Math.max(minContentW, Math.min(maxContentW, startW + Math.round(deltaW)));
                         int newH = Math.round(newW / windowAspect) + chromeH;
-                        if (newH > sh - dp(40)) {
-                            newH = sh - dp(40);
+                        if (newH > sh - minTopY - dp(8)) {
+                            newH = sh - minTopY - dp(8);
                             newW = Math.max(minContentW, Math.round((newH - chromeH) * windowAspect));
                         }
-                        if (Math.abs(newW - winW) < 4 && Math.abs(newH - winH) < 4) return true;
+                        if (newW == winW && newH == winH) return true;
                         int newX = rightSide ? startX : (startX + (startW - newW));
                         newX = Math.max(dp(4), Math.min(sw - newW - dp(4), newX));
-                        int newY = Math.max(dp(20), Math.min(sh - dp(56), startY));
+                        int newY = Math.max(minTopY, Math.min(sh - dp(56), startY));
                         if (newY + newH > sh - dp(8)) {
-                            newY = Math.max(dp(20), sh - newH - dp(8));
+                            newY = Math.max(minTopY, sh - newH - dp(8));
                         }
                         winW = newW;
                         winH = newH;
@@ -295,8 +420,7 @@ public class VirtualPopupWindow {
                         wmParams.height = winH;
                         wmParams.x = newX;
                         wmParams.y = newY;
-                        lastUpdateMs = now;
-                        try { wm.updateViewLayout(rootCard, wmParams); } catch (Throwable ignored) {}
+                        try { if (rootCard != null && rootCard.isAttachedToWindow()) wm.updateViewLayout(rootCard, wmParams); } catch (Throwable ignored) {}
                         return true;
                     }
                     case MotionEvent.ACTION_UP:
@@ -325,12 +449,12 @@ public class VirtualPopupWindow {
         LinearLayout header = new LinearLayout(ctx);
         header.setOrientation(LinearLayout.HORIZONTAL);
         header.setGravity(Gravity.CENTER_VERTICAL);
-        header.setPadding(dp(7), dp(4), dp(7), dp(4));
-        header.setBackgroundColor(0xFF13161B);
-        header.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(34)));
+        header.setPadding(dp(8), 0, dp(8), 0);
+        header.setBackgroundColor(0xFF111318);
+        header.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
 
-        TextView btnBack = makeHeaderBtn("‹", 0xFFE6ECF4);
-        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(28), dp(24));
+        View btnBack = makeHeaderBtn(ICON_BACK, 0x16FFFFFF, 0xFFE2E8F0);
+        LinearLayout.LayoutParams backLp = new LinearLayout.LayoutParams(dp(26), dp(26));
         backLp.rightMargin = dp(7);
         btnBack.setLayoutParams(backLp);
         btnBack.setOnClickListener(v -> {
@@ -352,15 +476,15 @@ public class VirtualPopupWindow {
         TextView titleTv = new TextView(ctx);
         titleTv.setText(label);
         titleTv.setTextColor(0xFFF4F6F9);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         titleTv.setTypeface(null, Typeface.BOLD);
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
         titleTv.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         header.addView(titleTv);
 
-        TextView btnOpenApp = makeHeaderBtn("↗", 0xFFE6ECF4);
-        LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(dp(28), dp(24));
+        View btnOpenApp = makeHeaderBtn(ICON_EXPAND, 0x16FFFFFF, 0xFFE2E8F0);
+        LinearLayout.LayoutParams openLp = new LinearLayout.LayoutParams(dp(26), dp(26));
         openLp.leftMargin = dp(6);
         openLp.rightMargin = dp(6);
         btnOpenApp.setLayoutParams(openLp);
@@ -372,8 +496,8 @@ public class VirtualPopupWindow {
         });
         header.addView(btnOpenApp);
 
-        TextView btnClose = makeHeaderBtn("×", 0xFFE6ECF4);
-        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(28), dp(24));
+        View btnClose = makeHeaderBtn(ICON_CLOSE, 0x26EF4444, 0xFFFCA5A5);
+        LinearLayout.LayoutParams closeLp = new LinearLayout.LayoutParams(dp(26), dp(26));
         btnClose.setLayoutParams(closeLp);
         btnClose.setOnClickListener(v -> {
             HapticFeedback.tap(v);
@@ -384,8 +508,8 @@ public class VirtualPopupWindow {
         rootCard.addView(header);
 
         View topDiv = new View(ctx);
-        topDiv.setBackgroundColor(0xFF252A34);
-        topDiv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(1)));
+        topDiv.setBackgroundColor(0x18FFFFFF);
+        topDiv.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 1));
         rootCard.addView(topDiv);
 
         FrameLayout contentWrap = new FrameLayout(ctx);
@@ -413,22 +537,22 @@ public class VirtualPopupWindow {
 
         FrameLayout resizeFooter = new FrameLayout(ctx);
         resizeFooter.setBackgroundColor(0xFF13161B);
-        resizeFooter.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(14)));
+        resizeFooter.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(22)));
 
-        CornerGripView leftGrip = new CornerGripView(ctx, false, dp(1.8f));
-        FrameLayout.LayoutParams lgLp = new FrameLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
+        CornerGripView leftGrip = new CornerGripView(ctx, false, dp(2f));
+        FrameLayout.LayoutParams lgLp = new FrameLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.START);
         leftGrip.setLayoutParams(lgLp);
         leftGrip.setOnTouchListener(makeResizeTouchListener(leftGrip, false));
         resizeFooter.addView(leftGrip);
 
         View centerBar = new View(ctx);
         centerBar.setBackground(box(0x38E6ECF4, 0, 2f));
-        FrameLayout.LayoutParams cbLp = new FrameLayout.LayoutParams(dp(28), dp(2), Gravity.CENTER);
+        FrameLayout.LayoutParams cbLp = new FrameLayout.LayoutParams(dp(30), dp(2.5f), Gravity.CENTER);
         centerBar.setLayoutParams(cbLp);
         resizeFooter.addView(centerBar);
 
-        CornerGripView rightGrip = new CornerGripView(ctx, true, dp(1.8f));
-        FrameLayout.LayoutParams rgLp = new FrameLayout.LayoutParams(dp(36), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
+        CornerGripView rightGrip = new CornerGripView(ctx, true, dp(2f));
+        FrameLayout.LayoutParams rgLp = new FrameLayout.LayoutParams(dp(48), ViewGroup.LayoutParams.MATCH_PARENT, Gravity.END);
         rightGrip.setLayoutParams(rgLp);
         rightGrip.setOnTouchListener(makeResizeTouchListener(rightGrip, true));
         resizeFooter.addView(rightGrip);
@@ -436,6 +560,7 @@ public class VirtualPopupWindow {
         rootCard.addView(resizeFooter);
 
         DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+        int topSafe = Math.max(dp(16), getTopSafeInset() + dp(6));
         wmParams = new WindowManager.LayoutParams(
             winW,
             winH,
@@ -444,13 +569,17 @@ public class VirtualPopupWindow {
                 | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         );
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            wmParams.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        }
         wmParams.gravity = Gravity.TOP | Gravity.START;
         wmParams.x = Math.max(dp(8), (dm.widthPixels - winW) / 2);
-        wmParams.y = Math.max(dp(36), (dm.heightPixels - winH) / 2);
+        wmParams.y = Math.max(topSafe, (dm.heightPixels - winH) / 2);
 
         header.setOnTouchListener(new View.OnTouchListener() {
-            private int ix, iy, sw, sh;
+            private int ix, iy, sw, sh, minTopY;
             private float tx, ty;
+            private boolean dragging;
             @Override
             public boolean onTouch(View v, MotionEvent e) {
                 switch (e.getActionMasked()) {
@@ -458,15 +587,27 @@ public class VirtualPopupWindow {
                         DisplayMetrics liveDm = ctx.getResources().getDisplayMetrics();
                         sw = liveDm.widthPixels;
                         sh = liveDm.heightPixels;
+                        minTopY = Math.max(dp(12), getTopSafeInset() + dp(4));
                         ix = wmParams.x;
                         iy = wmParams.y;
                         tx = e.getRawX();
                         ty = e.getRawY();
+                        dragging = false;
                         return true;
                     case MotionEvent.ACTION_MOVE:
-                        wmParams.x = Math.max(0, Math.min(sw - winW, ix + Math.round(e.getRawX() - tx)));
-                        wmParams.y = Math.max(dp(20), Math.min(sh - dp(44), iy + Math.round(e.getRawY() - ty)));
-                        try { if (rootCard != null) wm.updateViewLayout(rootCard, wmParams); } catch (Throwable ignored) {}
+                        float dx = e.getRawX() - tx;
+                        float dy = e.getRawY() - ty;
+                        if (!dragging && (Math.abs(dx) > dp(6) || Math.abs(dy) > dp(6))) {
+                            dragging = true;
+                        }
+                        if (!dragging) return true;
+                        wmParams.x = Math.max(0, Math.min(sw - winW, ix + Math.round(dx)));
+                        wmParams.y = Math.max(minTopY, Math.min(sh - dp(44), iy + Math.round(dy)));
+                        try { if (rootCard != null && rootCard.isAttachedToWindow()) wm.updateViewLayout(rootCard, wmParams); } catch (Throwable ignored) {}
+                        return true;
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        dragging = false;
                         return true;
                 }
                 return false;
@@ -526,13 +667,32 @@ public class VirtualPopupWindow {
             @Override public void onSurfaceTextureUpdated(SurfaceTexture st) {}
         });
 
-        try {
-            wm.addView(rootCard, wmParams);
-            return true;
-        } catch (Throwable ignored) {
-            closeInternal();
-            return false;
+        rootCard.setAlpha(0f);
+        rootCard.setScaleX(0.92f);
+        rootCard.setScaleY(0.92f);
+
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            try {
+                wm.addView(rootCard, wmParams);
+                rootCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).setInterpolator(ENTER_SPRING).start();
+                return true;
+            } catch (Throwable ignored) {
+                closeInternal();
+                return false;
+            }
         }
+        final LinearLayout cardToAdd = rootCard;
+        final WindowManager.LayoutParams lpToAdd = wmParams;
+        mainHandler.post(() -> {
+            if (closed || cardToAdd == null || lpToAdd == null) return;
+            try {
+                wm.addView(cardToAdd, lpToAdd);
+                cardToAdd.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).setInterpolator(ENTER_SPRING).start();
+            } catch (Throwable ignored) {
+                closeInternal();
+            }
+        });
+        return true;
     }
 
     private void applyTextureTransform(int viewW, int viewH) {
@@ -669,8 +829,13 @@ public class VirtualPopupWindow {
     }
 
     private void closeInternal() {
-        if (closed) return;
-        closed = true;
+        synchronized (POPUP_LOCK) {
+            if (closed) return;
+            closed = true;
+            if (activePopup == this) {
+                activePopup = null;
+            }
+        }
         final int closingDisplayId = displayId;
         displayId = -1;
         final IPopupUserService svc = remoteService;
@@ -683,12 +848,42 @@ public class VirtualPopupWindow {
         boundRemote = false;
         final Shizuku.UserServiceArgs args = userServiceArgs;
         textureView = null;
-        try {
-            if (rootCard != null) {
-                wm.removeView(rootCard);
-                rootCard = null;
+        final LinearLayout cardToRemove = rootCard;
+        rootCard = null;
+        if (cardToRemove != null) {
+            Runnable removeTask = () -> {
+                try {
+                    if (cardToRemove.isAttachedToWindow()) {
+                        cardToRemove.animate().cancel();
+                        cardToRemove.animate()
+                            .alpha(0f)
+                            .scaleX(0.92f)
+                            .scaleY(0.92f)
+                            .setDuration(140L)
+                            .setInterpolator(EXIT_EASE)
+                            .withEndAction(() -> {
+                                try {
+                                    if (cardToRemove.isAttachedToWindow()) {
+                                        wm.removeView(cardToRemove);
+                                    }
+                                } catch (Throwable ignored) {}
+                            })
+                            .start();
+                    }
+                } catch (Throwable ignored) {
+                    try {
+                        if (cardToRemove.isAttachedToWindow()) {
+                            wm.removeView(cardToRemove);
+                        }
+                    } catch (Throwable ignored2) {}
+                }
+            };
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                removeTask.run();
+            } else {
+                mainHandler.post(removeTask);
             }
-        } catch (Throwable ignored) {}
+        }
         try { ioExec.shutdownNow(); } catch (Throwable ignored) {}
         Thread cleanup = new Thread(() -> {
             if (svc != null) {

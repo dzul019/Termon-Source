@@ -18,7 +18,7 @@
 
         <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="40dp"
+            android:layout_width="48dp"
             android:layout_height="48dp"
             android:layout_marginEnd="12dp"
             android:background="@drawable/badge_bg"
@@ -32,7 +32,6 @@
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
-            android:layout_marginStart="12dp"
             android:orientation="vertical">
 
             <TextView
@@ -61,7 +60,7 @@
             android:paddingVertical="4dp"
             android:visibility="gone"
             android:textColor="@color/text_secondary"
-            android:textSize="10sp"
+            android:textSize="11sp"
             android:fontFamily="sans-serif-medium"
             android:letterSpacing="0.06"/>
     </LinearLayout>
@@ -483,7 +482,7 @@
                         <EditText
                             android:id="@+id/modelSearchInput"
                             android:layout_width="0dp"
-                            android:layout_height="46dp"
+                            android:layout_height="48dp"
                             android:layout_weight="1"
                             android:background="@drawable/input_field_bg"
                             android:hint="Cari model..."
@@ -499,7 +498,8 @@
                         <TextView
                             android:id="@+id/btnFilterFree"
                             android:layout_width="wrap_content"
-                            android:layout_height="46dp"
+            android:minWidth="48dp"
+                            android:layout_height="48dp"
                             android:gravity="center"
                             android:layout_marginStart="6dp"
                             android:paddingHorizontal="10dp"
@@ -536,7 +536,8 @@
                         android:layout_marginBottom="8dp"
                         android:text="Menampilkan model..."
                         android:textColor="@color/text_tertiary"
-                        android:textSize="12sp"/>
+                        android:textSize="12sp"
+                        android:fontFeatureSettings="tnum"/>
 
                     <TextView
                         android:id="@+id/tvModelEmpty"
@@ -786,7 +787,7 @@
                     <EditText
                         android:id="@+id/screenApiKeyInput"
                         android:layout_width="match_parent"
-                        android:layout_height="46dp"
+                        android:layout_height="48dp"
                         android:background="@drawable/input_field_bg"
                         android:hint="sk-... atau kunci API pendamping"
                         android:textColor="@color/text"
@@ -810,7 +811,7 @@
                     <EditText
                         android:id="@+id/screenBaseUrlInput"
                         android:layout_width="match_parent"
-                        android:layout_height="46dp"
+                        android:layout_height="48dp"
                         android:background="@drawable/input_field_bg"
                         android:hint="https://api.example.com/v1"
                         android:textColor="@color/text"
@@ -840,7 +841,7 @@
                         <EditText
                             android:id="@+id/screenModelInput"
                             android:layout_width="0dp"
-                            android:layout_height="46dp"
+                            android:layout_height="48dp"
                             android:layout_weight="1"
                             android:background="@drawable/input_field_bg"
                             android:hint="contoh: gemini-2.5-flash"
@@ -860,7 +861,8 @@
                             app:iconGravity="textStart"
                             style="@style/Thermald.Button.Outlined"
                             android:layout_width="wrap_content"
-                            android:layout_height="46dp"
+            android:minWidth="48dp"
+                            android:layout_height="48dp"
                             android:layout_marginStart="8dp"
                             android:paddingHorizontal="12dp"
                             android:text="Ambil"
@@ -909,7 +911,7 @@
                             app:iconGravity="textStart"
                             style="@style/Thermald.Button.Outlined"
                             android:layout_width="0dp"
-                            android:layout_height="46dp"
+                            android:layout_height="48dp"
                             android:layout_weight="1"
                             android:layout_marginEnd="6dp"
                             android:paddingHorizontal="8dp"
@@ -926,7 +928,7 @@
                             app:iconGravity="textStart"
                             style="@style/Thermald.Button.Outlined"
                             android:layout_width="0dp"
-                            android:layout_height="46dp"
+                            android:layout_height="48dp"
                             android:layout_weight="1"
                             android:layout_marginStart="6dp"
                             android:paddingHorizontal="8dp"
@@ -967,7 +969,7 @@
                         android:orientation="horizontal"
                         android:baselineAligned="false"
                         android:gravity="center_vertical"
-                        android:visibility="gone">
+                        android:layout_marginBottom="12dp">
 
                         <LinearLayout
                             android:layout_width="0dp"
@@ -1040,7 +1042,7 @@
                     <EditText
                         android:id="@+id/githubTokenInput"
                         android:layout_width="match_parent"
-                        android:layout_height="46dp"
+                        android:layout_height="48dp"
                         android:background="@drawable/input_field_bg"
                         android:hint="ghp_... (untuk tarik &amp; dorong repo)"
                         android:textColor="@color/text"
@@ -1081,7 +1083,7 @@
                             app:iconGravity="textStart"
                             style="@style/Thermald.Button.Outlined"
                             android:layout_width="0dp"
-                            android:layout_height="46dp"
+                            android:layout_height="48dp"
                             android:layout_weight="1"
                             android:layout_marginEnd="6dp"
                             android:paddingHorizontal="8dp"
@@ -1098,7 +1100,7 @@
                             app:iconGravity="textStart"
                             style="@style/Thermald.Button.Outlined"
                             android:layout_width="0dp"
-                            android:layout_height="46dp"
+                            android:layout_height="48dp"
                             android:layout_weight="1"
                             android:layout_marginStart="6dp"
                             android:paddingHorizontal="8dp"

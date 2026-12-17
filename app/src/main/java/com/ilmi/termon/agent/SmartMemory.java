@@ -15,6 +15,7 @@ public class SmartMemory {
     private static final String KEY_USER_NAME = "user_name";
 
     public static void init(Context ctx) {
+        if (ctx == null) return;
         prefs = ctx.getSharedPreferences("smart_memory", Context.MODE_PRIVATE);
         cleanupExpired();
     }
@@ -79,6 +80,7 @@ public class SmartMemory {
     }
 
     public static String extractImportantPoint(String text) {
+        if (text == null) return "";
         text = text.toLowerCase(Locale.ROOT);
 
         if(text.contains("nama") || text.contains("anggil") || text.contains("panggil")) {
@@ -132,6 +134,7 @@ public class SmartMemory {
     }
 
     private static List<String> getShortTermList() {
+        if (prefs == null) return new ArrayList<>();
         String data = prefs.getString(KEY_SHORT_TERM, "");
         List<String> list = new ArrayList<>();
         if(!data.isEmpty()) {
@@ -143,6 +146,7 @@ public class SmartMemory {
     }
 
     private static void saveShortTermList(List<String> list) {
+        if (prefs == null || list == null) return;
         StringBuilder sb = new StringBuilder();
         for(String s : list) {
             sb.append(s).append("\n");

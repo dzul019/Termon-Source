@@ -1,10 +1,15 @@
 package com.ilmi.termon;
 
+import java.io.BufferedReader;
 import java.io.Closeable;
 import java.io.DataOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 
 public class RootShell {
+    private static final Object LOCK = new Object();
     private static Process process;
     private static DataOutputStream os;
     private static volatile boolean rootAvailable = false;
@@ -40,45 +45,94 @@ public class RootShell {
         t.start();
     }
 
-    public static synchronized void init() {
-        if (!BuildConfig.ENABLE_ROOT) return;
-        if (rootAvailable && process != null && process.isAlive()) return;
+    private static boolean verifyUidZero() {
+        Process check = null;
         try {
-            closeProcessLocked();
-            process = Runtime.getRuntime().exec("su");
-            os = new DataOutputStream(process.getOutputStream());
-            drainStream(process.getInputStream());
-            drainStream(process.getErrorStream());
-            os.write("id\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            os.flush();
-            try { Thread.sleep(80L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); }
-            if (process.isAlive()) {
-                rootAvailable = true;
-            } else {
-                rootAvailable = false;
-                closeProcessLocked();
+            check = new ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start();
+            try { check.getOutputStream().close(); } catch (Throwable ignored) {}
+            StringBuilder sb = new StringBuilder();
+            try (BufferedReader br = new BufferedReader(new InputStreamReader(check.getInputStream(), StandardCharsets.UTF_8))) {
+                String line;
+                int lines = 0;
+                while ((line = br.readLine()) != null && lines < 8) {
+                    sb.append(line).append('\n');
+                    lines++;
+                }
             }
-        } catch (Exception e) {
-            rootAvailable = false;
-            closeProcessLocked();
+            boolean exited = check.waitFor(4L, TimeUnit.SECONDS);
+            return exited && check.exitValue() == 0 && sb.toString().contains("uid=0");
+        } catch (Throwable ignored) {
+            return false;
+        } finally {
+            if (check != null) {
+                try { check.destroyForcibly(); } catch (Throwable ignored) {}
+            }
         }
     }
 
-    public static synchronized void cmd(String command) {
-        if (!rootAvailable) {
-            init();
-            if (!rootAvailable) return;
+    public static void init() {
+        if (!BuildConfig.ENABLE_ROOT) return;
+        synchronized (LOCK) {
+            if (rootAvailable && process != null && process.isAlive()) return;
         }
-        try {
-            if (process == null || !process.isAlive()) {
-                init();
+        if (!verifyUidZero()) {
+            synchronized (LOCK) {
+                rootAvailable = false;
+                closeProcessLocked();
             }
-            if (os == null || command == null || command.trim().isEmpty()) return;
-            os.write((command + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            os.flush();
+            return;
+        }
+        Process newProc = null;
+        DataOutputStream newOs = null;
+        try {
+            newProc = Runtime.getRuntime().exec("su");
+            newOs = new DataOutputStream(newProc.getOutputStream());
+            drainStream(newProc.getInputStream());
+            drainStream(newProc.getErrorStream());
+            if (!newProc.isAlive()) {
+                closeQuietly(newOs);
+                try { newProc.destroy(); } catch (Throwable ignored) {}
+                synchronized (LOCK) {
+                    rootAvailable = false;
+                }
+                return;
+            }
+            synchronized (LOCK) {
+                closeProcessLocked();
+                process = newProc;
+                os = newOs;
+                rootAvailable = true;
+            }
         } catch (Exception e) {
-            rootAvailable = false;
-            closeProcessLocked();
+            closeQuietly(newOs);
+            if (newProc != null) {
+                try { newProc.destroy(); } catch (Throwable ignored) {}
+            }
+            synchronized (LOCK) {
+                rootAvailable = false;
+                closeProcessLocked();
+            }
+        }
+    }
+
+    public static void cmd(String command) {
+        if (command == null || command.trim().isEmpty()) return;
+        boolean needInit;
+        synchronized (LOCK) {
+            needInit = !rootAvailable || process == null || !process.isAlive() || os == null;
+        }
+        if (needInit) {
+            init();
+        }
+        synchronized (LOCK) {
+            if (!rootAvailable || os == null || process == null || !process.isAlive()) return;
+            try {
+                os.write((command + "\n").getBytes(StandardCharsets.UTF_8));
+                os.flush();
+            } catch (Exception e) {
+                rootAvailable = false;
+                closeProcessLocked();
+            }
         }
     }
 

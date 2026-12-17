@@ -1,10 +1,10 @@
 package com.ilmi.termon.ui.adapter;
 
+import android.annotation.SuppressLint;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
-import android.annotation.SuppressLint;
 import androidx.recyclerview.widget.RecyclerView;
 import com.ilmi.termon.R;
 import java.util.ArrayList;
@@ -23,13 +23,18 @@ public class LogAdapter extends RecyclerView.Adapter<LogAdapter.Holder> {
     @Override
     public void onBindViewHolder(Holder holder, int position) {
         String log = logs.get(position);
+        if (log == null) {
+            holder.timestamp.setText("");
+            holder.logText.setText("");
+            return;
+        }
         int spaceIndex = log.indexOf(' ');
         if (spaceIndex > 0 && log.length() > spaceIndex + 1) {
             holder.timestamp.setText(log.substring(0, spaceIndex));
             holder.logText.setText(log.substring(spaceIndex + 1));
         } else {
-            holder.logText.setText(log);
             holder.timestamp.setText("");
+            holder.logText.setText(log);
         }
     }
 
@@ -40,11 +45,14 @@ public class LogAdapter extends RecyclerView.Adapter<LogAdapter.Holder> {
 
     public void setLogs(List<String> newLogs) {
         logs.clear();
-        logs.addAll(newLogs);
+        if (newLogs != null) {
+            logs.addAll(newLogs);
+        }
         notifyDataSetChanged();
     }
 
     public void addLog(String log) {
+        if (log == null) return;
         logs.add(log);
         notifyItemInserted(logs.size() - 1);
     }

@@ -8,7 +8,6 @@ import android.security.keystore.KeyProperties;
 import android.util.Base64;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
-import java.security.MessageDigest;
 import java.security.SecureRandom;
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -18,15 +17,21 @@ import javax.crypto.spec.SecretKeySpec;
 
 public class SecurePrefs {
     private final SharedPreferences prefs;
+    private final SharedPreferences keyPrefs;
     private static final String KEY_PREFIX = "enc_";
     private static final String KS_PREFIX = "ks1:";
     private static final String GCM_PREFIX = "gcm1:";
     private static final String KS_ALIAS = "termon_vault_aes256_v1";
+    private static final String FALLBACK_KEY_PREFS = "termon_vault_key_store";
+    private static final String FALLBACK_KEY_ENTRY = "app_aes256_key_v2";
     private static final int GCM_IV_LEN = 12;
     private static final int GCM_TAG_BITS = 128;
+    private static final Object KS_LOCK = new Object();
 
     public SecurePrefs(Context context, String name) {
-        prefs = context.getApplicationContext().getSharedPreferences(name, Context.MODE_PRIVATE);
+        Context app = context.getApplicationContext();
+        prefs = app.getSharedPreferences(name, Context.MODE_PRIVATE);
+        keyPrefs = app.getSharedPreferences(FALLBACK_KEY_PREFS, Context.MODE_PRIVATE);
     }
 
     public void putString(String key, String value) {
@@ -38,24 +43,28 @@ public class SecurePrefs {
         if (encrypted == null) {
             encrypted = encryptFallbackGcm(value);
         }
-        prefs.edit().putString(KEY_PREFIX + key, encrypted).apply();
+        if (encrypted != null && !encrypted.isEmpty()) {
+            prefs.edit().putString(KEY_PREFIX + key, encrypted).apply();
+        }
     }
 
     public String getString(String key, String defaultValue) {
         String encrypted = prefs.getString(KEY_PREFIX + key, null);
         if (encrypted == null) return defaultValue;
         if (encrypted.startsWith(KS_PREFIX)) {
-            return decryptKeystore(encrypted.substring(KS_PREFIX.length()), defaultValue);
+            String plain = decryptKeystore(encrypted.substring(KS_PREFIX.length()));
+            return plain != null ? plain : defaultValue;
         }
         if (encrypted.startsWith(GCM_PREFIX)) {
-            String plain = decryptFallbackGcm(encrypted.substring(GCM_PREFIX.length()), defaultValue);
-            if (plain != null && !plain.equals(defaultValue)) {
-                String upgraded = encryptKeystore(plain);
-                if (upgraded != null) prefs.edit().putString(KEY_PREFIX + key, upgraded).apply();
+            String plain = decryptFallbackGcm(encrypted.substring(GCM_PREFIX.length()));
+            if (plain == null) return defaultValue;
+            String upgraded = encryptKeystore(plain);
+            if (upgraded != null && !upgraded.isEmpty()) {
+                prefs.edit().putString(KEY_PREFIX + key, upgraded).apply();
             }
             return plain;
         }
-        return decryptLegacyXor(encrypted);
+        return defaultValue;
     }
 
     public void putBoolean(String key, boolean value) {
@@ -77,8 +86,6 @@ public class SecurePrefs {
     public void clear() {
         prefs.edit().clear().apply();
     }
-
-    private static final Object KS_LOCK = new Object();
 
     private SecretKey getOrCreateKeystoreKey() {
         synchronized (KS_LOCK) {
@@ -110,6 +117,23 @@ public class SecurePrefs {
         }
     }
 
+    private byte[] getOrCreateAppRandomKey() {
+        synchronized (KS_LOCK) {
+            String b64 = keyPrefs.getString(FALLBACK_KEY_ENTRY, null);
+            if (b64 != null && !b64.isEmpty()) {
+                try {
+                    byte[] existing = Base64.decode(b64, Base64.NO_WRAP);
+                    if (existing.length == 32) return existing;
+                } catch (Throwable ignored) {}
+            }
+            byte[] key = new byte[32];
+            new SecureRandom().nextBytes(key);
+            String encoded = Base64.encodeToString(key, Base64.NO_WRAP);
+            keyPrefs.edit().putString(FALLBACK_KEY_ENTRY, encoded).commit();
+            return key;
+        }
+    }
+
     private String encryptKeystore(String plain) {
         try {
             SecretKey key = getOrCreateKeystoreKey();
@@ -128,14 +152,14 @@ public class SecurePrefs {
         }
     }
 
-    private String decryptKeystore(String payload, String fallback) {
+    private String decryptKeystore(String payload) {
         try {
             SecretKey key = getOrCreateKeystoreKey();
-            if (key == null) return fallback;
+            if (key == null) return null;
             byte[] combined = Base64.decode(payload, Base64.NO_WRAP);
-            if (combined.length < 14) return fallback;
+            if (combined.length < 14) return null;
             int ivLen = combined[0] & 0xFF;
-            if (ivLen < 8 || combined.length <= 1 + ivLen) return fallback;
+            if (ivLen < 8 || combined.length <= 1 + ivLen) return null;
             byte[] iv = new byte[ivLen];
             byte[] ct = new byte[combined.length - 1 - ivLen];
             System.arraycopy(combined, 1, iv, 0, ivLen);
@@ -144,60 +168,45 @@ public class SecurePrefs {
             cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(GCM_TAG_BITS, iv));
             return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
         } catch (Throwable ignored) {
-            return fallback;
+            return null;
         }
     }
 
     private String encryptFallbackGcm(String plain) {
         try {
+            byte[] keyBytes = getOrCreateAppRandomKey();
+            if (keyBytes == null || keyBytes.length != 32) return null;
             byte[] iv = new byte[GCM_IV_LEN];
             new SecureRandom().nextBytes(iv);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            SecretKeySpec keySpec = new SecretKeySpec(getFallbackKey(), "AES");
+            SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
             cipher.init(Cipher.ENCRYPT_MODE, keySpec, new GCMParameterSpec(GCM_TAG_BITS, iv));
             byte[] ct = cipher.doFinal(plain.getBytes(StandardCharsets.UTF_8));
             byte[] combined = new byte[iv.length + ct.length];
             System.arraycopy(iv, 0, combined, 0, iv.length);
             System.arraycopy(ct, 0, combined, iv.length, ct.length);
             return GCM_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
-        } catch (Exception e) {
-            return "";
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 
-    private String decryptFallbackGcm(String payload, String fallback) {
+    private String decryptFallbackGcm(String payload) {
         try {
+            byte[] keyBytes = getOrCreateAppRandomKey();
+            if (keyBytes == null || keyBytes.length != 32) return null;
             byte[] combined = Base64.decode(payload, Base64.NO_WRAP);
-            if (combined.length <= GCM_IV_LEN) return fallback;
+            if (combined.length <= GCM_IV_LEN) return null;
             byte[] iv = new byte[GCM_IV_LEN];
             byte[] ct = new byte[combined.length - GCM_IV_LEN];
             System.arraycopy(combined, 0, iv, 0, GCM_IV_LEN);
             System.arraycopy(combined, GCM_IV_LEN, ct, 0, ct.length);
             Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-            SecretKeySpec keySpec = new SecretKeySpec(getFallbackKey(), "AES");
+            SecretKeySpec keySpec = new SecretKeySpec(keyBytes, "AES");
             cipher.init(Cipher.DECRYPT_MODE, keySpec, new GCMParameterSpec(GCM_TAG_BITS, iv));
             return new String(cipher.doFinal(ct), StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            return fallback;
-        }
-    }
-
-    private byte[] getFallbackKey() throws Exception {
-        String seed = "TermonVault2026|" + Build.FINGERPRINT + "|" + Build.BOARD + "|" + Build.HARDWARE;
-        return MessageDigest.getInstance("SHA-256").digest(seed.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private String decryptLegacyXor(String encrypted) {
-        try {
-            byte[] data = Base64.decode(encrypted, Base64.NO_WRAP);
-            byte[] key = getFallbackKey();
-            byte[] out = new byte[data.length];
-            for (int i = 0; i < data.length; i++) {
-                out[i] = (byte) (data[i] ^ key[i % key.length]);
-            }
-            return new String(out, StandardCharsets.UTF_8);
-        } catch (Exception e) {
-            return "";
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 }

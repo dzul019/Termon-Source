@@ -1,9 +1,12 @@
 package com.ilmi.termon.ui;
 
+import android.app.AppOpsManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.os.Bundle;
+import android.os.Process;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
@@ -13,6 +16,7 @@ import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 import com.ilmi.termon.R;
+import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.core.AppProfileManager;
 import com.ilmi.termon.ui.adapter.ProfileAdapter;
 import com.ilmi.termon.utils.HapticFeedback;
@@ -29,6 +33,7 @@ public class ProfilesActivity extends AppCompatActivity {
     private ProfileAdapter profileAdapter;
     private View skeletonProfiles;
     private TextView tvSubtitle;
+    private TextView tvNotice;
     private EditText etSearch;
     private final List<ProfileAdapter.ProfileItem> allItems = new ArrayList<>();
 
@@ -40,9 +45,9 @@ public class ProfilesActivity extends AppCompatActivity {
         View decorContent = findViewById(android.R.id.content);
         if (decorContent != null) {
             androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(decorContent, (v, insets) -> {
-                androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars());
+                androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() | androidx.core.view.WindowInsetsCompat.Type.ime());
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-                return androidx.core.view.WindowInsetsCompat.CONSUMED;
+                return insets;
             });
         }
 
@@ -54,6 +59,7 @@ public class ProfilesActivity extends AppCompatActivity {
 
         skeletonProfiles = findViewById(R.id.skeleton_profiles);
         tvSubtitle = findViewById(R.id.tvProfilesSubtitle);
+        tvNotice = findViewById(R.id.tvProfilesNotice);
         etSearch = findViewById(R.id.etSearchProfiles);
         profileList = findViewById(R.id.profileList);
         profileAdapter = new ProfileAdapter();
@@ -61,6 +67,7 @@ public class ProfilesActivity extends AppCompatActivity {
         profileList.setAdapter(profileAdapter);
 
         AppProfileManager.init(this);
+        updatePrerequisiteNotice();
         loadInstalledAppsAsync();
 
         if (etSearch != null) {
@@ -80,6 +87,41 @@ public class ProfilesActivity extends AppCompatActivity {
             }
             AppProfileManager.saveProfiles(this);
         });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        updatePrerequisiteNotice();
+    }
+
+    private boolean hasUsageAccess() {
+        try {
+            AppOpsManager ops = (AppOpsManager) getSystemService(Context.APP_OPS_SERVICE);
+            if (ops == null) return false;
+            int mode = ops.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), getPackageName());
+            return mode == AppOpsManager.MODE_ALLOWED;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private void updatePrerequisiteNotice() {
+        if (tvNotice == null) return;
+        boolean smartOn = ProfileState.isSmartModeEnabled(this);
+        boolean usageOk = hasUsageAccess();
+        if (!smartOn && !usageOk) {
+            tvNotice.setText("Mode Pintar dan Izin Akses Penggunaan nonaktif. Aktifkan keduanya agar profil Gaming otomatis berjalan.");
+            tvNotice.setVisibility(View.VISIBLE);
+        } else if (!smartOn) {
+            tvNotice.setText("Mode Pintar sedang nonaktif. Profil otomatis hanya aktif saat Mode Pintar dinyalakan di Pengaturan.");
+            tvNotice.setVisibility(View.VISIBLE);
+        } else if (!usageOk) {
+            tvNotice.setText("Izin Akses Penggunaan belum aktif. Profil otomatis membutuhkan izin ini untuk mendeteksi aplikasi aktif.");
+            tvNotice.setVisibility(View.VISIBLE);
+        } else {
+            tvNotice.setVisibility(View.GONE);
+        }
     }
 
     private void loadInstalledAppsAsync() {
@@ -113,6 +155,7 @@ public class ProfilesActivity extends AppCompatActivity {
             });
 
             runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
                 allItems.clear();
                 allItems.addAll(found);
                 applyFilter(etSearch != null ? etSearch.getText().toString() : "");

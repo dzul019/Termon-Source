@@ -6,51 +6,84 @@ import android.appwidget.AppWidgetProvider;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Looper;
 import android.widget.RemoteViews;
 import com.ilmi.termon.R;
 import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.core.ThermalMap;
 import com.ilmi.termon.ui.DashboardActivity;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class ThermaldWidget extends AppWidgetProvider {
+    private static final ExecutorService WIDGET_EXEC = Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "termon-widget-upd");
+        t.setDaemon(true);
+        return t;
+    });
 
     public static void requestUpdate(Context context) {
         if (context == null) return;
-        AppWidgetManager mgr = AppWidgetManager.getInstance(context);
-        ComponentName cn = new ComponentName(context, ThermaldWidget.class);
-        int[] ids = mgr.getAppWidgetIds(cn);
-        if (ids != null && ids.length > 0) {
-            for (int id : ids) {
-                updateWidget(context, mgr, id);
-            }
+        final Context app = context.getApplicationContext();
+        Runnable task = () -> {
+            try {
+                AppWidgetManager mgr = AppWidgetManager.getInstance(app);
+                ComponentName cn = new ComponentName(app, ThermaldWidget.class);
+                int[] ids = mgr.getAppWidgetIds(cn);
+                if (ids != null && ids.length > 0) {
+                    int temp = ThermalMap.cpuTemp();
+                    for (int id : ids) {
+                        updateWidget(app, mgr, id, temp);
+                    }
+                }
+            } catch (Throwable ignored) {}
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            WIDGET_EXEC.execute(task);
+        } else {
+            task.run();
         }
     }
 
     @Override
     public void onUpdate(Context context, AppWidgetManager appWidgetManager, int[] appWidgetIds) {
-        for (int widgetId : appWidgetIds) {
-            updateWidget(context, appWidgetManager, widgetId);
-        }
+        if (context == null || appWidgetManager == null || appWidgetIds == null || appWidgetIds.length == 0) return;
+        final PendingResult pending = goAsync();
+        final Context app = context.getApplicationContext();
+        final int[] idsCopy = appWidgetIds.clone();
+        WIDGET_EXEC.execute(() -> {
+            try {
+                int temp = ThermalMap.cpuTemp();
+                for (int widgetId : idsCopy) {
+                    updateWidget(app, appWidgetManager, widgetId, temp);
+                }
+            } catch (Throwable ignored) {
+            } finally {
+                try { pending.finish(); } catch (Throwable ignored) {}
+            }
+        });
     }
 
-    private static void updateWidget(Context context, AppWidgetManager appWidgetManager, int widgetId) {
+    private static void updateWidget(Context context, AppWidgetManager appWidgetManager, int widgetId, int temp) {
         RemoteViews views = new RemoteViews(context.getPackageName(), R.layout.widget_thermald);
 
-        int temp = ThermalMap.cpuTemp();
         int lim = ProfileState.getThermalAlertLimit(context);
-        views.setTextViewText(R.id.widget_temp, temp + "°C");
+        views.setTextViewText(R.id.widget_temp, temp > 0 ? (temp + "°C") : "--°C");
 
         String status;
         int statusColor;
-        if (temp < lim) {
+        if (temp <= 0) {
+            status = "Sensor terkunci";
+            statusColor = 0xFFA1A1AA;
+        } else if (temp < lim) {
             status = "Stabil";
-            statusColor = 0xFFE2E8F0;
+            statusColor = 0xFF4CC38A;
         } else if (temp < lim + 15) {
             status = "Hangat";
-            statusColor = 0xFFF97316;
+            statusColor = 0xFFF59E0B;
         } else {
-            status = "Panas!";
-            statusColor = 0xFFEF4444;
+            status = "Panas";
+            statusColor = 0xFFE5484D;
         }
         views.setTextViewText(R.id.widget_status, status);
         views.setTextColor(R.id.widget_status, statusColor);

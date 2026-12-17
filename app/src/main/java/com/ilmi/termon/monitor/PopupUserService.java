@@ -13,6 +13,7 @@ import android.view.Surface;
 import androidx.annotation.Keep;
 import java.lang.reflect.Method;
 import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 @Keep
 public class PopupUserService extends IPopupUserService.Stub {
@@ -31,6 +32,21 @@ public class PopupUserService extends IPopupUserService.Stub {
     @Keep
     public PopupUserService(Context context) {
         this.serviceCtx = context != null ? context : resolveSystemContext();
+    }
+
+    private static int waitForProcess(Process p, long timeoutSec) {
+        if (p == null) return -1;
+        try {
+            boolean finished = p.waitFor(timeoutSec, TimeUnit.SECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                return -1;
+            }
+            return p.exitValue();
+        } catch (Throwable ignored) {
+            try { p.destroyForcibly(); } catch (Throwable ignored2) {}
+            return -1;
+        }
     }
 
     private static Context resolveSystemContext() {
@@ -112,15 +128,15 @@ public class PopupUserService extends IPopupUserService.Stub {
             try {
                 Process sp = new ProcessBuilder("settings", "put", "global", "enable_non_resizable_multi_window", "1")
                     .redirectErrorStream(true).start();
-                sp.waitFor();
+                waitForProcess(sp, 5L);
             } catch (Throwable ignored) {}
             String dStr = String.valueOf(displayId);
             Process p1 = new ProcessBuilder("am", "start", "--display", dStr, "-f", "0x18000000", "-n", component)
                 .redirectErrorStream(true).start();
-            if (p1.waitFor() != 0) {
+            if (waitForProcess(p1, 8L) != 0) {
                 Process p2 = new ProcessBuilder("am", "start", "--display", dStr, "-n", component)
                     .redirectErrorStream(true).start();
-                p2.waitFor();
+                waitForProcess(p2, 8L);
             }
             return true;
         } catch (Throwable ignored) {
@@ -172,7 +188,7 @@ public class PopupUserService extends IPopupUserService.Stub {
                 "dumpsys activity activities 2>/dev/null | awk -v d='displayId=%d' '/Display #/{inD=0} index($0,d)>0{inD=1} inD && /Task/{if(match($0,/#[0-9]+/)) print substr($0,RSTART+1,RLENGTH-1)}' | while read tid; do [ -n \"$tid\" ] && cmd activity task remove \"$tid\" 2>/dev/null || am task remove \"$tid\" 2>/dev/null; done; true",
                 dId);
             Process p = new ProcessBuilder("sh", "-c", cmd).start();
-            p.waitFor();
+            waitForProcess(p, 5L);
         } catch (Throwable ignored) {}
     }
 

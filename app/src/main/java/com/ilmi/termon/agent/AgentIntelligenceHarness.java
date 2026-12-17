@@ -22,10 +22,33 @@ public final class AgentIntelligenceHarness {
     private static final Pattern JS_FN = Pattern.compile("^\\s*(?:export\\s+)?(?:async\\s+)?(?:function\\s+([A-Za-z0-9_]+)|(?:const|let|var)\\s+([A-Za-z0-9_]+)\\s*=\\s*(?:async\\s*)?\\([^)]*\\)\\s*=>)");
 
     private static final int MAX_CACHE_ENTRIES = 96;
+    private static volatile String activeSessionId = "default";
     private static volatile String cachedRepoMapKey = "";
     private static volatile String cachedRepoMapVal = "";
     private static volatile long cachedRepoMapAt = 0L;
     private static final java.util.concurrent.atomic.AtomicLong SANDBOX_REV = new java.util.concurrent.atomic.AtomicLong(0L);
+
+    private static String normalizeSessionId(String sessionId) {
+        if (sessionId == null) return "default";
+        String s = sessionId.trim();
+        return s.isEmpty() ? "default" : s;
+    }
+
+    public static synchronized void setSessionId(String sessionId) {
+        String next = normalizeSessionId(sessionId);
+        if (!next.equals(activeSessionId)) {
+            activeSessionId = next;
+        }
+    }
+
+    public static synchronized void clearSessionCache(String sessionId) {
+        String prefix = "sess:" + normalizeSessionId(sessionId) + "::";
+        TOOL_CACHE.keySet().removeIf(k -> k != null && k.startsWith(prefix));
+    }
+
+    public static synchronized void clearCache() {
+        TOOL_CACHE.clear();
+    }
 
     public static void bumpSandboxRevision() {
         SANDBOX_REV.incrementAndGet();
@@ -203,16 +226,21 @@ public final class AgentIntelligenceHarness {
         return 0L;
     }
 
-    private static String cacheKeyFor(String rawCmd) {
+    private static String cacheKeyFor(String sessionId, String rawCmd) {
+        String sid = normalizeSessionId(sessionId);
         String low = rawCmd.trim().toLowerCase(Locale.US);
-        if (isLocalReadCommand(low)) return "rev" + SANDBOX_REV.get() + "::" + low;
-        return low;
+        if (isLocalReadCommand(low)) return "sess:" + sid + "::rev" + SANDBOX_REV.get() + "::" + low;
+        return "sess:" + sid + "::" + low;
     }
 
     public static synchronized String getCachedResponse(String rawCmd) {
+        return getCachedResponse(activeSessionId, rawCmd);
+    }
+
+    public static synchronized String getCachedResponse(String sessionId, String rawCmd) {
         long ttl = cacheTtlForCommand(rawCmd);
         if (ttl <= 0L) return null;
-        String key = cacheKeyFor(rawCmd);
+        String key = cacheKeyFor(sessionId, rawCmd);
         CacheEntry entry = TOOL_CACHE.get(key);
         if (entry == null) return null;
         if (System.currentTimeMillis() > entry.expiresAt) {
@@ -223,6 +251,10 @@ public final class AgentIntelligenceHarness {
     }
 
     public static synchronized void putCachedResponse(String rawCmd, String response) {
+        putCachedResponse(activeSessionId, rawCmd, response);
+    }
+
+    public static synchronized void putCachedResponse(String sessionId, String rawCmd, String response) {
         long ttl = cacheTtlForCommand(rawCmd);
         if (ttl <= 0L || response == null || response.isEmpty()) return;
         String lowResp = response.toLowerCase(Locale.US);
@@ -230,7 +262,7 @@ public final class AgentIntelligenceHarness {
                 || lowResp.startsWith("gagal") || lowResp.startsWith("timeout") || lowResp.startsWith("http 4") || lowResp.startsWith("http 5")) {
             return;
         }
-        String key = cacheKeyFor(rawCmd);
+        String key = cacheKeyFor(sessionId, rawCmd);
         TOOL_CACHE.put(key, new CacheEntry(response, System.currentTimeMillis() + ttl));
     }
 

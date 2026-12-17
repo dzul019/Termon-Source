@@ -27,8 +27,8 @@
 
             <ImageButton
                 android:id="@+id/btnBackSettings"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:layout_marginEnd="12dp"
                 android:background="@drawable/badge_bg"
                 android:foreground="?attr/selectableItemBackgroundBorderless"
@@ -37,38 +37,25 @@
                 android:scaleType="fitCenter"
                 android:contentDescription="Kembali"/>
 
-            <LinearLayout
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="wrap_content"
                 android:layout_weight="1"
-                android:orientation="vertical">
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="@string/settings"
-                    android:textColor="@color/text"
-                    android:textSize="22sp"
-                    android:fontFamily="sans-serif-medium"/>
-
-                <TextView
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:visibility="gone"
-                    android:text=""/>
-            </LinearLayout>
+                android:text="@string/settings"
+                android:textColor="@color/text"
+                android:textSize="22sp"
+                android:fontFamily="sans-serif-medium"/>
         </LinearLayout>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="BOT LOKAL &amp; TERMAL"
+            android:text="Bot lokal &amp; termal"
             android:textColor="@color/text_tertiary"
-            android:textSize="11sp"
-            android:letterSpacing="0.06"
+            android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
             android:layout_marginStart="4dp"
-            android:layout_marginBottom="8dp" android:visibility="gone"/>
+            android:layout_marginBottom="8dp"/>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -88,16 +75,15 @@
                 android:foreground="?attr/selectableItemBackground"
                 android:clickable="true"
                 android:focusable="true"
-                android:visibility="gone"
                 android:minHeight="52dp">
+
                 <ImageView
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_tile_smart"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_smart_behavior"/>
-
+                    android:contentDescription="@string/smart_behavior"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -127,20 +113,19 @@
                     android:id="@+id/switch_smart_behavior"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-            style="@style/Thermald.Switch"
-            android:thumb="@drawable/bg_termon_switch_thumb"
-            android:track="@drawable/bg_termon_switch_track"
-            app:thumbTint="@null"
-            app:trackTint="@null"
-            app:useMaterialThemeColors="false"/>
+                    style="@style/Thermald.Switch"
+                    android:thumb="@drawable/bg_termon_switch_thumb"
+                    android:track="@drawable/bg_termon_switch_track"
+                    app:thumbTint="@null"
+                    app:trackTint="@null"
+                    app:useMaterialThemeColors="false"/>
             </LinearLayout>
 
             <View
                 android:layout_width="match_parent"
                 android:layout_height="0.5dp"
                 android:layout_marginHorizontal="16dp"
-                android:background="@color/stroke"
-                android:visibility="gone"/>
+                android:background="@color/stroke"/>
 
             <LinearLayout
                 android:id="@+id/card_bg_optimizer"
@@ -154,14 +139,14 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:minHeight="52dp">
+
                 <ImageView
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_tile_cooling"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_bg_optimizer"/>
-
+                    android:contentDescription="@string/background_optimizer"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -191,12 +176,12 @@
                     android:id="@+id/switch_bg_optimizer"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-            style="@style/Thermald.Switch"
-            android:thumb="@drawable/bg_termon_switch_thumb"
-            android:track="@drawable/bg_termon_switch_track"
-            app:thumbTint="@null"
-            app:trackTint="@null"
-            app:useMaterialThemeColors="false"/>
+                    style="@style/Thermald.Switch"
+                    android:thumb="@drawable/bg_termon_switch_thumb"
+                    android:track="@drawable/bg_termon_switch_track"
+                    app:thumbTint="@null"
+                    app:trackTint="@null"
+                    app:useMaterialThemeColors="false"/>
             </LinearLayout>
 
             <View
@@ -213,7 +198,7 @@
                 android:gravity="center_vertical"
                 android:paddingHorizontal="16dp"
                 android:paddingVertical="14dp"
-                android:background="?attr/selectableItemBackground"
+                android:foreground="?attr/selectableItemBackground"
                 android:clickable="true"
                 android:focusable="true"
                 android:minHeight="52dp">
@@ -224,7 +209,7 @@
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_perm_shield"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_bg_keepalive"/>
+                    android:contentDescription="Izin latar belakang"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -255,7 +240,7 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="open"/>
+                    android:contentDescription="Buka"/>
             </LinearLayout>
 
             <View
@@ -276,14 +261,14 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:minHeight="52dp">
+
                 <ImageView
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_nav_thermal"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_thermal_limit"/>
-
+                    android:contentDescription="Batas suhu"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -307,13 +292,15 @@
                         android:text="45°C (Standar)"
                         android:textColor="@color/accent"
                         android:textSize="12sp"
-                        android:fontFamily="sans-serif-medium"/>
+                        android:fontFamily="sans-serif-medium"
+                        android:fontFeatureSettings="tnum"/>
                 </LinearLayout>
 
                 <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary"
                     android:contentDescription="Pilih batas suhu"/>
             </LinearLayout>
 
@@ -381,10 +368,9 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="TAMPILAN &amp; ASISTEN AI"
+            android:text="Tampilan &amp; asisten AI"
             android:textColor="@color/text_tertiary"
-            android:textSize="11sp"
-            android:letterSpacing="0.06"
+            android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
             android:layout_marginStart="4dp"
             android:layout_marginBottom="8dp"/>
@@ -408,14 +394,14 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:minHeight="52dp">
+
                 <ImageView
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_nav_settings"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_theme_mode"/>
-
+                    android:contentDescription="Tema aplikasi"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -443,9 +429,10 @@
                 </LinearLayout>
 
                 <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary"
                     android:contentDescription="Pilih tema"/>
             </LinearLayout>
 
@@ -467,14 +454,14 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:minHeight="52dp">
+
                 <ImageView
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_nav_ai"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_ai_settings"/>
-
+                    android:contentDescription="@string/ai_agent_settings"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -485,7 +472,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="API Key &amp; Model AI"
+                        android:text="Kunci API &amp; Model AI"
                         android:textColor="@color/text"
                         android:textSize="14sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -494,15 +481,16 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="API Key, provider &amp; pilihan model"
+                        android:text="Kunci API, penyedia &amp; pilihan model"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
 
                 <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary"
                     android:contentDescription="Buka pengaturan AI"/>
             </LinearLayout>
         </LinearLayout>
@@ -510,10 +498,9 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="KEAMANAN, PROFIL &amp; DIAGNOSTIK"
+            android:text="Keamanan, profil &amp; diagnostik"
             android:textColor="@color/text_tertiary"
-            android:textSize="11sp"
-            android:letterSpacing="0.06"
+            android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
             android:layout_marginStart="4dp"
             android:layout_marginBottom="8dp"/>
@@ -537,14 +524,14 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:minHeight="52dp">
+
                 <ImageView
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_nav_gaming"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_profiles"/>
-
+                    android:contentDescription="@string/app_profiles"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -570,9 +557,10 @@
                 </LinearLayout>
 
                 <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary"
                     android:contentDescription="Buka profil aplikasi"/>
             </LinearLayout>
 
@@ -584,7 +572,6 @@
 
             <LinearLayout
                 android:id="@+id/card_security_network"
-                    android:visibility="gone"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="horizontal"
@@ -595,14 +582,14 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:minHeight="52dp">
+
                 <ImageView
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_security"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_security_network"/>
-
+                    android:contentDescription="@string/security_monitor"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -628,9 +615,10 @@
                 </LinearLayout>
 
                 <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary"
                     android:contentDescription="Buka keamanan"/>
             </LinearLayout>
 
@@ -652,14 +640,14 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:minHeight="52dp">
+
                 <ImageView
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_nav_dashboard"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_device_diagnostics"/>
-
+                    android:contentDescription="@string/statistics"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -686,9 +674,10 @@
                 </LinearLayout>
 
                 <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary"
                     android:contentDescription="Buka diagnostik"/>
             </LinearLayout>
 
@@ -710,14 +699,14 @@
                 android:clickable="true"
                 android:focusable="true"
                 android:minHeight="52dp">
+
                 <ImageView
                     android:layout_width="20dp"
                     android:layout_height="20dp"
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_info"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="card_logs"/>
-
+                    android:contentDescription="@string/logs_amp_debug"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -743,9 +732,10 @@
                 </LinearLayout>
 
                 <ImageView
-                    android:layout_width="20dp"
-                    android:layout_height="20dp"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
+                    app:tint="@color/text_tertiary"
                     android:contentDescription="Buka log"/>
             </LinearLayout>
         </LinearLayout>

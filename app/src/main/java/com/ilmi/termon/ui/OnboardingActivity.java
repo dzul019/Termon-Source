@@ -1,11 +1,25 @@
 package com.ilmi.termon.ui;
 
+import android.content.Context;
 import android.content.Intent;
+import android.content.res.Configuration;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.os.Bundle;
 import android.view.View;
-import android.view.ViewGroup;
+import android.view.Window;
+import android.widget.FrameLayout;
 import android.widget.TextView;
+import androidx.annotation.NonNull;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
+import androidx.core.graphics.Insets;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.viewpager2.widget.ViewPager2;
 import com.google.android.material.button.MaterialButton;
 import com.ilmi.termon.R;
@@ -16,7 +30,7 @@ public class OnboardingActivity extends AppCompatActivity {
     private ViewPager2 viewPager;
     private MaterialButton btnNext;
     private TextView pageIndicator, btnSkip;
-    private View[] dots;
+    private PillIndicatorView pillIndicator;
     private int currentPage = 0;
 
     private final int[] icons = {
@@ -33,7 +47,7 @@ public class OnboardingActivity extends AppCompatActivity {
 
     private final String[] descriptions = {
         "Cek suhu CPU, baterai, pemakaian RAM, dan kecepatan prosesor secara langsung. Semua angka dibaca apa adanya dari sistem, bukan angka perkiraan.",
-        "Atur profil per game, tampilkan HUD FPS di pojok layar, buka aplikasi lain di jendela pop-up, sampai ubah suara saat mabar.",
+        "Atur profil per game, tampilkan HUD FPS di pojok layar, buka aplikasi lain di jendela pop-up, sampai efek suara mic saat rekam layar.",
         "Pakai API key pribadi untuk coding di sandbox atau kontrol layar, plus cek izin aplikasi dan hapus metadata lokasi foto sebelum dikirim."
     };
 
@@ -46,23 +60,60 @@ public class OnboardingActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        Window window = getWindow();
+        WindowCompat.setDecorFitsSystemWindows(window, false);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+        boolean isLight = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        WindowInsetsControllerCompat controller = WindowCompat.getInsetsController(window, window.getDecorView());
+        if (controller != null) {
+            controller.setAppearanceLightStatusBars(isLight);
+            controller.setAppearanceLightNavigationBars(isLight);
+        }
+
         setContentView(R.layout.activity_onboarding);
+
+        View root = findViewById(R.id.onboardingRoot);
+        if (root != null) {
+            float d = getResources().getDisplayMetrics().density;
+            final int baseH = Math.round(20f * d);
+            final int baseTop = Math.round(16f * d);
+            final int baseBottom = Math.round(26f * d);
+            ViewCompat.setOnApplyWindowInsetsListener(root, (v, insets) -> {
+                Insets bars = insets.getInsets(WindowInsetsCompat.Type.systemBars());
+                v.setPadding(baseH + bars.left, baseTop + bars.top, baseH + bars.right, baseBottom + bars.bottom);
+                return insets;
+            });
+            ViewCompat.requestApplyInsets(root);
+        }
 
         AnimatedTermonLogoView obLogo = findViewById(R.id.obLogo);
         if (obLogo != null) {
-            obLogo.prepareIntro();
-            obLogo.post(() -> obLogo.startLogoAnimation(1400L));
+            obLogo.setIdleOrbitEnabled(false);
+            if (AnimationHelper.animationsEnabled()) {
+                obLogo.setAlpha(0f);
+                obLogo.animate()
+                    .alpha(1f)
+                    .setDuration(280L)
+                    .setInterpolator(AnimationHelper.EASE_OUT)
+                    .start();
+            }
         }
 
         viewPager = findViewById(R.id.viewPager);
         btnNext = findViewById(R.id.btnNext);
         btnSkip = findViewById(R.id.btnSkip);
         pageIndicator = findViewById(R.id.pageIndicator);
-        dots = new View[]{
-            findViewById(R.id.dot1),
-            findViewById(R.id.dot2),
-            findViewById(R.id.dot3)
-        };
+
+        FrameLayout dotsContainer = findViewById(R.id.dotsContainer);
+        if (dotsContainer != null) {
+            pillIndicator = new PillIndicatorView(this, titles.length);
+            dotsContainer.removeAllViews();
+            dotsContainer.addView(pillIndicator, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            ));
+        }
 
         AnimationHelper.attachPressScale(btnNext);
         AnimationHelper.attachPressScale(btnSkip);
@@ -77,9 +128,16 @@ public class OnboardingActivity extends AppCompatActivity {
         });
         viewPager.registerOnPageChangeCallback(new ViewPager2.OnPageChangeCallback() {
             @Override
+            public void onPageScrolled(int position, float positionOffset, int positionOffsetPixels) {
+                if (pillIndicator != null) {
+                    pillIndicator.setPagePosition(position + positionOffset);
+                }
+            }
+
+            @Override
             public void onPageSelected(int position) {
                 currentPage = position;
-                updateUI();
+                updateUI(true);
             }
         });
 
@@ -97,48 +155,36 @@ public class OnboardingActivity extends AppCompatActivity {
             }
         });
 
-        updateUI();
+        updateUI(false);
     }
 
-    private void updateUI() {
+    private void updateUI(boolean animate) {
         boolean last = (currentPage == titles.length - 1);
         btnNext.setText(last ? "Mulai Pakai Termon" : "Lanjut");
-        btnSkip.setVisibility(last ? View.INVISIBLE : View.VISIBLE);
+        btnSkip.setEnabled(!last);
+        btnSkip.setClickable(!last);
+        float targetSkipAlpha = last ? 0f : 1f;
+        if (animate && AnimationHelper.animationsEnabled()) {
+            btnSkip.animate().cancel();
+            btnSkip.animate()
+                .alpha(targetSkipAlpha)
+                .setDuration(180L)
+                .setInterpolator(AnimationHelper.EASE_OUT)
+                .start();
+        } else {
+            btnSkip.setAlpha(targetSkipAlpha);
+        }
         pageIndicator.setText("0" + (currentPage + 1) + " / 0" + titles.length);
-
-        float d = getResources().getDisplayMetrics().density;
-        int activeW = Math.round(28 * d);
-        int idleW = Math.round(8 * d);
-        for (int i = 0; i < dots.length; i++) {
-            final View dot = dots[i];
-            boolean sel = (i == currentPage);
-            int targetW = sel ? activeW : idleW;
-            dot.setBackgroundResource(sel ? R.drawable.active_pill_bg : R.drawable.badge_bg);
-            ViewGroup.LayoutParams lp = dot.getLayoutParams();
-            if (lp.width != targetW && AnimationHelper.animationsEnabled()) {
-                android.animation.ValueAnimator va = android.animation.ValueAnimator.ofInt(lp.width, targetW);
-                va.setDuration(180L);
-                va.setInterpolator(new android.view.animation.PathInterpolator(0.22f, 1.00f, 0.36f, 1.00f));
-                va.addUpdateListener(a -> {
-                    ViewGroup.LayoutParams p = dot.getLayoutParams();
-                    p.width = (int) a.getAnimatedValue();
-                    dot.setLayoutParams(p);
-                });
-                va.start();
-            } else {
-                lp.width = targetW;
-                dot.setLayoutParams(lp);
-            }
+        if (!animate && pillIndicator != null) {
+            pillIndicator.setPagePosition(currentPage);
         }
     }
 
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        if (dots != null) {
-            for (View d : dots) {
-                if (d != null) d.animate().cancel();
-            }
+        if (btnSkip != null) {
+            btnSkip.animate().cancel();
         }
     }
 
@@ -150,5 +196,75 @@ public class OnboardingActivity extends AppCompatActivity {
         startActivity(new Intent(this, DashboardActivity.class));
         finish();
         overridePendingTransition(R.anim.fade_scale_in, R.anim.fade_scale_out);
+    }
+
+    private static final class PillIndicatorView extends View {
+        private final int count;
+        private final float activeW;
+        private final float idleW;
+        private final float pillH;
+        private final float gap;
+        private final float radius;
+        private final int activeColor;
+        private final int idleColor;
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private float pagePosition = 0f;
+
+        PillIndicatorView(Context context, int count) {
+            super(context);
+            this.count = Math.max(1, count);
+            float d = context.getResources().getDisplayMetrics().density;
+            this.activeW = 28f * d;
+            this.idleW = 8f * d;
+            this.pillH = 8f * d;
+            this.gap = 6f * d;
+            this.radius = 4f * d;
+            this.activeColor = ContextCompat.getColor(context, R.color.accent);
+            this.idleColor = ContextCompat.getColor(context, R.color.stroke);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        void setPagePosition(float pos) {
+            float clamped = Math.max(0f, Math.min(count - 1, pos));
+            if (Math.abs(clamped - pagePosition) < 0.0005f) return;
+            pagePosition = clamped;
+            invalidate();
+        }
+
+        @Override
+        protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int totalW = Math.round(activeW + (count - 1) * (idleW + gap));
+            int totalH = Math.round(pillH);
+            setMeasuredDimension(
+                resolveSize(totalW, widthMeasureSpec),
+                resolveSize(totalH, heightMeasureSpec)
+            );
+        }
+
+        @Override
+        protected void onDraw(@NonNull Canvas canvas) {
+            super.onDraw(canvas);
+            float top = (getHeight() - pillH) * 0.5f;
+            float x = 0f;
+            for (int i = 0; i < count; i++) {
+                float dist = Math.abs(pagePosition - i);
+                float weight = Math.max(0f, 1f - dist);
+                float w = idleW + (activeW - idleW) * weight;
+                paint.setColor(blendColor(idleColor, activeColor, weight));
+                rect.set(x, top, x + w, top + pillH);
+                canvas.drawRoundRect(rect, radius, radius, paint);
+                x += w + gap;
+            }
+        }
+
+        private static int blendColor(int from, int to, float ratio) {
+            float inv = 1f - ratio;
+            int a = Math.round(Color.alpha(from) * inv + Color.alpha(to) * ratio);
+            int r = Math.round(Color.red(from) * inv + Color.red(to) * ratio);
+            int g = Math.round(Color.green(from) * inv + Color.green(to) * ratio);
+            int b = Math.round(Color.blue(from) * inv + Color.blue(to) * ratio);
+            return Color.argb(a, r, g, b);
+        }
     }
 }

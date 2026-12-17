@@ -25,9 +25,6 @@ public class NativeBridge {
     public static native boolean verifyIntegrity();
     public static native String getThermalStatus();
     public static native String getGpuStatus();
-    public static native boolean detectDebug();
-    public static native boolean detectFrida();
-    public static native boolean detectHook();
     public static native String scanMalwareNative();
     public static native String scanPortsNative();
     public static native boolean checkNetworkIntrusionNative();
@@ -65,8 +62,6 @@ public class NativeBridge {
 
     public static native boolean verifyLibraryCRC();
     public static native boolean verifyApkHash(String apkPath);
-    public static native boolean wasTampered();
-    public static native void triggerSelfDestruct(String reason);
     public static native String getNativeConfig(int keyIndex);
 
     public static boolean init(Context context) {

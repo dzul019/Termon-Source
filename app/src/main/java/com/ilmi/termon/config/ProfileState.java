@@ -61,7 +61,7 @@ public class ProfileState {
         if (slot == SLOT_SMART) return 0xFF38BDF8;
         if (slot == SLOT_COOL) return 0xFF2DD4BF;
         if (slot == SLOT_TURBO) return 0xFFF43F5E;
-        return 0xFFFAFAFA;
+        return 0xFFF59E0B;
     }
 
     private static boolean isNightMode(Context ctx) {
@@ -75,7 +75,7 @@ public class ProfileState {
         if (slot == SLOT_SMART) return 0xFF0284C7;
         if (slot == SLOT_COOL) return 0xFF0D9488;
         if (slot == SLOT_TURBO) return 0xFFDC2626;
-        return 0xFF111113;
+        return 0xFFD97706;
     }
 
     public static int getModeInkColor(Context ctx, int slot) {

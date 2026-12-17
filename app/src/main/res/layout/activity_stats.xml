@@ -18,8 +18,8 @@
 
         <ImageButton
             android:id="@+id/btnBack"
-            android:layout_width="44dp"
-            android:layout_height="44dp"
+            android:layout_width="48dp"
+            android:layout_height="48dp"
             android:layout_marginEnd="12dp"
             android:background="@drawable/badge_bg"
             android:foreground="?attr/selectableItemBackgroundBorderless"
@@ -69,11 +69,10 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="PERANGKAT"
+                android:text="Perangkat"
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textStyle="bold"
-                android:letterSpacing="0.08"
                 android:layout_marginBottom="8dp"/>
 
             <com.google.android.material.card.MaterialCardView
@@ -122,30 +121,30 @@
                             android:id="@+id/btnOpenHardwareSense"
                             style="@style/Thermald.Button.Filled"
                             android:layout_width="0dp"
-                            android:layout_height="44dp"
+                            android:layout_height="48dp"
                             android:layout_weight="1"
                             android:layout_marginEnd="6dp"
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:text="Cek Sensor"
-                    app:icon="@drawable/ic_tel_cpu"
-                    app:iconSize="16dp"
-                    app:iconGravity="textStart"
+                            app:icon="@drawable/ic_tel_cpu"
+                            app:iconSize="16dp"
+                            app:iconGravity="textStart"
                             android:textSize="12sp"/>
 
                         <com.google.android.material.button.MaterialButton
                             android:id="@+id/btnInstallDaemon"
                             style="@style/Thermald.Button.Outlined"
                             android:layout_width="0dp"
-                            android:layout_height="44dp"
+                            android:layout_height="48dp"
                             android:layout_weight="1"
                             android:layout_marginStart="6dp"
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:text="Modul"
-                    app:icon="@drawable/ic_sec_firewall"
-                    app:iconSize="16dp"
-                    app:iconGravity="textStart"
+                            app:icon="@drawable/ic_sec_firewall"
+                            app:iconSize="16dp"
+                            app:iconGravity="textStart"
                             android:textSize="12sp"/>
                     </LinearLayout>
                 </LinearLayout>
@@ -154,25 +153,17 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="KONDISI SAAT INI"
+                android:text="Kondisi saat ini"
                 android:textColor="@color/text_secondary"
-                android:textSize="11sp"
+                android:textSize="12sp"
                 android:textStyle="bold"
-                android:letterSpacing="0.08"
                 android:layout_marginBottom="8dp"/>
 
-            <com.google.android.material.card.MaterialCardView
-                style="@style/CardStyle"
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/statsList"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:contentPadding="0dp">
-
-                <androidx.recyclerview.widget.RecyclerView
-                    android:id="@+id/statsList"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:nestedScrollingEnabled="false"/>
-            </com.google.android.material.card.MaterialCardView>
+                android:nestedScrollingEnabled="false"/>
         </LinearLayout>
     </androidx.core.widget.NestedScrollView>
 </LinearLayout>

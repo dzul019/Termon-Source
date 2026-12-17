@@ -11,7 +11,7 @@ import android.provider.Settings;
 import android.util.Log;
 import com.ilmi.termon.Logger;
 import com.ilmi.termon.NativeBridge;
-import com.ilmi.termon.RootShell;
+import com.ilmi.termon.core.RootHandler;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
@@ -34,6 +34,8 @@ public class SecurityScanner {
 
     private static volatile long lastMalwareScan = 0;
     private static volatile long lastPortScan = 0;
+    public static volatile boolean lastMalwareScanRestricted = false;
+    public static volatile boolean lastPortScanRestricted = false;
 
     public static class ScanResult {
         public boolean threatFound;
@@ -131,6 +133,7 @@ public class SecurityScanner {
     public static List<ScanResult> scanMalwareWithProgress(Context context, ScanProgressListener listener) {
         List<ScanResult> results = new ArrayList<>();
         lastMalwareScan = System.currentTimeMillis();
+        lastMalwareScanRestricted = false;
 
         if (listener != null) listener.onStep(1, 6, "Memeriksa file & signature IOC (/data/local/tmp, Download, adb)...");
         scanFilesystemIOCs(results);
@@ -165,10 +168,30 @@ public class SecurityScanner {
     }
 
     private static void scanFilesystemIOCs(List<ScanResult> results) {
+        boolean rooted = RootHandler.isRooted();
         for (String path : SUSPICIOUS_EXEC_DIRS) {
             File dir = new File(path);
-            if (!dir.exists() || !dir.isDirectory()) continue;
-            scanDirectory(dir, results, 0);
+            File[] listed = dir.listFiles();
+            if (listed != null) {
+                scanDirectory(dir, results, 0);
+            } else if (rooted) {
+                String out = RootHandler.executeCommand("find '" + path + "' -maxdepth 3 -type f 2>/dev/null");
+                if (out != null && !out.trim().isEmpty()) {
+                    for (String fp : out.split("\r?\n")) {
+                        String clean = fp.trim();
+                        if (clean.isEmpty()) continue;
+                        String low = clean.toLowerCase(Locale.ROOT);
+                        for (String sig : SPYWARE_IOC_SIGNATURES) {
+                            if (low.contains(sig)) {
+                                results.add(makeFinding("SPYWARE_IOC", sig, clean, 90));
+                                break;
+                            }
+                        }
+                    }
+                }
+            } else if ("/data/local/tmp".equals(path)) {
+                lastMalwareScanRestricted = true;
+            }
         }
     }
 
@@ -203,7 +226,11 @@ public class SecurityScanner {
     private static void scanFilelessProcesses(List<ScanResult> results) {
         File proc = new File("/proc");
         File[] entries = proc.listFiles();
-        if (entries == null) return;
+        if (entries == null) {
+            lastMalwareScanRestricted = true;
+            return;
+        }
+        int readableProcs = 0;
         for (File entry : entries) {
             String name = entry.getName();
             if (!name.matches("\\d+")) continue;
@@ -218,6 +245,7 @@ public class SecurityScanner {
             } catch (Exception ignored) {
             }
             try (BufferedReader br = new BufferedReader(new FileReader(new File(entry, "maps")))) {
+                readableProcs++;
                 String line;
                 int linesRead = 0;
                 while ((line = br.readLine()) != null && linesRead < 250) {
@@ -231,6 +259,9 @@ public class SecurityScanner {
                 }
             } catch (Exception ignored) {
             }
+        }
+        if (readableProcs <= 1 && !RootHandler.isRooted()) {
+            lastMalwareScanRestricted = true;
         }
     }
 
@@ -382,66 +413,131 @@ public class SecurityScanner {
         return true;
     }
 
+    public static boolean hasAutoRemediableFindings(List<ScanResult> findings, List<PortInfo> ports) {
+        if (findings != null) {
+            for (ScanResult r : findings) {
+                if ("SPYWARE_IOC".equals(r.category)
+                    || "TMP_EXECUTABLE".equals(r.category)
+                    || "BOOT_PERSISTENCE".equals(r.category)
+                    || "FILELESS_PROC".equals(r.category)
+                    || "MEM_INJECTION".equals(r.category)
+                    || "SPYWARE_PKG".equals(r.category)
+                    || "SELINUX_WEAK".equals(r.category)) {
+                    return true;
+                }
+            }
+        }
+        if (ports != null) {
+            for (PortInfo p : ports) {
+                if ("LISTENING".equals(p.status) && p.port == 5555) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     public static String remediateAll(Context context) {
         List<ScanResult> findings = scanMalware(context);
         List<PortInfo> ports = scanPorts(context);
         StringBuilder log = new StringBuilder();
-        log.append("Termon Active Remediation Report\n\n");
+        log.append("Laporan Pembersihan Termon\n\n");
         int removed = 0;
         int manualReview = 0;
+        boolean rooted = RootHandler.isRooted();
 
         for (ScanResult r : findings) {
             if ("SPYWARE_IOC".equals(r.category) || "TMP_EXECUTABLE".equals(r.category) || "BOOT_PERSISTENCE".equals(r.category)) {
                 if (isSafeDeleteTarget(r.threatPath)) {
                     File f = new File(r.threatPath);
                     boolean deleted = f.delete();
-                    if (!deleted) {
-                        RootShell.cmd("rm -f '" + r.threatPath + "'");
+                    if (!deleted && rooted) {
+                        String out = RootHandler.executeCommand("rm -f '" + r.threatPath + "' && test ! -e '" + r.threatPath + "' && echo __OK");
+                        deleted = out != null && out.contains("__OK");
                     }
-                    removed++;
-                    log.append("[REMOVED FILE] ").append(r.threatPath).append("\n");
+                    if (deleted) {
+                        removed++;
+                        log.append("[DIHAPUS] ").append(r.threatPath).append("\n");
+                    } else {
+                        manualReview++;
+                        log.append("[GAGAL HAPUS] ").append(r.threatPath).append("\n");
+                    }
                 } else {
                     manualReview++;
-                    log.append("[SKIPPED UNSAFE PATH] ").append(r.threatPath).append("\n");
+                    log.append("[LEWATI PATH] ").append(r.threatPath).append("\n");
                 }
             } else if ("FILELESS_PROC".equals(r.category) || "MEM_INJECTION".equals(r.category)) {
                 Matcher m = PID_PATTERN.matcher(r.threatName != null ? r.threatName : "");
-                if (m.find()) {
+                if (m.find() && rooted) {
                     int pid = Integer.parseInt(m.group(1));
                     if (pid > 100 && pid != android.os.Process.myPid()) {
-                        RootShell.cmd("kill -9 " + pid);
-                        removed++;
-                        log.append("[KILLED PROCESS] PID ").append(pid).append("\n");
+                        String out = RootHandler.executeCommand("kill -9 " + pid + " 2>/dev/null && echo __OK");
+                        if (out != null && out.contains("__OK")) {
+                            removed++;
+                            log.append("[PROSES DIHENTIKAN] PID ").append(pid).append("\n");
+                        } else {
+                            manualReview++;
+                            log.append("[GAGAL HENTIKAN] PID ").append(pid).append("\n");
+                        }
                     }
+                } else {
+                    manualReview++;
+                    log.append("[TINJAU] ").append(r.threatName).append("\n");
                 }
             } else if ("SPYWARE_PKG".equals(r.category)) {
-                if (context != null && r.threatPath != null && r.threatPath.matches("^[a-zA-Z0-9._]+$") && isSafeUninstallPkg(context, r.threatPath)) {
-                    RootShell.cmd("am force-stop " + r.threatPath);
-                    RootShell.cmd("pm uninstall --user 0 " + r.threatPath);
-                    removed++;
-                    log.append("[UNINSTALLED SPYWARE] ").append(r.threatPath).append("\n");
+                if (rooted && context != null && r.threatPath != null && r.threatPath.matches("^[a-zA-Z0-9._]+$") && isSafeUninstallPkg(context, r.threatPath)) {
+                    String out = RootHandler.executeCommand("am force-stop " + r.threatPath + "; pm uninstall --user 0 " + r.threatPath);
+                    if (out != null && out.toLowerCase(Locale.US).contains("success")) {
+                        removed++;
+                        log.append("[PAKET DIHAPUS] ").append(r.threatPath).append("\n");
+                    } else {
+                        manualReview++;
+                        log.append("[GAGAL HAPUS PAKET] ").append(r.threatPath).append("\n");
+                    }
+                } else {
+                    manualReview++;
+                    log.append("[TINJAU PAKET] ").append(r.threatPath).append("\n");
                 }
             } else if ("SELINUX_WEAK".equals(r.category)) {
-                RootShell.cmd("setenforce 1");
-                removed++;
-                log.append("[HARDENED] SELinux set back to Enforcing\n");
+                if (rooted) {
+                    String out = RootHandler.executeCommand("setenforce 1 2>/dev/null && getenforce");
+                    if (out != null && out.toLowerCase(Locale.US).contains("enforcing")) {
+                        removed++;
+                        log.append("[DIPERKERAS] SELinux dikembalikan ke Enforcing\n");
+                    } else {
+                        manualReview++;
+                        log.append("[GAGAL] SELinux tidak dapat diubah ke Enforcing\n");
+                    }
+                } else {
+                    manualReview++;
+                    log.append("[BUTUH ROOT] SELinux Permissive\n");
+                }
             } else {
                 manualReview++;
-                log.append("[REVIEW] ").append(r.category).append(": ").append(r.threatPath).append("\n");
+                log.append("[TINJAU MANUAL] ").append(r.category).append(": ").append(r.threatPath).append("\n");
             }
         }
 
         for (PortInfo p : ports) {
             if (!p.isSafe && "LISTENING".equals(p.status) && p.port == 5555) {
-                RootShell.cmd("setprop service.adb.tcp.port -1");
-                RootShell.cmd("stop adbd && start adbd");
-                removed++;
-                log.append("[CLOSED PORT] ADB-WiFi 5555 disabled\n");
+                if (rooted) {
+                    String out = RootHandler.executeCommand("setprop service.adb.tcp.port -1 && stop adbd && start adbd && getprop service.adb.tcp.port");
+                    if (out != null && out.trim().equals("-1")) {
+                        removed++;
+                        log.append("[PORT DITUTUP] ADB-WiFi 5555 dinonaktifkan\n");
+                    } else {
+                        manualReview++;
+                        log.append("[GAGAL TUTUP PORT] ADB-WiFi 5555\n");
+                    }
+                } else {
+                    manualReview++;
+                    log.append("[BUTUH ROOT] ADB-WiFi 5555 terbuka\n");
+                }
             }
         }
 
-        log.append("\nSummary: ").append(removed).append(" neutralized, ")
-           .append(manualReview).append(" flagged for manual review.");
+        log.append("\nRingkasan: ").append(removed).append(" ditangani, ")
+           .append(manualReview).append(" perlu tinjauan manual.");
         Logger.add("[Remediation] " + removed + " threats neutralized");
         return log.toString();
     }
@@ -449,6 +545,7 @@ public class SecurityScanner {
     public static List<PortInfo> scanPorts(Context context) {
         List<PortInfo> results = new ArrayList<>();
         lastPortScan = System.currentTimeMillis();
+        lastPortScanRestricted = false;
         Set<Integer> listeningPorts = readListeningTcpPorts();
 
         boolean hasThreat = false;
@@ -456,15 +553,22 @@ public class SecurityScanner {
             PortInfo info = new PortInfo();
             info.port = port;
             info.protocol = "TCP";
-            boolean open = listeningPorts.contains(port);
-            info.status = open ? "LISTENING" : "closed";
+            if (listeningPorts == null) {
+                info.status = "TERBATAS";
+                info.isSafe = true;
+            } else {
+                boolean open = listeningPorts.contains(port);
+                info.status = open ? "LISTENING" : "closed";
+                info.isSafe = false;
+                if (open) hasThreat = true;
+            }
             info.service = getServiceName(port);
-            info.isSafe = false;
-            if (open) hasThreat = true;
             results.add(info);
         }
 
-        if (hasThreat && context != null) {
+        if (listeningPorts == null) {
+            Logger.add("Port scan restricted (requires Root)");
+        } else if (hasThreat && context != null) {
             String msg = "PORT ALERT: Suspicious listening port detected";
             Logger.add(msg);
             NotificationHelper.showSecurityAlert(context, msg);
@@ -474,30 +578,52 @@ public class SecurityScanner {
         return results;
     }
 
+    private static void parseProcNetLines(String content, Set<Integer> ports) {
+        if (content == null || content.isEmpty()) return;
+        for (String line : content.split("\r?\n")) {
+            String trimmed = line.trim();
+            if (trimmed.isEmpty() || trimmed.startsWith("sl")) continue;
+            String[] parts = trimmed.split("\\s+");
+            if (parts.length > 3) {
+                String state = parts[3];
+                if (!"0A".equalsIgnoreCase(state)) continue;
+                String localAddr = parts[1];
+                int colon = localAddr.indexOf(':');
+                if (colon >= 0 && colon + 1 < localAddr.length()) {
+                    try {
+                        int portNum = Integer.parseInt(localAddr.substring(colon + 1), 16);
+                        ports.add(portNum);
+                    } catch (NumberFormatException ignored) {}
+                }
+            }
+        }
+    }
+
     private static Set<Integer> readListeningTcpPorts() {
         Set<Integer> ports = new HashSet<>();
+        boolean anyRead = false;
         String[] procFiles = {"/proc/net/tcp", "/proc/net/tcp6"};
         for (String path : procFiles) {
             try (BufferedReader reader = new BufferedReader(new FileReader(path))) {
+                anyRead = true;
                 String line = reader.readLine();
                 while ((line = reader.readLine()) != null) {
-                    String trimmed = line.trim();
-                    if (trimmed.isEmpty()) continue;
-                    String[] parts = trimmed.split("\\s+");
-                    if (parts.length > 3) {
-                        String state = parts[3];
-                        if (!"0A".equalsIgnoreCase(state)) continue;
-                        String localAddr = parts[1];
-                        int colon = localAddr.indexOf(':');
-                        if (colon >= 0 && colon + 1 < localAddr.length()) {
-                            int portNum = Integer.parseInt(localAddr.substring(colon + 1), 16);
-                            ports.add(portNum);
-                        }
-                    }
+                    parseProcNetLines(line, ports);
                 }
             } catch (Exception e) {
                 Log.w(TAG, "Failed reading " + path, e);
             }
+        }
+        if (!anyRead && RootHandler.isRooted()) {
+            String out = RootHandler.executeCommand("cat /proc/net/tcp /proc/net/tcp6 2>/dev/null");
+            if (out != null && out.contains("local_address")) {
+                anyRead = true;
+                parseProcNetLines(out, ports);
+            }
+        }
+        if (!anyRead) {
+            lastPortScanRestricted = true;
+            return null;
         }
         return ports;
     }

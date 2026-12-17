@@ -5,14 +5,15 @@
     android:layout_height="match_parent"
     android:gravity="center_vertical"
     android:orientation="vertical"
-    android:paddingHorizontal="4dp">
+    android:paddingHorizontal="4dp"
+    android:paddingVertical="8dp">
 
     <com.google.android.material.card.MaterialCardView
         style="@style/CardStyle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        app:cardCornerRadius="16dp"
-        app:contentPadding="20dp">
+        app:cardCornerRadius="18dp"
+        app:contentPadding="24dp">
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -20,25 +21,26 @@
             android:orientation="vertical">
 
             <FrameLayout
-                android:layout_width="46dp"
-                android:layout_height="46dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="@drawable/header_circle_bg">
 
                 <ImageView
                     android:id="@+id/obIcon"
-                    android:layout_width="21dp"
-                    android:layout_height="21dp"
+                    android:layout_width="22dp"
+                    android:layout_height="22dp"
                     android:layout_gravity="center"
                     android:src="@drawable/ic_nav_thermal"
                     app:tint="@color/accent"
-                    android:contentDescription="Ikon"/>
+                    android:contentDescription="@null"
+                    android:importantForAccessibility="no"/>
             </FrameLayout>
 
             <TextView
                 android:id="@+id/obTitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="20dp"
                 android:textColor="@color/text"
                 android:textSize="20sp"
                 android:fontFamily="sans-serif-medium"
@@ -49,7 +51,7 @@
                 android:id="@+id/obDesc"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
+                android:layout_marginTop="12dp"
                 android:textColor="@color/text_secondary"
                 android:textSize="13.5sp"
                 android:lineSpacingExtra="5sp"/>
@@ -57,8 +59,8 @@
             <View
                 android:layout_width="match_parent"
                 android:layout_height="1dp"
-                android:layout_marginTop="18dp"
-                android:layout_marginBottom="12dp"
+                android:layout_marginTop="20dp"
+                android:layout_marginBottom="14dp"
                 android:background="@color/stroke"/>
 
             <TextView
@@ -67,7 +69,7 @@
                 android:layout_height="wrap_content"
                 android:textColor="@color/text_tertiary"
                 android:textSize="12sp"
-                android:lineSpacingExtra="3sp"/>
+                android:lineSpacingExtra="4sp"/>
         </LinearLayout>
     </com.google.android.material.card.MaterialCardView>
 </LinearLayout>

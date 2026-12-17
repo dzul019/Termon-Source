@@ -3,12 +3,13 @@ package com.ilmi.termon.core;
 import android.content.Context;
 import android.content.SharedPreferences;
 import com.ilmi.termon.Logger;
-import com.ilmi.termon.RootShell;
+import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.FileReader;
 import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.Set;
 
 public class StealthAdBlocker {
@@ -62,7 +63,6 @@ public class StealthAdBlocker {
         "ads.tiktok.com",
         "analytics.tiktok.com",
         "an.facebook.com",
-        "graph.facebook.com",
         "ads.facebook.com",
         "pixel.facebook.com",
         "net.rayjump.com",
@@ -125,7 +125,48 @@ public class StealthAdBlocker {
     public static boolean isEnabled(Context context) {
         if (context == null) return false;
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        return sp.getBoolean(KEY_ENABLED, false);
+        if (!sp.getBoolean(KEY_ENABLED, false)) return false;
+        if (isHostsMountOrRuleActive()) return true;
+        sp.edit().putBoolean(KEY_ENABLED, false).apply();
+        return false;
+    }
+
+    private static boolean isHostsMountOrRuleActive() {
+        boolean mountsRead = false;
+        try (BufferedReader br = new BufferedReader(new FileReader("/proc/mounts"))) {
+            mountsRead = true;
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.contains("/system/etc/hosts") || line.contains("termon_hosts")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        boolean hostsRead = false;
+        try (BufferedReader br = new BufferedReader(new FileReader("/system/etc/hosts"))) {
+            hostsRead = true;
+            String line;
+            while ((line = br.readLine()) != null) {
+                if (line.contains("0.0.0.0 googleads.g.doubleclick.net")
+                    || line.contains("0.0.0.0 pagead2.googlesyndication.com")) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {}
+
+        if (mountsRead || hostsRead) {
+            return false;
+        }
+        if (RootHandler.isRooted()) {
+            String out = RootHandler.executeCommand(
+                "(grep -q '/system/etc/hosts' /proc/mounts 2>/dev/null "
+                + "|| grep -q '0.0.0.0 googleads.g.doubleclick.net' /system/etc/hosts 2>/dev/null) "
+                + "&& echo __ACTIVE__"
+            );
+            return out != null && out.contains("__ACTIVE__");
+        }
+        return false;
     }
 
     public static int getBlockedDomainCount() {
@@ -134,30 +175,36 @@ public class StealthAdBlocker {
 
     public static void addWhitelist(Context context, String domain) {
         if (context == null || domain == null || domain.trim().isEmpty()) return;
-        String clean = domain.trim().toLowerCase();
+        String clean = domain.trim().toLowerCase(Locale.US);
         if (!clean.matches("^[a-z0-9.-]+$")) return;
         SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         Set<String> current = new HashSet<>(sp.getStringSet(KEY_WHITELIST, new HashSet<>()));
         current.add(clean);
         sp.edit().putStringSet(KEY_WHITELIST, current).apply();
-        if (isEnabled(context)) {
+        if (isEnabled(context) && RootHandler.isRooted()) {
             setEnabled(context, true);
         }
     }
 
     public static boolean setEnabled(Context context, boolean enable) {
         if (context == null) return false;
-        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        sp.edit().putBoolean(KEY_ENABLED, enable).apply();
-
-        if (enable) {
-            return applyHostsBlock(context, sp.getStringSet(KEY_WHITELIST, new HashSet<>()));
-        } else {
-            return disableHostsBlock();
+        if (!RootHandler.isRooted()) {
+            Logger.add("[AdBlock] Root required");
+            return false;
         }
+        SharedPreferences sp = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        boolean ok = enable
+            ? applyHostsBlock(context, sp.getStringSet(KEY_WHITELIST, new HashSet<>()))
+            : disableHostsBlock();
+        if (ok) {
+            sp.edit().putBoolean(KEY_ENABLED, enable).apply();
+        }
+        return ok;
     }
 
     private static boolean applyHostsBlock(Context context, Set<String> whitelist) {
+        if (!RootHandler.isRooted()) return false;
+        File tmp = new File(context.getCacheDir(), "termon_hosts.tmp");
         try {
             StringBuilder sb = new StringBuilder();
             sb.append("127.0.0.1 localhost\n");
@@ -167,41 +214,57 @@ public class StealthAdBlocker {
                 sb.append("0.0.0.0 ").append(domain).append("\n");
             }
 
-            File tmp = new File(context.getCacheDir(), "termon_hosts.tmp");
             try (FileOutputStream fos = new FileOutputStream(tmp)) {
                 fos.write(sb.toString().getBytes(StandardCharsets.UTF_8));
             }
 
-            String tmpPath = tmp.getAbsolutePath();
-            RootShell.cmd("if [ ! -f " + BACKUP_HOSTS + " ]; then cp /system/etc/hosts " + BACKUP_HOSTS + "; fi");
-            RootShell.cmd(
-                "if [ -d /data/adb/modules/hosts/system/etc ]; then " +
-                "cp '" + tmpPath + "' " + MAGISK_HOSTS + " && chmod 644 " + MAGISK_HOSTS + "; " +
-                "else " +
-                "cp '" + tmpPath + "' " + MANAGED_HOSTS + " && chmod 644 " + MANAGED_HOSTS + " && " +
-                "chcon u:object_r:system_file:s0 " + MANAGED_HOSTS + " 2>/dev/null; " +
-                "umount /system/etc/hosts 2>/dev/null; " +
-                "mount -o bind " + MANAGED_HOSTS + " /system/etc/hosts; " +
-                "fi"
-            );
-            Logger.add("[AdBlock] Stealth hosts active (" + AD_DOMAINS.length + " domains, no VPN)");
-            return true;
+            String tmpPath = tmp.getAbsolutePath().replace("'", "'\\''");
+            String cmd = "if [ ! -f '" + BACKUP_HOSTS + "' ]; then cp /system/etc/hosts '" + BACKUP_HOSTS + "' 2>/dev/null; fi; "
+                + "if [ -d /data/adb/modules/hosts/system/etc ]; then "
+                + "cp '" + tmpPath + "' '" + MAGISK_HOSTS + "' && chmod 644 '" + MAGISK_HOSTS + "' && echo __OK__; "
+                + "else "
+                + "cp '" + tmpPath + "' '" + MANAGED_HOSTS + "' && chmod 644 '" + MANAGED_HOSTS + "' && "
+                + "(chcon u:object_r:system_file:s0 '" + MANAGED_HOSTS + "' 2>/dev/null; true) && "
+                + "if command -v nsenter >/dev/null 2>&1; then "
+                + "nsenter -t 1 -m -- umount /system/etc/hosts 2>/dev/null; "
+                + "nsenter -t 1 -m -- mount -o bind '" + MANAGED_HOSTS + "' /system/etc/hosts && echo __OK__; "
+                + "else "
+                + "umount /system/etc/hosts 2>/dev/null; "
+                + "mount -o bind '" + MANAGED_HOSTS + "' /system/etc/hosts && echo __OK__; "
+                + "fi; fi";
+            String out = RootHandler.executeCommand(cmd);
+            boolean ok = out != null && out.contains("__OK__");
+            if (ok) {
+                Logger.add("[AdBlock] Stealth hosts active (" + AD_DOMAINS.length + " domains, no VPN)");
+            } else {
+                Logger.add("[AdBlock] Mount/apply failed");
+            }
+            return ok;
         } catch (Exception e) {
             Logger.add("[AdBlock] Enable failed: " + e.getMessage());
             return false;
+        } finally {
+            try { tmp.delete(); } catch (Throwable ignored) {}
         }
     }
 
     private static boolean disableHostsBlock() {
+        if (!RootHandler.isRooted()) return false;
         try {
-            RootShell.cmd(
-                "if [ -f " + BACKUP_HOSTS + " ] && [ -d /data/adb/modules/hosts/system/etc ]; then " +
-                "cp " + BACKUP_HOSTS + " " + MAGISK_HOSTS + " && chmod 644 " + MAGISK_HOSTS + "; " +
-                "fi"
-            );
-            RootShell.cmd("umount /system/etc/hosts 2>/dev/null");
-            Logger.add("[AdBlock] Stealth hosts disabled");
-            return true;
+            String cmd = "if [ -f '" + BACKUP_HOSTS + "' ] && [ -d /data/adb/modules/hosts/system/etc ]; then "
+                + "cp '" + BACKUP_HOSTS + "' '" + MAGISK_HOSTS + "' && chmod 644 '" + MAGISK_HOSTS + "'; "
+                + "fi; "
+                + "if command -v nsenter >/dev/null 2>&1; then "
+                + "nsenter -t 1 -m -- umount /system/etc/hosts 2>/dev/null; "
+                + "else "
+                + "umount /system/etc/hosts 2>/dev/null; "
+                + "fi; echo __OK__";
+            String out = RootHandler.executeCommand(cmd);
+            boolean ok = out != null && out.contains("__OK__");
+            if (ok) {
+                Logger.add("[AdBlock] Stealth hosts disabled");
+            }
+            return ok;
         } catch (Exception e) {
             Logger.add("[AdBlock] Disable failed: " + e.getMessage());
             return false;

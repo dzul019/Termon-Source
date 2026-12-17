@@ -15,27 +15,6 @@
         android:visibility="gone">
 
         <LinearLayout
-            android:id="@+id/aiSenderRow"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:gravity="center_vertical"
-            android:visibility="gone">
-
-            <TextView
-                android:id="@+id/aiAvatar"
-                android:layout_width="20dp"
-                android:layout_height="20dp"
-                android:text="TM"/>
-
-            <TextView
-                android:id="@+id/aiSenderLabel"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:text="Termon AI"/>
-        </LinearLayout>
-
-        <LinearLayout
             android:id="@+id/aiTraceCard"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -106,7 +85,7 @@
             android:layout_height="wrap_content"
             android:textColor="@color/text"
             android:textColorLink="@color/blue"
-            android:textSize="15sp"
+            android:textSize="14.5sp"
             android:lineSpacingMultiplier="1.32"
             android:fontFamily="sans-serif"
             android:textIsSelectable="true"
@@ -151,7 +130,7 @@
                         android:gravity="center"
                         android:text="ZIP"
                         android:textColor="@color/text"
-                        android:textSize="10sp"
+                        android:textSize="11sp"
                         android:fontFamily="sans-serif-medium"
                         android:background="@drawable/badge_bg"
                         android:layout_marginEnd="10dp"/>
@@ -191,7 +170,7 @@
                     <TextView
                         android:id="@+id/btnSaveAiFile"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="48dp"
                         android:layout_weight="1"
                         android:gravity="center"
                         android:layout_marginEnd="8dp"
@@ -204,7 +183,7 @@
                     <TextView
                         android:id="@+id/btnShareAiFile"
                         android:layout_width="0dp"
-                        android:layout_height="44dp"
+                        android:layout_height="48dp"
                         android:layout_weight="1"
                         android:gravity="center"
                         android:text="Bagikan"
@@ -239,52 +218,52 @@
             android:layout_height="wrap_content"
             android:orientation="horizontal"
             android:gravity="center_vertical"
-            android:layout_marginTop="6dp">
+            android:layout_marginTop="4dp">
 
             <ImageButton
                 android:id="@+id/btnCopyAi"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_ai_copy"
                 app:tint="@color/text_secondary"
-                android:padding="12dp"
+                android:padding="10dp"
                 android:scaleType="fitCenter"
                 android:contentDescription="Salin"/>
 
             <ImageButton
                 android:id="@+id/btnShareAi"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:layout_marginStart="2dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_ai_share"
                 app:tint="@color/text_secondary"
-                android:padding="12dp"
+                android:padding="10dp"
                 android:scaleType="fitCenter"
                 android:contentDescription="Bagikan"/>
 
             <ImageButton
                 android:id="@+id/btnRegenAi"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:layout_marginStart="2dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_ai_regen"
                 app:tint="@color/text_secondary"
-                android:padding="12dp"
+                android:padding="10dp"
                 android:scaleType="fitCenter"
                 android:contentDescription="Ulangi"/>
 
             <ImageButton
                 android:id="@+id/btnDeleteAi"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:layout_marginStart="2dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_close_small"
                 app:tint="@color/text_tertiary"
-                android:padding="12dp"
+                android:padding="10dp"
                 android:scaleType="fitCenter"
                 android:contentDescription="Hapus pesan"/>
 
@@ -298,19 +277,19 @@
                 android:gravity="end"
                 android:fontFamily="monospace"
                 android:textColor="@color/text_tertiary"
-                android:textSize="10sp"
+                android:textSize="11sp"
                 android:maxLines="1"
                 android:ellipsize="end"
                 android:visibility="gone"/>
 
             <ImageButton
                 android:id="@+id/btnSpeakAi"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_ai_speak"
                 app:tint="@color/text_secondary"
-                android:padding="12dp"
+                android:padding="10dp"
                 android:scaleType="fitCenter"
                 android:contentDescription="Dengar suara AI"/>
         </LinearLayout>
@@ -343,7 +322,7 @@
             android:paddingVertical="10dp"
             android:background="@drawable/chat_bubble_user"
             android:textColor="@color/text"
-            android:textSize="14sp"
+            android:textSize="14.5sp"
             android:fontFamily="sans-serif"
             android:lineSpacingMultiplier="1.24"
             android:visibility="visible"/>
@@ -360,47 +339,44 @@
             <TextView
                 android:id="@+id/btnUserCopy"
                 android:layout_width="wrap_content"
-                android:layout_height="44dp"
+                android:minWidth="44dp"
+                android:layout_height="36dp"
                 android:gravity="center"
-                android:paddingHorizontal="6dp"
+                android:paddingHorizontal="10dp"
                 android:text="Salin"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
-                android:focusable="true"
-            android:paddingStart="10dp" 
-            android:paddingEnd="10dp" />
+                android:focusable="true"/>
 
             <TextView
                 android:id="@+id/btnUserEdit"
                 android:layout_width="wrap_content"
-                android:layout_height="44dp"
+                android:minWidth="44dp"
+                android:layout_height="36dp"
                 android:gravity="center"
-                android:paddingHorizontal="6dp"
+                android:paddingHorizontal="10dp"
                 android:text="Edit"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
-                android:focusable="true"
-            android:paddingStart="10dp" 
-            android:paddingEnd="10dp" />
+                android:focusable="true"/>
 
             <TextView
                 android:id="@+id/btnUserDelete"
                 android:layout_width="wrap_content"
-                android:layout_height="44dp"
+                android:minWidth="44dp"
+                android:layout_height="36dp"
                 android:gravity="center"
-                android:paddingHorizontal="6dp"
+                android:paddingHorizontal="10dp"
                 android:text="Hapus"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:clickable="true"
-                android:focusable="true"
-            android:paddingStart="10dp" 
-            android:paddingEnd="10dp" />
+                android:focusable="true"/>
         </LinearLayout>
     </LinearLayout>
 
@@ -478,30 +454,6 @@
                 android:textColor="@color/text"
                 android:textSize="13.5sp"
                 android:fontFamily="sans-serif-medium"/>
-
-            <TextView
-                android:id="@+id/typingSparkle"
-                android:layout_width="1dp"
-                android:layout_height="1dp"
-                android:visibility="gone"/>
-
-            <View
-                android:id="@+id/dot1"
-                android:layout_width="1dp"
-                android:layout_height="1dp"
-                android:visibility="gone"/>
-
-            <View
-                android:id="@+id/dot2"
-                android:layout_width="1dp"
-                android:layout_height="1dp"
-                android:visibility="gone"/>
-
-            <View
-                android:id="@+id/dot3"
-                android:layout_width="1dp"
-                android:layout_height="1dp"
-                android:visibility="gone"/>
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>

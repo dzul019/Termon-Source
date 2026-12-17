@@ -1,5 +1,7 @@
 package com.ilmi.termon.ui.fragment;
 
+import com.ilmi.termon.ui.BottomSheetHelper;
+
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
@@ -9,6 +11,9 @@ import android.app.Activity;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.transition.AutoTransition;
+import android.transition.TransitionManager;
 import android.os.Environment;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
@@ -36,6 +41,7 @@ import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.animation.Interpolator;
 import android.view.animation.PathInterpolator;
 import android.widget.EditText;
 import android.widget.ImageButton;
@@ -130,7 +136,11 @@ public class AgentFragment extends Fragment {
     private AISandboxTerminal sandboxTerminal;
     private String currentSessionId;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private ObjectAnimator statusPulse;
+    private static final Interpolator EASE_OUT = new PathInterpolator(0.22f, 1.00f, 0.36f, 1.00f);
+    private static final Interpolator EASE_EXIT = new PathInterpolator(0.40f, 0.00f, 1.00f, 1.00f);
+    private ObjectAnimator enhancePulse;
+    private Runnable refreshModeToggleRunnable;
+    private boolean btnScrollBottomHiding = false;
     private final List<Uri> attachedUris = new ArrayList<>();
     private final List<String> attachedNames = new ArrayList<>();
     private Uri attachedUri = null;
@@ -145,6 +155,9 @@ public class AgentFragment extends Fragment {
     private volatile boolean isBusy = false;
     private volatile boolean streamCancelled = false;
     private final java.util.concurrent.atomic.AtomicLong activeRequestSeq = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.List<BottomSheetDialog> activeDialogs = new ArrayList<>();
+    private Runnable activeStreamTick = null;
+    private int activeStreamingPos = -1;
     private String lastUserPrompt = "";
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -233,36 +246,37 @@ public class AgentFragment extends Fragment {
                 showTaskProgressSheet();
             });
         }
+        AgentBrain.INCOGNITO_MODE = incognitoMode;
+        AgentBrain.ACTIVE_STUDIO_MODE = activeStudioKey;
         Runnable refreshModeToggle = () -> {
             Context c = getContext();
             if (c == null) return;
             boolean isTask = AgentBrain.TASK_MODE;
             boolean isDeep = AgentBrain.DEEP_MODE;
-            if (btnModeObrolan != null) {
-                btnModeObrolan.setBackgroundResource(!isTask ? R.drawable.active_pill_bg : android.R.color.transparent);
-                btnModeObrolan.setTextColor(ContextCompat.getColor(c, !isTask ? R.color.bg : R.color.text_secondary));
-            }
-            if (btnModeTugas != null) {
-                btnModeTugas.setBackgroundResource(isTask ? R.drawable.active_pill_bg : android.R.color.transparent);
-                btnModeTugas.setTextColor(ContextCompat.getColor(c, isTask ? R.color.bg : R.color.text_secondary));
-            }
+            styleQuietSegment(btnModeObrolan, c, !isTask);
+            styleQuietSegment(btnModeTugas, c, isTask);
             if (taskDepthBar != null) {
-                taskDepthBar.setVisibility(isTask ? View.VISIBLE : View.GONE);
+                boolean hasChatMsgs = chatAdapter != null && chatAdapter.getItemCount() > 0;
+                int targetVis = (isTask && !hasChatMsgs) ? View.VISIBLE : View.GONE;
+                if (taskDepthBar.getVisibility() != targetVis) {
+                    if (modeSwitchBar instanceof ViewGroup && modeSwitchBar.isLaidOut() && AnimationHelper.animationsEnabled()) {
+                        AutoTransition tr = new AutoTransition();
+                        tr.setDuration(180);
+                        tr.setInterpolator(AnimationHelper.EASE_OUT);
+                        TransitionManager.beginDelayedTransition((ViewGroup) modeSwitchBar, tr);
+                    }
+                    taskDepthBar.setVisibility(targetVis);
+                }
             }
-            if (btnDepthClean != null) {
-                btnDepthClean.setBackgroundResource(!isDeep ? R.drawable.active_pill_bg : android.R.color.transparent);
-                btnDepthClean.setTextColor(ContextCompat.getColor(c, !isDeep ? R.color.on_accent : R.color.text_secondary));
-            }
-            if (btnDepthDeep != null) {
-                btnDepthDeep.setBackgroundResource(isDeep ? R.drawable.active_pill_bg : android.R.color.transparent);
-                btnDepthDeep.setTextColor(ContextCompat.getColor(c, isDeep ? R.color.on_accent : R.color.text_secondary));
-            }
+            styleQuietSegment(btnDepthClean, c, !isDeep);
+            styleQuietSegment(btnDepthDeep, c, isDeep);
             if (chatInput != null && (activeStudioKey == null || activeStudioKey.isEmpty())) {
                 chatInput.setHint(isTask
                     ? (isDeep ? "Mode Deep aktif: inspeksi APK, binary, web, sistem..." : "Jelaskan tugas proyek (Study -> Build -> Check)...")
                     : "Tulis pesan atau perintah HP...");
             }
         };
+        refreshModeToggleRunnable = refreshModeToggle;
         refreshModeToggle.run();
         if (btnDepthClean != null) {
             AnimationHelper.attachPressScale(btnDepthClean);
@@ -350,7 +364,20 @@ public class AgentFragment extends Fragment {
                     return;
                 }
                 btnEnhance.setEnabled(false);
-                btnEnhance.animate().alpha(0.4f).rotation(24f).setDuration(220L).start();
+                btnEnhance.animate().cancel();
+                if (enhancePulse != null) {
+                    enhancePulse.cancel();
+                    enhancePulse = null;
+                }
+                if (AnimationHelper.animationsEnabled()) {
+                    enhancePulse = ObjectAnimator.ofFloat(btnEnhance, "alpha", 1f, 0.38f);
+                    enhancePulse.setDuration(520L);
+                    enhancePulse.setRepeatMode(ValueAnimator.REVERSE);
+                    enhancePulse.setRepeatCount(ValueAnimator.INFINITE);
+                    enhancePulse.start();
+                } else {
+                    btnEnhance.setAlpha(0.5f);
+                }
                 Context ctx = getContext();
                 new Thread(() -> {
                     String aiOut = "";
@@ -370,7 +397,12 @@ public class AgentFragment extends Fragment {
                     mainHandler.post(() -> {
                         if (!isAdded()) return;
                         btnEnhance.setEnabled(true);
-                        btnEnhance.animate().alpha(1f).rotation(0f).setDuration(180L).start();
+                        if (enhancePulse != null) {
+                            enhancePulse.cancel();
+                            enhancePulse = null;
+                        }
+                        btnEnhance.animate().cancel();
+                        btnEnhance.animate().alpha(1f).rotation(0f).setDuration(160L).setInterpolator(EASE_OUT).start();
                         if (chatInput != null) {
                             chatInput.setText(finalOut);
                             chatInput.setSelection(finalOut.length());
@@ -532,7 +564,7 @@ public class AgentFragment extends Fragment {
         int colAccent = ContextCompat.getColor(ctx, R.color.accent);
         int colBg = ContextCompat.getColor(ctx, R.color.bg);
 
-        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        BottomSheetDialog sheet = trackDialog(new BottomSheetDialog(ctx));
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundResource(R.drawable.sheet_bg);
@@ -828,22 +860,38 @@ public class AgentFragment extends Fragment {
         Context ctx = getContext();
         if (ctx == null || chipActiveMode == null) return;
         boolean supportsThink = AIConfig.modelSupportsThinking(AIConfig.USER_MODEL);
-        String badge = "";
+        List<String> parts = new ArrayList<>();
         if (AIConfig.IMAGE_GEN_MODE) {
-            badge = "Gambar";
-        } else if (supportsThink && "high".equals(AIConfig.THINKING_LEVEL)) {
-            badge = "Mendalam";
-        } else if (supportsThink && "off".equals(AIConfig.THINKING_LEVEL)) {
-            badge = "Cepat";
-        } else if (AIConfig.STYLE_TEMPERATURE < 0.4f) {
-            badge = "Presisi";
-        } else if (AIConfig.STYLE_TEMPERATURE > 0.85f) {
-            badge = "Kreatif";
+            parts.add("Gambar");
         }
-        if (badge.isEmpty()) {
+        if (AIConfig.STYLE_TEMPERATURE < 0.4f) {
+            parts.add("Presisi");
+        } else if (AIConfig.STYLE_TEMPERATURE > 0.85f) {
+            parts.add("Kreatif");
+        }
+        if (supportsThink) {
+            if ("high".equals(AIConfig.THINKING_LEVEL)) {
+                parts.add("Mendalam");
+            } else if ("low".equals(AIConfig.THINKING_LEVEL)) {
+                parts.add("Ringkas");
+            } else if ("off".equals(AIConfig.THINKING_LEVEL)) {
+                parts.add("Cepat");
+            }
+        }
+        if (incognitoMode) {
+            parts.add("Incognito");
+        } else if (!AIConfig.CORTEX_ENABLED) {
+            parts.add("Cortex Off");
+        }
+        if (parts.isEmpty()) {
             chipActiveMode.setVisibility(View.GONE);
         } else {
-            chipActiveMode.setText(badge);
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < parts.size(); i++) {
+                if (i > 0) sb.append(" · ");
+                sb.append(parts.get(i));
+            }
+            chipActiveMode.setText(sb.toString());
             chipActiveMode.setVisibility(View.VISIBLE);
         }
     }
@@ -852,20 +900,6 @@ public class AgentFragment extends Fragment {
         if (txtAiStatus != null) txtAiStatus.setText(label);
         if (aiStatusRow != null) {
             aiStatusRow.setVisibility(View.GONE);
-        }
-        if (aiStatusDot == null) return;
-        if (statusPulse != null) {
-            statusPulse.cancel();
-            statusPulse = null;
-        }
-        if (busy) {
-            statusPulse = ObjectAnimator.ofFloat(aiStatusDot, "alpha", 0.25f, 1f);
-            statusPulse.setDuration(550L);
-            statusPulse.setRepeatMode(ValueAnimator.REVERSE);
-            statusPulse.setRepeatCount(ValueAnimator.INFINITE);
-            statusPulse.start();
-        } else {
-            aiStatusDot.setAlpha(1f);
         }
     }
 
@@ -919,7 +953,7 @@ public class AgentFragment extends Fragment {
         Context ctx = getContext();
         if (ctx == null) return;
         AIConfig.load(ctx);
-        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        BottomSheetDialog sheet = trackDialog(new BottomSheetDialog(ctx));
         View content = LayoutInflater.from(ctx).inflate(R.layout.sheet_model_picker, null);
         sheet.setContentView(content);
 
@@ -975,7 +1009,7 @@ public class AgentFragment extends Fragment {
                 for (String m : activePool) {
                     String low = m.toLowerCase();
                     if (!q.isEmpty() && !low.contains(q)) continue;
-                    boolean looksFree = low.endsWith(":free") || low.equals("openrouter/free") || AIConfig.PROVIDER_GROQ.equals(prov);
+                    boolean looksFree = low.endsWith(":free") || low.equals("openrouter/free");
                     if (freeOnly[0] && !looksFree) continue;
                     filtered.add(m);
                 }
@@ -1031,6 +1065,24 @@ public class AgentFragment extends Fragment {
                     if (savedModel != null && !savedModel.isEmpty()) activePool.add(savedModel);
                     for (String m : AIConfig.getModelsForProvider(prov)) {
                         if (!activePool.contains(m)) activePool.add(m);
+                    }
+                }
+                if (btnFree != null) {
+                    boolean hasFreeTag = false;
+                    for (String m : activePool) {
+                        String lm = m.toLowerCase(Locale.US);
+                        if (lm.endsWith(":free") || lm.equals("openrouter/free")) {
+                            hasFreeTag = true;
+                            break;
+                        }
+                    }
+                    if (!hasFreeTag) {
+                        freeOnly[0] = false;
+                        btnFree.setBackgroundResource(R.drawable.badge_bg);
+                        btnFree.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
+                        btnFree.setVisibility(View.GONE);
+                    } else {
+                        btnFree.setVisibility(View.VISIBLE);
                     }
                 }
                 applyFilter[0].run();
@@ -1209,11 +1261,13 @@ public class AgentFragment extends Fragment {
             btnSidebarIncognito.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 incognitoMode = !incognitoMode;
+                AgentBrain.INCOGNITO_MODE = incognitoMode;
                 btnSidebarIncognito.setText(incognitoMode ? "Incognito · ON" : "Incognito");
                 btnSidebarIncognito.setBackgroundResource(incognitoMode ? R.drawable.sidebar_btn_primary_bg : R.drawable.sidebar_btn_subtle_bg);
                 btnSidebarIncognito.setTextColor(ContextCompat.getColor(ctx, incognitoMode ? R.color.bg : R.color.text_secondary));
                 refreshModelPill();
-                Toast.makeText(ctx, incognitoMode ? "Mode Incognito aktif (obrolan tidak disimpan)" : "Mode Incognito mati", Toast.LENGTH_SHORT).show();
+                refreshFeatureChipBar();
+                Toast.makeText(ctx, incognitoMode ? "Mode Incognito aktif (obrolan & memori tidak disimpan)" : "Mode Incognito mati", Toast.LENGTH_SHORT).show();
             });
         }
         renderSidebarProjectTags();
@@ -1360,7 +1414,7 @@ public class AgentFragment extends Fragment {
         chatSidebar.animate()
             .translationX(0f)
             .setDuration(280L)
-            .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f))
+            .setInterpolator(EASE_OUT)
             .start();
         if (sidebarSessionList != null && AnimationHelper.animationsEnabled()) {
             sidebarSessionList.setAlpha(0.55f);
@@ -1370,7 +1424,7 @@ public class AgentFragment extends Fragment {
                 .translationX(0f)
                 .setDuration(240L)
                 .setStartDelay(50L)
-                .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f))
+                .setInterpolator(EASE_OUT)
                 .start();
         }
     }
@@ -1389,7 +1443,7 @@ public class AgentFragment extends Fragment {
         chatSidebar.animate()
             .translationX(-widthPx)
             .setDuration(180L)
-            .setInterpolator(new PathInterpolator(0.4f, 0f, 1f, 1f))
+            .setInterpolator(EASE_EXIT)
             .withEndAction(() -> {
                 if (!sidebarOpen && chatSidebar != null) chatSidebar.setVisibility(View.GONE);
             }).start();
@@ -1410,6 +1464,7 @@ public class AgentFragment extends Fragment {
         if (chatList != null) chatList.setVisibility(View.GONE);
         if (welcomeContainer != null) welcomeContainer.setVisibility(View.VISIBLE);
         if (modeSwitchBar != null) modeSwitchBar.setVisibility(View.VISIBLE);
+        if (refreshModeToggleRunnable != null) refreshModeToggleRunnable.run();
         liveTaskSteps.clear();
         if (btnTaskProgress != null) btnTaskProgress.setVisibility(View.GONE);
         setAiStatus("Siap", false);
@@ -1435,6 +1490,8 @@ public class AgentFragment extends Fragment {
         boolean hasMsgs = !s.messages.isEmpty();
         if (welcomeContainer != null) welcomeContainer.setVisibility(hasMsgs ? View.GONE : View.VISIBLE);
         if (modeSwitchBar != null) modeSwitchBar.setVisibility(hasMsgs ? View.GONE : View.VISIBLE);
+        if (refreshModeToggleRunnable != null) refreshModeToggleRunnable.run();
+        if (taskDepthBar != null && hasMsgs) taskDepthBar.setVisibility(View.GONE);
         liveTaskSteps.clear();
         String lastTrace = "";
         for (ChatSessionStore.MessageItem m : s.messages) {
@@ -1514,6 +1571,7 @@ public class AgentFragment extends Fragment {
                     if (chatList != null) chatList.setVisibility(View.GONE);
                     if (welcomeContainer != null) welcomeContainer.setVisibility(View.VISIBLE);
                     if (modeSwitchBar != null) modeSwitchBar.setVisibility(View.VISIBLE);
+                    if (refreshModeToggleRunnable != null) refreshModeToggleRunnable.run();
                     if (btnTaskProgress != null) btnTaskProgress.setVisibility(View.GONE);
                     liveTaskSteps.clear();
                 }
@@ -1560,20 +1618,22 @@ public class AgentFragment extends Fragment {
                 public void onScrolled(@NonNull RecyclerView rv, int dx, int dy) {
                     boolean canDown = rv.canScrollVertically(1);
                     if (!canDown) userFollowingBottom = true;
-                    if (canDown && btnScrollBottom.getVisibility() != View.VISIBLE) {
+                    if (canDown && (btnScrollBottom.getVisibility() != View.VISIBLE || btnScrollBottomHiding)) {
+                        btnScrollBottomHiding = false;
+                        btnScrollBottom.animate().cancel();
                         btnScrollBottom.setAlpha(0f);
                         btnScrollBottom.setScaleX(0.76f);
                         btnScrollBottom.setScaleY(0.76f);
                         btnScrollBottom.setVisibility(View.VISIBLE);
-                        btnScrollBottom.animate().alpha(1f).setDuration(140L).start();
+                        btnScrollBottom.animate().alpha(1f).setDuration(140L).setInterpolator(EASE_OUT).start();
                         SpringAnimation sx = new SpringAnimation(btnScrollBottom, DynamicAnimation.SCALE_X, 1f);
                         sx.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(0.62f);
                         sx.start();
                         SpringAnimation sy = new SpringAnimation(btnScrollBottom, DynamicAnimation.SCALE_Y, 1f);
                         sy.getSpring().setStiffness(SpringForce.STIFFNESS_MEDIUM).setDampingRatio(0.62f);
                         sy.start();
-                    } else if (!canDown && btnScrollBottom.getVisibility() == View.VISIBLE) {
-                        btnScrollBottom.setVisibility(View.GONE);
+                    } else if (!canDown && btnScrollBottom.getVisibility() == View.VISIBLE && !btnScrollBottomHiding) {
+                        hideScrollBottomButton();
                     }
                 }
             });
@@ -1639,7 +1699,14 @@ public class AgentFragment extends Fragment {
                 activeRequestSeq.incrementAndGet();
                 streamCancelled = true;
                 AgentBrain.cancelActiveRequest();
-                mainHandler.removeCallbacksAndMessages(null);
+                if (activeStreamTick != null) {
+                    mainHandler.removeCallbacks(activeStreamTick);
+                    activeStreamTick = null;
+                }
+                if (chatAdapter != null && activeStreamingPos >= 0) {
+                    chatAdapter.setMessageStreaming(activeStreamingPos, false);
+                    activeStreamingPos = -1;
+                }
                 stopTtsPlayback();
                 if (chatAdapter != null) chatAdapter.stopVoiceNotePlayback();
                 chatAdapter.hideTyping();
@@ -1657,9 +1724,54 @@ public class AgentFragment extends Fragment {
         });
     }
 
+    private void hideScrollBottomButton() {
+        if (btnScrollBottom == null || btnScrollBottom.getVisibility() != View.VISIBLE) return;
+        if (!AnimationHelper.animationsEnabled()) {
+            btnScrollBottomHiding = false;
+            btnScrollBottom.setVisibility(View.GONE);
+            btnScrollBottom.setAlpha(1f);
+            btnScrollBottom.setScaleX(1f);
+            btnScrollBottom.setScaleY(1f);
+            return;
+        }
+        btnScrollBottomHiding = true;
+        btnScrollBottom.animate().cancel();
+        btnScrollBottom.animate()
+            .alpha(0f)
+            .scaleX(0.76f)
+            .scaleY(0.76f)
+            .setDuration(130L)
+            .setInterpolator(EASE_EXIT)
+            .withEndAction(() -> {
+                if (btnScrollBottomHiding && btnScrollBottom != null) {
+                    btnScrollBottomHiding = false;
+                    btnScrollBottom.setVisibility(View.GONE);
+                    btnScrollBottom.setAlpha(1f);
+                    btnScrollBottom.setScaleX(1f);
+                    btnScrollBottom.setScaleY(1f);
+                }
+            })
+            .start();
+    }
+
+    private void scrollChatToBottomDuringStream() {
+        if (chatList == null || chatAdapter == null || chatAdapter.getItemCount() == 0) return;
+        if (!userFollowingBottom) return;
+        if (chatList.getScrollState() != RecyclerView.SCROLL_STATE_IDLE) return;
+        int last = chatAdapter.getItemCount() - 1;
+        RecyclerView.LayoutManager lm = chatList.getLayoutManager();
+        if (lm instanceof LinearLayoutManager) {
+            ((LinearLayoutManager) lm).scrollToPositionWithOffset(last, -100000);
+        } else {
+            chatList.scrollToPosition(last);
+        }
+    }
+
     private void scrollChatToExactBottom() {
         if (chatList == null || chatAdapter == null || chatAdapter.getItemCount() == 0) return;
-        chatList.stopScroll();
+        if (chatList.getScrollState() == RecyclerView.SCROLL_STATE_IDLE) {
+            chatList.stopScroll();
+        }
         int last = chatAdapter.getItemCount() - 1;
         RecyclerView.LayoutManager lm = chatList.getLayoutManager();
         if (lm instanceof LinearLayoutManager) {
@@ -1668,11 +1780,11 @@ public class AgentFragment extends Fragment {
             chatList.scrollToPosition(last);
         }
         chatList.post(() -> {
-            if (chatList != null && chatList.canScrollVertically(1)) {
+            if (chatList != null && userFollowingBottom && chatList.getScrollState() == RecyclerView.SCROLL_STATE_IDLE && chatList.canScrollVertically(1)) {
                 chatList.scrollBy(0, 100000);
             }
             if (btnScrollBottom != null && chatList != null && !chatList.canScrollVertically(1)) {
-                btnScrollBottom.setVisibility(View.GONE);
+                hideScrollBottomButton();
             }
         });
     }
@@ -1700,18 +1812,6 @@ public class AgentFragment extends Fragment {
             return "Cari referensi repo GitHub paling populer dan terverifikasi lengkap dengan tautannya untuk: " + clean;
         }
         return "Jelaskan secara ringkas, terstruktur, dan langsung ke inti: " + clean;
-    }
-
-    private void bindPromptLabCard(View card, String template) {
-        if (card == null) return;
-        AnimationHelper.attachPressScale(card);
-        card.setOnClickListener(v -> {
-            HapticFeedback.tap(v);
-            if (chatInput == null) return;
-            chatInput.setText(template);
-            chatInput.setSelection(template.length());
-            chatInput.requestFocus();
-        });
     }
 
     private void updateAttachmentThumb(Uri uri) {
@@ -1832,12 +1932,17 @@ public class AgentFragment extends Fragment {
         isBusy = busy;
         if (btnSend != null) {
             int nextIcon = busy ? R.drawable.ic_stop : R.drawable.ic_send;
+            btnSend.animate().cancel();
             if (AnimationHelper.animationsEnabled()) {
-                btnSend.animate().scaleX(0.78f).scaleY(0.78f).alpha(0.6f).setDuration(90L).withEndAction(() -> {
+                btnSend.animate().scaleX(0.78f).scaleY(0.78f).alpha(0.6f).setDuration(90L).setInterpolator(EASE_EXIT).withEndAction(() -> {
+                    if (btnSend == null) return;
                     btnSend.setImageResource(nextIcon);
-                    btnSend.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(140L).start();
+                    btnSend.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(140L).setInterpolator(EASE_OUT).start();
                 }).start();
             } else {
+                btnSend.setAlpha(1f);
+                btnSend.setScaleX(1f);
+                btnSend.setScaleY(1f);
                 btnSend.setImageResource(nextIcon);
             }
         }
@@ -1953,25 +2058,30 @@ public class AgentFragment extends Fragment {
     }
 
     private void streamAiResponse(String fullText, String trace, String fileOut) {
+        final long streamReqSeq = activeRequestSeq.get();
         final String safe = (fullText != null && !fullText.isEmpty()) ? fullText : "Tidak ada balasan dari AI.";
         final int pos = chatAdapter.addMessage("", false, trace, fileOut);
+        activeStreamingPos = pos;
         chatAdapter.setMessageStreaming(pos, true);
         setAiStatus("Menulis jawaban...", true);
         final int len = safe.length();
         final int baseStep = len > 2400 ? Math.max(48, len / 32) : (len > 600 ? Math.max(16, len / 38) : Math.max(6, len / 30));
         final int[] cursor = {0};
-        final boolean[] followBottom = {true};
 
+        if (activeStreamTick != null) {
+            mainHandler.removeCallbacks(activeStreamTick);
+            activeStreamTick = null;
+        }
         Runnable tick = new Runnable() {
             @Override
             public void run() {
-                if (!isAdded() || getActivity() == null || streamCancelled) {
+                if (!isAdded() || getActivity() == null || streamCancelled || activeRequestSeq.get() != streamReqSeq) {
+                    if (chatAdapter != null) chatAdapter.setMessageStreaming(pos, false);
+                    if (activeStreamingPos == pos) activeStreamingPos = -1;
+                    if (activeStreamTick == this) activeStreamTick = null;
                     setBusyMode(false);
                     setAiStatus("Siap", false);
                     return;
-                }
-                if (chatList != null && chatList.canScrollVertically(1)) {
-                    followBottom[0] = false;
                 }
                 int next = Math.min(len, cursor[0] + baseStep);
                 if (next < len) {
@@ -1980,12 +2090,12 @@ public class AgentFragment extends Fragment {
                 }
                 cursor[0] = next;
                 chatAdapter.updateMessageAt(pos, safe.substring(0, cursor[0]));
-                if (followBottom[0] && chatList != null) {
-                    chatList.scrollToPosition(Math.max(0, chatAdapter.getItemCount() - 1));
-                }
-                if (cursor[0] < len) mainHandler.postDelayed(this, 24L);
+                scrollChatToBottomDuringStream();
+                if (cursor[0] < len) mainHandler.postDelayed(this, 16L);
                 else {
                     chatAdapter.setMessageStreaming(pos, false);
+                    if (activeStreamingPos == pos) activeStreamingPos = -1;
+                    if (activeStreamTick == this) activeStreamTick = null;
                     chatAdapter.setMessageMetrics(pos, AgentBrain.getLastMetricsSummary());
                     setBusyMode(false);
                     setAiStatus("Siap", false);
@@ -1995,7 +2105,25 @@ public class AgentFragment extends Fragment {
                 }
             }
         };
+        activeStreamTick = tick;
         mainHandler.post(tick);
+    }
+
+    private void styleQuietSegment(TextView tv, Context c, boolean active) {
+        if (tv == null || c == null) return;
+        if (active) {
+            float d = c.getResources().getDisplayMetrics().density;
+            GradientDrawable bg = new GradientDrawable();
+            bg.setShape(GradientDrawable.RECTANGLE);
+            bg.setCornerRadius(10f * d);
+            bg.setColor(ContextCompat.getColor(c, R.color.card3));
+            bg.setStroke(Math.max(1, (int) (0.75f * d)), ContextCompat.getColor(c, R.color.stroke));
+            tv.setBackground(bg);
+            tv.setTextColor(ContextCompat.getColor(c, R.color.text));
+        } else {
+            tv.setBackgroundResource(android.R.color.transparent);
+            tv.setTextColor(ContextCompat.getColor(c, R.color.text_secondary));
+        }
     }
 
     private void sendUserPrompt(String rawMsg) {
@@ -2007,6 +2135,7 @@ public class AgentFragment extends Fragment {
         com.ilmi.termon.agent.AISandboxTerminal.setActiveSessionId(getContext(), currentSessionId);
         if (welcomeContainer != null) welcomeContainer.setVisibility(View.GONE);
         if (modeSwitchBar != null) modeSwitchBar.setVisibility(View.GONE);
+        if (taskDepthBar != null) taskDepthBar.setVisibility(View.GONE);
         if (chatList != null) chatList.setVisibility(View.VISIBLE);
 
         final List<Uri> pendingUris = new ArrayList<>(attachedUris);
@@ -2043,9 +2172,25 @@ public class AgentFragment extends Fragment {
         chatAdapter.setTypingStatus(pendingUri != null ? "Menyalin file ke sandbox..." : "Memahami pesan...");
         taskStepCounter = 0;
         liveTaskSteps.clear();
-        boolean isTaskRun = AgentBrain.TASK_MODE || isStoredTaskSession(currentSessionId) || pendingUri != null;
+        boolean hasNonImageAttachment = false;
+        Context attachCtx = getContext();
+        for (int fi = 0; fi < pendingUris.size(); fi++) {
+            Uri u = pendingUris.get(fi);
+            String fn = fi < pendingNames.size() && pendingNames.get(fi) != null ? pendingNames.get(fi).toLowerCase(Locale.ROOT) : "";
+            String mime = attachCtx != null && u != null ? attachCtx.getContentResolver().getType(u) : null;
+            boolean isImg = (mime != null && mime.startsWith("image/"))
+                || fn.endsWith(".jpg") || fn.endsWith(".jpeg") || fn.endsWith(".png") || fn.endsWith(".webp") || fn.endsWith(".gif");
+            if (!isImg) {
+                hasNonImageAttachment = true;
+                break;
+            }
+        }
+        boolean isTaskRun = AgentBrain.TASK_MODE || isStoredTaskSession(currentSessionId) || hasNonImageAttachment;
         if (isTaskRun) {
-            AgentBrain.TASK_MODE = true;
+            if (!AgentBrain.TASK_MODE) {
+                AgentBrain.TASK_MODE = true;
+                if (refreshModeToggleRunnable != null) refreshModeToggleRunnable.run();
+            }
             markSessionAsTask(currentSessionId);
             liveTaskSteps.add("Membaca & memetakan file proyek");
             if (btnTaskProgress != null) btnTaskProgress.setVisibility(View.VISIBLE);
@@ -2132,13 +2277,12 @@ public class AgentFragment extends Fragment {
                             chatAdapter.hideTyping();
                             if (livePos[0] < 0) {
                                 livePos[0] = chatAdapter.addMessage(partial, false, "", "");
+                                activeStreamingPos = livePos[0];
                                 chatAdapter.setMessageStreaming(livePos[0], true);
                             } else {
                                 chatAdapter.updateMessageAt(livePos[0], partial);
                             }
-                            if (userFollowingBottom && chatList != null) {
-                                scrollChatToExactBottom();
-                            }
+                            scrollChatToBottomDuringStream();
                         });
                     }
                 },
@@ -2148,6 +2292,13 @@ public class AgentFragment extends Fragment {
                             if (activeRequestSeq.get() != myReqSeq) return;
                             chatAdapter.hideTyping();
                             if (streamCancelled) {
+                                if (livePos[0] >= 0) {
+                                    chatAdapter.setMessageStreaming(livePos[0], false);
+                                }
+                                if (activeStreamingPos >= 0) {
+                                    chatAdapter.setMessageStreaming(activeStreamingPos, false);
+                                    activeStreamingPos = -1;
+                                }
                                 setBusyMode(false);
                                 setAiStatus("Siap", false);
                                 return;
@@ -2155,19 +2306,10 @@ public class AgentFragment extends Fragment {
                             String safeReply = reply != null ? reply : "Tidak ada balasan dari AI.";
                             if (sessionStore != null && !incognitoMode) sessionStore.appendMessage(currentSessionId, "assistant", safeReply, trace, fileOut);
                             if (livePos[0] >= 0) {
-                                int finalPos;
-                                if ((trace != null && !trace.isEmpty()) || (fileOut != null && !fileOut.isEmpty())) {
-                                    chatAdapter.removeLastAssistantIfPresent();
-                                    finalPos = chatAdapter.addMessage(safeReply, false, trace, fileOut);
-                                } else {
-                                    chatAdapter.updateMessageAt(livePos[0], safeReply);
-                                    finalPos = livePos[0];
-                                }
-                                chatAdapter.setMessageStreaming(finalPos, false);
-                                chatAdapter.setMessageMetrics(finalPos, AgentBrain.getLastMetricsSummary());
-                                if (followStream[0] && chatList != null) {
-                                    chatList.scrollToPosition(Math.max(0, chatAdapter.getItemCount() - 1));
-                                }
+                                int finalPos = livePos[0];
+                                chatAdapter.finalizeStreamedMessage(finalPos, safeReply, trace, fileOut, AgentBrain.getLastMetricsSummary());
+                                if (activeStreamingPos == finalPos) activeStreamingPos = -1;
+                                scrollChatToBottomDuringStream();
                                 setBusyMode(false);
                                 setAiStatus("Siap", false);
                                 if (autoSpeakReplies && !streamCancelled) {
@@ -2286,7 +2428,7 @@ public class AgentFragment extends Fragment {
         android.content.SharedPreferences sp = ctx.getApplicationContext()
             .getSharedPreferences("termon_tts_prefs", Context.MODE_PRIVATE);
         String savedName = sp.getString("voice_name", "");
-        float rate = sp.getFloat("voice_rate", 0.96f);
+        float rate = sp.getFloat("voice_rate", 1.0f);
         float pitch = sp.getFloat("voice_pitch", 1.00f);
         tts.setSpeechRate(rate);
         tts.setPitch(pitch);
@@ -2320,7 +2462,7 @@ public class AgentFragment extends Fragment {
     private void showVoicePickerDialog() {
         Context ctx = getContext();
         if (ctx == null) return;
-        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        BottomSheetDialog sheet = trackDialog(new BottomSheetDialog(ctx));
         View content = LayoutInflater.from(ctx).inflate(R.layout.sheet_voice_picker, null);
         sheet.setContentView(content);
 
@@ -2334,12 +2476,28 @@ public class AgentFragment extends Fragment {
 
         if (btnDone != null) btnDone.setOnClickListener(v -> sheet.dismiss());
 
-        float curRate = sp.getFloat("voice_rate", 1.08f);
+        final String[][] modes = {
+            {CloudTtsPlayer.MODE_CLOUD_ID, "Suara Cloud Indonesia", "Gratis · Lembut & jernih"},
+            {CloudTtsPlayer.MODE_API_NOVA, "Nova (API Audio)", "Hangat · Pakai endpoint API aktif"},
+            {CloudTtsPlayer.MODE_API_SHIMMER, "Shimmer (API Audio)", "Halus · Pakai endpoint API aktif"},
+            {CloudTtsPlayer.MODE_API_ONYX, "Onyx (API Audio)", "Rendah · Pakai endpoint API aktif"},
+            {CloudTtsPlayer.MODE_DEVICE, "Suara Perangkat", "Offline cadangan"}
+        };
+
+        float curRate = sp.getFloat("voice_rate", 1.0f);
         if (seekRate != null) seekRate.setProgress(Math.max(0, Math.min(50, Math.round((curRate - 0.75f) * 100f))));
         if (tvRateVal != null) tvRateVal.setText(String.format(Locale.US, "%.2fx", curRate));
 
         Runnable speakPreview = () -> {
-            String sample = "Halo, ini suara Xiaoxiao Multilingual Neural yang aktif di Termon.";
+            String activeMode = sp.getString("voice_mode", CloudTtsPlayer.MODE_CLOUD_ID);
+            String voiceLabel = "Suara Cloud Indonesia";
+            for (String[] m : modes) {
+                if (activeMode.equals(m[0])) {
+                    voiceLabel = m[1];
+                    break;
+                }
+            }
+            String sample = "Halo, ini pratinjau " + voiceLabel + " yang aktif di Termon.";
             speakWithNarrator(sample, -1);
         };
 
@@ -2362,14 +2520,6 @@ public class AgentFragment extends Fragment {
                 @Override public void onStopTrackingTouch(SeekBar sb) { speakPreview.run(); }
             });
         }
-
-        final String[][] modes = {
-            {CloudTtsPlayer.MODE_CLOUD_ID, "Suara Cloud Indonesia", "Gratis · Lembut & jernih"},
-            {CloudTtsPlayer.MODE_API_NOVA, "Nova (API Audio)", "Hangat · Pakai endpoint API aktif"},
-            {CloudTtsPlayer.MODE_API_SHIMMER, "Shimmer (API Audio)", "Halus · Pakai endpoint API aktif"},
-            {CloudTtsPlayer.MODE_API_ONYX, "Onyx (API Audio)", "Rendah · Pakai endpoint API aktif"},
-            {CloudTtsPlayer.MODE_DEVICE, "Suara Perangkat", "Offline cadangan"}
-        };
 
         final float d = ctx.getResources().getDisplayMetrics().density;
         final Runnable[] renderModes = new Runnable[1];
@@ -2474,7 +2624,7 @@ public class AgentFragment extends Fragment {
         };
         final int[] step = {0};
 
-        BottomSheetDialog guide = new BottomSheetDialog(ctx);
+        BottomSheetDialog guide = trackDialog(new BottomSheetDialog(ctx));
         View content = LayoutInflater.from(ctx).inflate(R.layout.sheet_guide_card, null);
         guide.setContentView(content);
         guide.setCancelable(true);
@@ -2551,7 +2701,7 @@ public class AgentFragment extends Fragment {
                 slideBody.setAlpha(0f);
                 slideBody.setTranslationX(14f * d);
                 slideBody.animate().alpha(1f).translationX(0f).setDuration(200L)
-                    .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
+                    .setInterpolator(EASE_OUT).start();
             }
         };
         render.run();
@@ -2609,7 +2759,7 @@ public class AgentFragment extends Fragment {
         android.content.SharedPreferences sp = ctx.getApplicationContext()
             .getSharedPreferences("termon_tts_prefs", Context.MODE_PRIVATE);
         String mode = sp.getString("voice_mode", CloudTtsPlayer.MODE_CLOUD_ID);
-        float rate = sp.getFloat("voice_rate", 1.12f);
+        float rate = sp.getFloat("voice_rate", 1.0f);
 
         if (!CloudTtsPlayer.MODE_DEVICE.equals(mode)) {
             if (position >= 0) {
@@ -2672,47 +2822,19 @@ public class AgentFragment extends Fragment {
         }
     }
 
-    private String stripMarkdownForSpeech(String text) {
-        if (text == null) return "";
-        String s = text.replaceAll("```[\\s\\S]*?```", "\nBerikut cuplikan kodenya.\n");
-        s = s.replaceAll("\\[([^\\]]+)\\]\\((https?://[^)]+)\\)", "$1");
-        s = s.replace("->", " lalu ");
-        s = s.replace("·", ", ");
-        String[] ordinals = {"Pertama", "Kedua", "Ketiga", "Keempat", "Kelima", "Keenam", "Ketujuh", "Kedelapan"};
-        String[] rawLines = s.split("\\r?\\n");
-        StringBuilder out = new StringBuilder();
-        int bulletIdx = 0;
-        for (String ln : rawLines) {
-            String t = ln.trim();
-            if (t.isEmpty()) continue;
-            if (t.startsWith("|") && t.endsWith("|")) continue;
-            boolean isBullet = t.startsWith("- ") || t.startsWith("* ") || t.startsWith("• ");
-            boolean isNum = t.matches("^\\d+[.)]\\s+.*");
-            if (isBullet || isNum) {
-                String body = isBullet ? t.substring(2).trim() : t.replaceFirst("^\\d+[.)]\\s+", "").trim();
-                String lead = bulletIdx < ordinals.length ? ordinals[bulletIdx] : "Berikutnya";
-                bulletIdx++;
-                if (out.length() > 0) out.append(" ");
-                out.append(lead).append(", ").append(body);
-                if (!body.endsWith(".") && !body.endsWith("!") && !body.endsWith("?")) out.append(".");
-            } else {
-                bulletIdx = 0;
-                if (out.length() > 0) out.append(" ");
-                out.append(t);
-                if (!t.endsWith(".") && !t.endsWith("!") && !t.endsWith("?") && !t.endsWith(":")) out.append(".");
-            }
-        }
-        String res = out.toString().replaceAll("[#*_`>~•|]", " ");
-        res = res.replaceAll("\\s+", " ").trim();
-        return res;
-    }
-
     private final Runnable vnTimerTick = new Runnable() {
         @Override public void run() {
             if (!vnRecording) return;
             long sec = Math.max(0L, (System.currentTimeMillis() - vnStartMs) / 1000L);
             if (tvVnRecordTimer != null) {
-                tvVnRecordTimer.setText(String.format(Locale.US, "Merekam VN · %02d:%02d", sec / 60L, sec % 60L));
+                String timerStr = String.format(Locale.US, "%02d:%02d", sec / 60L, sec % 60L);
+                String preview = vnTranscriptBuf.toString().trim();
+                if (!preview.isEmpty()) {
+                    if (preview.length() > 26) preview = "…" + preview.substring(preview.length() - 25);
+                    tvVnRecordTimer.setText(timerStr + " · " + preview);
+                } else {
+                    tvVnRecordTimer.setText("Merekam VN · " + timerStr);
+                }
             }
             if (vnRecordDot != null) {
                 float ampScale = 1.0f;
@@ -2722,11 +2844,48 @@ public class AgentFragment extends Fragment {
                         ampScale = 0.85f + Math.min(0.65f, (amp / 14000f) * 0.65f);
                     }
                 } catch (Throwable ignored) {}
-                vnRecordDot.animate().scaleX(ampScale).scaleY(ampScale).alpha(ampScale > 1.05f ? 1f : 0.55f).setDuration(140L).start();
+                vnRecordDot.animate().scaleX(ampScale).scaleY(ampScale).alpha(ampScale > 1.05f ? 1f : 0.55f).setDuration(55L).start();
             }
-            mainHandler.postDelayed(this, 180L);
+            mainHandler.postDelayed(this, 60L);
         }
     };
+
+    private void hideVnRecordBar() {
+        if (vnRecordDot != null) {
+            vnRecordDot.animate().cancel();
+            vnRecordDot.setScaleX(1f);
+            vnRecordDot.setScaleY(1f);
+            vnRecordDot.setAlpha(1f);
+        }
+        if (vnRecordBar == null || vnRecordBar.getVisibility() != View.VISIBLE) return;
+        if (!AnimationHelper.animationsEnabled()) {
+            vnRecordBar.setVisibility(View.GONE);
+            vnRecordBar.setAlpha(1f);
+            vnRecordBar.setScaleX(1f);
+            vnRecordBar.setScaleY(1f);
+            vnRecordBar.setTranslationY(0f);
+            return;
+        }
+        float d = getResources().getDisplayMetrics().density;
+        vnRecordBar.animate().cancel();
+        vnRecordBar.animate()
+            .alpha(0f)
+            .scaleX(0.96f)
+            .scaleY(0.96f)
+            .translationY(6f * d)
+            .setDuration(150L)
+            .setInterpolator(EASE_EXIT)
+            .withEndAction(() -> {
+                if (!vnRecording && vnRecordBar != null) {
+                    vnRecordBar.setVisibility(View.GONE);
+                    vnRecordBar.setAlpha(1f);
+                    vnRecordBar.setScaleX(1f);
+                    vnRecordBar.setScaleY(1f);
+                    vnRecordBar.setTranslationY(0f);
+                }
+            })
+            .start();
+    }
 
     private void startVoiceNoteRecording() {
         Context ctx = getContext();
@@ -2752,15 +2911,30 @@ public class AgentFragment extends Fragment {
             vnRecording = true;
             vnStartMs = System.currentTimeMillis();
             vnTranscriptBuf.setLength(0);
+            if (vnRecordDot != null) {
+                vnRecordDot.animate().cancel();
+                vnRecordDot.setScaleX(1f);
+                vnRecordDot.setScaleY(1f);
+                vnRecordDot.setAlpha(1f);
+            }
             if (vnRecordBar != null) {
+                vnRecordBar.animate().cancel();
                 vnRecordBar.setVisibility(View.VISIBLE);
                 if (AnimationHelper.animationsEnabled()) {
                     vnRecordBar.setAlpha(0f);
+                    vnRecordBar.setScaleX(0.96f);
+                    vnRecordBar.setScaleY(0.96f);
                     vnRecordBar.setTranslationY(8f * ctx.getResources().getDisplayMetrics().density);
-                    vnRecordBar.animate().alpha(1f).translationY(0f).setDuration(180L).start();
+                    vnRecordBar.animate().alpha(1f).scaleX(1f).scaleY(1f).translationY(0f).setDuration(180L).setInterpolator(EASE_OUT).start();
+                } else {
+                    vnRecordBar.setAlpha(1f);
+                    vnRecordBar.setScaleX(1f);
+                    vnRecordBar.setScaleY(1f);
+                    vnRecordBar.setTranslationY(0f);
                 }
             }
             mainHandler.post(vnTimerTick);
+            startSilentVnSpeechListener(ctx);
         } catch (Throwable ex) {
             cancelVoiceNoteRecording();
             Toast.makeText(ctx, "Gagal mulai rekam VN", Toast.LENGTH_SHORT).show();
@@ -2826,11 +3000,12 @@ public class AgentFragment extends Fragment {
             activeVnFile.delete();
         }
         activeVnFile = null;
-        if (vnRecordBar != null) vnRecordBar.setVisibility(View.GONE);
+        hideVnRecordBar();
     }
 
     private String transcribeVoiceNoteViaWhisper(Context ctx, String provider, java.io.File audioFile) {
         if (audioFile == null || !audioFile.exists()) return "";
+        java.net.HttpURLConnection conn = null;
         try {
             String apiKey = AIConfig.getKeyForProvider(ctx, provider);
             String baseUrl = AIConfig.getBaseUrlForProvider(ctx, provider);
@@ -2842,7 +3017,7 @@ public class AgentFragment extends Fragment {
             String endpoint = cleanBase + "/audio/transcriptions";
             String whisperModel = AIConfig.PROVIDER_GROQ.equals(provider) ? "whisper-large-v3-turbo" : "whisper-1";
             String boundary = "----TermonVnBoundary" + System.currentTimeMillis();
-            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) new java.net.URL(endpoint).openConnection();
+            conn = (java.net.HttpURLConnection) new java.net.URL(endpoint).openConnection();
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
@@ -2869,18 +3044,20 @@ public class AgentFragment extends Fragment {
             }
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
-                java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(conn.getInputStream()));
                 StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-                br.close();
+                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(conn.getInputStream()))) {
+                    String line;
+                    while ((line = br.readLine()) != null) sb.append(line);
+                }
                 org.json.JSONObject jo = new org.json.JSONObject(sb.toString());
-                String txt = jo.optString("text", "").trim();
-                conn.disconnect();
-                return txt;
+                return jo.optString("text", "").trim();
             }
-            conn.disconnect();
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        } finally {
+            if (conn != null) {
+                try { conn.disconnect(); } catch (Throwable ignored) {}
+            }
+        }
         return "";
     }
 
@@ -2896,7 +3073,7 @@ public class AgentFragment extends Fragment {
             try { vnRecorder.release(); } catch (Throwable ignored) {}
             vnRecorder = null;
         }
-        if (vnRecordBar != null) vnRecordBar.setVisibility(View.GONE);
+        hideVnRecordBar();
         final java.io.File vnFile = activeVnFile;
         activeVnFile = null;
         if (vnFile == null || !vnFile.exists() || vnFile.length() < 200L) {
@@ -2976,13 +3153,12 @@ public class AgentFragment extends Fragment {
                             chatAdapter.hideTyping();
                             if (vnLivePos[0] < 0) {
                                 vnLivePos[0] = chatAdapter.addMessage(partial, false, "", "");
+                                activeStreamingPos = vnLivePos[0];
                                 chatAdapter.setMessageStreaming(vnLivePos[0], true);
                             } else {
                                 chatAdapter.updateMessageAt(vnLivePos[0], partial);
                             }
-                            if (userFollowingBottom && chatList != null) {
-                                scrollChatToExactBottom();
-                            }
+                            scrollChatToBottomDuringStream();
                         });
                     }
                 },
@@ -2998,19 +3174,17 @@ public class AgentFragment extends Fragment {
                                 }
                                 int finalPos;
                                 if (vnLivePos[0] >= 0) {
-                                    if ((trace != null && !trace.isEmpty()) || (fileOut != null && !fileOut.isEmpty())) {
-                                        chatAdapter.removeLastAssistantIfPresent();
-                                        finalPos = chatAdapter.addMessage(safeReply, false, trace, fileOut);
-                                    } else {
-                                        chatAdapter.updateMessageAt(vnLivePos[0], safeReply);
-                                        finalPos = vnLivePos[0];
-                                    }
-                                    chatAdapter.setMessageStreaming(finalPos, false);
+                                    finalPos = vnLivePos[0];
+                                    chatAdapter.finalizeStreamedMessage(finalPos, safeReply, trace, fileOut, AgentBrain.getLastMetricsSummary());
                                 } else {
                                     finalPos = chatAdapter.addMessage(safeReply, false, trace, fileOut);
+                                    chatAdapter.setMessageMetrics(finalPos, AgentBrain.getLastMetricsSummary());
                                 }
-                                chatAdapter.setMessageMetrics(finalPos, AgentBrain.getLastMetricsSummary());
-                                scrollChatToExactBottom();
+                                if (activeStreamingPos == finalPos || activeStreamingPos == vnLivePos[0]) activeStreamingPos = -1;
+                                scrollChatToBottomDuringStream();
+                            } else if (vnLivePos[0] >= 0) {
+                                chatAdapter.setMessageStreaming(vnLivePos[0], false);
+                                if (activeStreamingPos == vnLivePos[0]) activeStreamingPos = -1;
                             }
                             setBusyMode(false);
                             setAiStatus("Siap", false);
@@ -3113,7 +3287,7 @@ public class AgentFragment extends Fragment {
             tvTag.setTypeface(null, Typeface.BOLD);
 
             TextView tvModel = new TextView(ctx);
-            tvModel.setText(sk[2]);
+            tvModel.setText("Custom".equals(sk[2]) ? "Custom" : ("Rekomendasi: " + sk[2]));
             tvModel.setTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
             tvModel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
             LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -3166,7 +3340,7 @@ public class AgentFragment extends Fragment {
                 skillMentionPopup.setAlpha(0f);
                 skillMentionPopup.setTranslationY(8f * d);
                 skillMentionPopup.animate().alpha(1f).translationY(0f).setDuration(180L)
-                    .setInterpolator(new PathInterpolator(0.22f, 1f, 0.36f, 1f)).start();
+                    .setInterpolator(EASE_OUT).start();
             }
         } else {
             skillMentionPopup.setVisibility(View.GONE);
@@ -3176,11 +3350,11 @@ public class AgentFragment extends Fragment {
     private void showCustomSkillManagerSheet() {
         Context ctx = getContext();
         if (ctx == null) return;
-        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        BottomSheetDialog sheet = trackDialog(new BottomSheetDialog(ctx));
         float d = ctx.getResources().getDisplayMetrics().density;
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundResource(R.drawable.sheet_top_bg);
+        root.setBackgroundResource(R.drawable.sheet_bg);
         root.setPadding(Math.round(20 * d), Math.round(14 * d), Math.round(20 * d), Math.round(24 * d));
 
         View handle = new View(ctx);
@@ -3342,27 +3516,32 @@ public class AgentFragment extends Fragment {
             com.ilmi.termon.agent.CustomSkillStore.SaveResult res =
                 com.ilmi.termon.agent.CustomSkillStore.saveWithAudit(ctx, tag, titleVal, inst, false);
             if (res.scan.isBlocked()) {
-                new androidx.appcompat.app.AlertDialog.Builder(ctx)
-                    .setTitle("Skill Diblokir (Risiko Kritis)")
-                    .setMessage(res.scan.toCompactSummary() + "\n\n" + res.scan.toDetailedReport())
-                    .setPositiveButton("Tutup", null)
-                    .show();
+                BottomSheetHelper.showConfirm(
+                    ctx,
+                    "Skill Diblokir (Risiko Kritis)",
+                    res.scan.toCompactSummary() + "\n\n" + res.scan.toDetailedReport(),
+                    "Tutup",
+                    true,
+                    null
+                );
                 return;
             }
             if (res.needsWarningConfirmation) {
-                new androidx.appcompat.app.AlertDialog.Builder(ctx)
-                    .setTitle("Peringatan Keamanan Skill")
-                    .setMessage(res.scan.toCompactSummary() + "\n\n" + res.scan.toDetailedReport())
-                    .setNegativeButton("Batal", null)
-                    .setPositiveButton("Tetap Simpan", (dlg, which) -> {
+                BottomSheetHelper.showConfirm(
+                    ctx,
+                    "Peringatan Keamanan Skill",
+                    res.scan.toCompactSummary() + "\n\n" + res.scan.toDetailedReport(),
+                    "Tetap Simpan",
+                    true,
+                    () -> {
                         com.ilmi.termon.agent.CustomSkillStore.saveWithAudit(ctx, tag, titleVal, inst, true);
                         etTag.setText("");
                         etTitle.setText("");
                         etInst.setText("");
                         refreshList[0].run();
                         Toast.makeText(ctx, "Skill " + tag + " tersimpan (dengan peringatan)", Toast.LENGTH_SHORT).show();
-                    })
-                    .show();
+                    }
+                );
                 return;
             }
             if (res.saved) {
@@ -3398,10 +3577,34 @@ public class AgentFragment extends Fragment {
         try { SensorFusion.getInstance().stopListening(); } catch (Throwable ignored) {}
     }
 
+    private BottomSheetDialog trackDialog(BottomSheetDialog dlg) {
+        if (dlg != null) {
+            java.util.Iterator<BottomSheetDialog> it = activeDialogs.iterator();
+            while (it.hasNext()) {
+                BottomSheetDialog cur = it.next();
+                if (cur == null || !cur.isShowing()) it.remove();
+            }
+            activeDialogs.add(dlg);
+        }
+        return dlg;
+    }
+
+    private void dismissTrackedDialogs() {
+        for (BottomSheetDialog dlg : new ArrayList<>(activeDialogs)) {
+            if (dlg != null) {
+                try { if (dlg.isShowing()) dlg.dismiss(); } catch (Throwable ignored) {}
+            }
+        }
+        activeDialogs.clear();
+    }
+
     @Override
     public void onDestroyView() {
         streamCancelled = true;
         activeRequestSeq.incrementAndGet();
+        activeStreamTick = null;
+        activeStreamingPos = -1;
+        dismissTrackedDialogs();
         WorkerAI.cancelActiveConnection();
         try { SensorFusion.getInstance().stopListening(); } catch (Throwable ignored) {}
         stopTtsPlayback();
@@ -3414,15 +3617,17 @@ public class AgentFragment extends Fragment {
             tts = null;
             ttsReady = false;
         }
-        if (statusPulse != null) {
-            statusPulse.cancel();
-            statusPulse = null;
+        if (enhancePulse != null) {
+            enhancePulse.cancel();
+            enhancePulse = null;
         }
     }
 
     private void generateImageFromPrompt(String prompt) {
         Context ctx = getContext();
         if (ctx == null) return;
+        final long myReqSeq = activeRequestSeq.incrementAndGet();
+        streamCancelled = false;
         chatInput.setText("");
         chatAdapter.addMessage(prompt, true);
         chatAdapter.showTyping(); chatAdapter.setTypingStatus("Membuat gambar...");
@@ -3433,7 +3638,7 @@ public class AgentFragment extends Fragment {
             java.io.File out = wai.generateImageToFile(ctx, prompt);
             String err = wai.getLastProviderError();
             mainHandler.post(() -> {
-                if (!isAdded()) return;
+                if (!isAdded() || streamCancelled || activeRequestSeq.get() != myReqSeq) return;
                 chatAdapter.hideTyping();
                 setBusyMode(false);
                 AIConfig.IMAGE_GEN_MODE = false;
@@ -3461,6 +3666,7 @@ public class AgentFragment extends Fragment {
 
     private void enterStudioMode(String modeKey, String label, String hintText, int bgTint, int accentColor) {
         activeStudioKey = modeKey != null ? modeKey : "";
+        AgentBrain.ACTIVE_STUDIO_MODE = activeStudioKey;
         if (welcomeContainer != null) welcomeContainer.setVisibility(View.GONE);
         if (chatList != null) chatList.setVisibility(View.VISIBLE);
         if (chatInput != null) {
@@ -3479,18 +3685,19 @@ public class AgentFragment extends Fragment {
 
     private void exitStudioMode() {
         activeStudioKey = "";
+        AgentBrain.ACTIVE_STUDIO_MODE = "";
         if (headerCardRef != null && getContext() != null) {
             headerCardRef.setBackgroundColor(ContextCompat.getColor(getContext(), R.color.bg));
         }
         if (chatInput != null) chatInput.setHint("Tulis pesan...");
         if (studioModeBanner != null) studioModeBanner.setVisibility(View.GONE);
         if (chipActiveMode != null) {
-            chipActiveMode.setVisibility(View.GONE);
             chipActiveMode.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 showAiToolsSheet();
             });
         }
+        refreshFeatureChipBar();
         if (chatAdapter != null && chatAdapter.getItemCount() == 0) {
             if (chatList != null) chatList.setVisibility(View.GONE);
             if (welcomeContainer != null) {
@@ -3527,20 +3734,17 @@ public class AgentFragment extends Fragment {
     private void showTaskProgressSheet() {
         Context ctx = getContext();
         if (ctx == null) return;
-        BottomSheetDialog sheet = new BottomSheetDialog(ctx);
+        BottomSheetDialog sheet = trackDialog(new BottomSheetDialog(ctx));
         float d = getResources().getDisplayMetrics().density;
         com.ilmi.termon.agent.TaskPipelineTracker.RunSnapshot snap = com.ilmi.termon.agent.TaskPipelineTracker.getInstance().snapshot();
 
         LinearLayout root = new LinearLayout(ctx);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(ContextCompat.getColor(ctx, R.color.bg));
+        root.setBackgroundResource(R.drawable.sheet_bg);
         root.setPadding(Math.round(18 * d), Math.round(12 * d), Math.round(18 * d), Math.round(24 * d));
 
         View handle = new View(ctx);
-        android.graphics.drawable.GradientDrawable hbg = new android.graphics.drawable.GradientDrawable();
-        hbg.setColor(ContextCompat.getColor(ctx, R.color.stroke));
-        hbg.setCornerRadius(4f * d);
-        handle.setBackground(hbg);
+        handle.setBackgroundResource(R.drawable.sheet_handle_bg);
         LinearLayout.LayoutParams hlp = new LinearLayout.LayoutParams(Math.round(40 * d), Math.round(4 * d));
         hlp.gravity = android.view.Gravity.CENTER_HORIZONTAL;
         hlp.bottomMargin = Math.round(14 * d);

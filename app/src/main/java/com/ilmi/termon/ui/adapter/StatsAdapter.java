@@ -60,8 +60,12 @@ public class StatsAdapter extends RecyclerView.Adapter<StatsAdapter.Holder> {
 
     public void updateStat(int position, String value) {
         if (position >= 0 && position < stats.size()) {
-            stats.get(position).value = value;
-            notifyItemChanged(position);
+            StatItem item = stats.get(position);
+            String next = value != null ? value : "";
+            if (!next.equals(item.value)) {
+                item.value = next;
+                notifyItemChanged(position);
+            }
         }
     }
 
