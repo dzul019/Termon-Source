@@ -1,64 +1,133 @@
-#include <unistd.h>
 #include "../include/crypto.h"
-#include <sstream>
-#include <iomanip>
-#include <ctime>
+#include <android/log.h>
+#include <fcntl.h>
+#include <unistd.h>
+#include <cerrno>
+#include <cstdint>
 #include <cstring>
-#include <cstdlib>
-#include <random>
+#include <iomanip>
+#include <sstream>
+#include <vector>
+
+#define LOG_TAG "NativeCrypto"
+#define LOGW(...) __android_log_print(ANDROID_LOG_WARN, LOG_TAG, __VA_ARGS__)
 
 namespace crypto {
 
-static const char BASE64_TABLE[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+namespace {
 
-std::string simpleXor(const std::string& input, char key) {
-    std::string output;
-    for(char c : input) {
-        output += c ^ key;
+inline uint32_t rotr(uint32_t x, uint32_t n) { return (x >> n) | (x << (32 - n)); }
+
+static const uint32_t K[64] = {
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+};
+
+std::string sha256Hex(const uint8_t* data, size_t len) {
+    if (len > SIZE_MAX - 72) return "";
+    uint32_t h[8] = {
+        0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+        0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u
+    };
+
+    uint64_t bitLen = static_cast<uint64_t>(len) * 8ULL;
+    size_t paddedLen = ((len + 9 + 63) / 64) * 64;
+    std::vector<uint8_t> buf(paddedLen, 0);
+    if (len > 0) memcpy(buf.data(), data, len);
+    buf[len] = 0x80;
+    for (int i = 0; i < 8; i++) {
+        buf[paddedLen - 1 - i] = static_cast<uint8_t>((bitLen >> (i * 8)) & 0xFFu);
     }
-    return output;
+
+    for (size_t off = 0; off < paddedLen; off += 64) {
+        uint32_t w[64];
+        for (int i = 0; i < 16; i++) {
+            w[i] = (static_cast<uint32_t>(buf[off + i * 4]) << 24)
+                 | (static_cast<uint32_t>(buf[off + i * 4 + 1]) << 16)
+                 | (static_cast<uint32_t>(buf[off + i * 4 + 2]) << 8)
+                 | static_cast<uint32_t>(buf[off + i * 4 + 3]);
+        }
+        for (int i = 16; i < 64; i++) {
+            uint32_t s0 = rotr(w[i - 15], 7) ^ rotr(w[i - 15], 18) ^ (w[i - 15] >> 3);
+            uint32_t s1 = rotr(w[i - 2], 17) ^ rotr(w[i - 2], 19) ^ (w[i - 2] >> 10);
+            w[i] = w[i - 16] + s0 + w[i - 7] + s1;
+        }
+        uint32_t a = h[0], b = h[1], c = h[2], d = h[3];
+        uint32_t e = h[4], f = h[5], g = h[6], hh = h[7];
+        for (int i = 0; i < 64; i++) {
+            uint32_t S1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25);
+            uint32_t ch = (e & f) ^ ((~e) & g);
+            uint32_t t1 = hh + S1 + ch + K[i] + w[i];
+            uint32_t S0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22);
+            uint32_t maj = (a & b) ^ (a & c) ^ (b & c);
+            uint32_t t2 = S0 + maj;
+            hh = g; g = f; f = e; e = d + t1;
+            d = c; c = b; b = a; a = t1 + t2;
+        }
+        h[0] += a; h[1] += b; h[2] += c; h[3] += d;
+        h[4] += e; h[5] += f; h[6] += g; h[7] += hh;
+    }
+
+    volatile uint8_t* p = buf.data();
+    for (size_t i = 0; i < buf.size(); i++) p[i] = 0;
+
+    std::ostringstream ss;
+    ss << std::hex << std::setfill('0');
+    for (int i = 0; i < 8; i++) ss << std::setw(8) << h[i];
+    return ss.str();
+}
+
+bool readRandomBytes(uint8_t* out, size_t len) {
+    int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+    if (fd < 0) return false;
+    size_t got = 0;
+    while (got < len) {
+        ssize_t n = read(fd, out + got, len - got);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) { close(fd); return false; }
+        got += static_cast<size_t>(n);
+    }
+    close(fd);
+    return true;
+}
+
 }
 
 std::string encryptString(const std::string& input) {
-    unsigned char key = static_cast<unsigned char>(time(nullptr) % 256);
-    std::string encrypted = simpleXor(input, static_cast<char>(key));
-    std::stringstream ss;
-    ss << std::hex << std::setfill('0') << std::setw(2) << static_cast<int>(key);
-    ss << std::hex << std::setfill('0');
-    for(unsigned char c : encrypted) {
-        ss << std::setw(2) << (int)c;
-    }
-    return ss.str();
+    (void)input;
+    LOGW("encryptString disabled: use AndroidKeyStore AES-256-GCM via SecurePrefs");
+    return "";
 }
 
 std::string decryptString(const std::string& input) {
-    if (input.length() < 2 || (input.length() % 2) != 0) return "";
-    int key = (int)strtol(input.substr(0, 2).c_str(), nullptr, 16);
-    std::string raw;
-    raw.reserve((input.length() - 2) / 2);
-    for (size_t i = 2; i + 1 < input.length(); i += 2) {
-        int byteVal = (int)strtol(input.substr(i, 2).c_str(), nullptr, 16);
-        raw.push_back(static_cast<char>(byteVal));
-    }
-    return simpleXor(raw, static_cast<char>(key));
+    (void)input;
+    LOGW("decryptString disabled: use AndroidKeyStore AES-256-GCM via SecurePrefs");
+    return "";
 }
 
 std::string hashDeviceId(const std::string& id) {
-    unsigned int hash = 5381;
-    for(char c : id) {
-        hash = ((hash << 5) + hash) + c;
-    }
-    std::stringstream ss;
-    ss << std::hex << hash;
-    return ss.str();
+    return sha256Hex(reinterpret_cast<const uint8_t*>(id.data()), id.size());
 }
 
 std::string generateToken() {
-    std::stringstream ss;
-    ss << time(nullptr) << "thermald";
-    unsigned int seed = (unsigned int)time(nullptr) ^ (unsigned int)getpid();
-    ss << (rand_r(&seed) % 1000000);
-    return hashDeviceId(ss.str());
+    uint8_t rnd[16] = {0};
+    if (!readRandomBytes(rnd, sizeof(rnd))) {
+        return "";
+    }
+    std::ostringstream ss;
+    ss << std::hex << std::setfill('0');
+    for (size_t i = 0; i < sizeof(rnd); i++) {
+        ss << std::setw(2) << static_cast<int>(rnd[i]);
+    }
+    volatile uint8_t* p = rnd;
+    for (size_t i = 0; i < sizeof(rnd); i++) p[i] = 0;
+    return ss.str();
 }
 
 }

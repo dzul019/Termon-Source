@@ -118,9 +118,7 @@ int checkIntegrity() {
 }
 
 bool verifySignature() {
-    std::string app_info = std::to_string(getpid()) + std::to_string(getuid());
-    std::string hash = crypto::hashDeviceId(app_info);
-    return !hash.empty();
+    return runVerifiedIntegrityCheck();
 }
 
 bool verifyLibraryCRC() {
@@ -141,7 +139,7 @@ bool verifyLibraryCRC() {
     if (!maps.is_open()) return false;
 
     const uint64_t minAddr = UINT64_C(0x10000);
-    const uint64_t maxAddr = (sizeof(void*) == 4) ? UINT64_C(0x100000000) : UINT64_C(0x800000000000);
+    const uint64_t maxAddr = (sizeof(void*) == 4) ? UINT64_C(0x100000000) : UINT64_C(0x1000000000000);
 
     std::string line;
     while (std::getline(maps, line)) {
@@ -249,7 +247,7 @@ bool verifyApkHash(const char* apkPath) {
     if (g_apk_path_baseline == apkPath) {
         return hash == g_apk_hash_baseline;
     }
-    return true;
+    return false;
 }
 
 bool runVerifiedIntegrityCheck() {

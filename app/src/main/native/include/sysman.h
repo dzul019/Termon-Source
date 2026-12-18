@@ -80,7 +80,7 @@ void startAll();
 void stopAll();
 void setInterval(int ms);
 
-void writeSys(const char* path, const char* val);
+bool writeSys(const char* path, const char* val);
 bool fileExists(const char* path);
 int readIntFromFile(const char* path);
 void logMessage(const char* tag, const char* msg);

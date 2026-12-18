@@ -1,13 +1,17 @@
 #include "sysman.h"
+#include "jni_utils.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cstdint>
 #include <cinttypes>
+#include <cctype>
+#include <cerrno>
 #include <fstream>
 #include <sstream>
 #include <string>
 #include <vector>
+#include <set>
 #include <mutex>
 #include <algorithm>
 #include <dirent.h>
@@ -30,14 +34,20 @@
 
 using namespace sysman;
 
+static std::mutex g_state_mutex;
 static bool g_initialized = false;
 static int g_poll_interval = 2000;
+static int g_thermal_warn = THERMAL_WARN;
+static int g_thermal_crit = THERMAL_CRIT;
 static std::mutex g_whitelist_mutex;
+static std::mutex g_frozen_mutex;
+static std::set<int> g_frozen_pids;
 static std::vector<std::string> g_whitelist;
 static std::vector<std::string> g_chat_whitelist;
 static std::string g_device_id;
 
 static bool parseKbLine(const char* line, const char* key, int64_t& out) {
+    if(!line || !key) return false;
     size_t klen = strlen(key);
     if(strncmp(line, key, klen) != 0) return false;
     const char* p = line + klen;
@@ -50,6 +60,7 @@ static bool parseKbLine(const char* line, const char* key, int64_t& out) {
 }
 
 static bool parseStateChar(const char* line, char& out) {
+    if(!line) return false;
     if(strncmp(line, "State:", 6) != 0) return false;
     if(strlen(line) <= 7) return false;
     char parsed = '\0';
@@ -60,35 +71,144 @@ static bool parseStateChar(const char* line, char& out) {
     return false;
 }
 
-void sysman::writeSys(const char* path, const char* val) {
+static int getCpuCount() {
+    long n = sysconf(_SC_NPROCESSORS_CONF);
+    if(n < 1) {
+        int counted = 0;
+        for(int i = 0; i < 128; i++) {
+            char path[64];
+            snprintf(path, sizeof(path), "/sys/devices/system/cpu/cpu%d", i);
+            struct stat st;
+            if(stat(path, &st) == 0) {
+                counted++;
+            } else {
+                break;
+            }
+        }
+        return counted > 0 ? counted : 1;
+    }
+    if(n > 128) n = 128;
+    return static_cast<int>(n);
+}
+
+static std::string formatCpuRange(int maxIdx) {
+    if(maxIdx <= 0) return "0";
+    return "0-" + std::to_string(maxIdx);
+}
+
+static int selectAvailableFreq(const char* availPath, int targetFreq, bool pickMin, bool pickMax) {
+    if(!availPath) return -1;
+    std::ifstream f(availPath);
+    if(!f.is_open()) return -1;
+    std::vector<int> freqs;
+    int val = 0;
+    while(f >> val) {
+        if(val > 0) freqs.push_back(val);
+    }
+    if(freqs.empty()) return -1;
+    std::sort(freqs.begin(), freqs.end());
+    if(pickMin) return freqs.front();
+    if(pickMax) return freqs.back();
+    int best = freqs.front();
+    for(int freq : freqs) {
+        if(freq <= targetFreq) {
+            best = freq;
+        } else {
+            break;
+        }
+    }
+    return best;
+}
+
+static bool isGovernorAvailable(const char* availPath, const char* gov) {
+    if(!availPath || !gov) return false;
+    std::ifstream f(availPath);
+    if(!f.is_open()) return false;
+    std::string tok;
+    while(f >> tok) {
+        if(tok == gov) return true;
+    }
+    return false;
+}
+
+static int readThermalZoneByType(const std::vector<std::string>& keywords) {
+    jni_utils::ScopedDir dir("/sys/class/thermal");
+    if(!dir) return 0;
+
+    int maxTemp = 0;
+    struct dirent* entry;
+    while((entry = readdir(dir.get()))) {
+        if(strncmp(entry->d_name, "thermal_zone", 12) != 0) continue;
+
+        char typePath[256];
+        snprintf(typePath, sizeof(typePath), "/sys/class/thermal/%s/type", entry->d_name);
+        std::ifstream tf(typePath);
+        if(!tf.is_open()) continue;
+        std::string zoneType;
+        std::getline(tf, zoneType);
+        std::transform(zoneType.begin(), zoneType.end(), zoneType.begin(),
+            [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+
+        bool matched = false;
+        for(const auto& kw : keywords) {
+            if(zoneType.find(kw) != std::string::npos) {
+                matched = true;
+                break;
+            }
+        }
+        if(!matched) continue;
+
+        char tempPath[256];
+        snprintf(tempPath, sizeof(tempPath), "/sys/class/thermal/%s/temp", entry->d_name);
+        int raw = readIntFromFile(tempPath);
+        if(raw > 0) {
+            int tempC = (raw >= 1000) ? (raw / 1000) : raw;
+            if(tempC > maxTemp) {
+                maxTemp = tempC;
+            }
+        }
+    }
+    return maxTemp;
+}
+
+bool sysman::writeSys(const char* path, const char* val) {
+    if(!path || !val) return false;
     int fd = open(path, O_WRONLY | O_CLOEXEC);
     if(fd >= 0) {
         size_t len = strlen(val);
         ssize_t written = write(fd, val, len);
-        if(written < 0 || (size_t)written != len) {
+        bool ok = (written >= 0 && (size_t)written == len);
+        if(!ok) {
             LOGW("writeSys: short write to %s (%zd/%zu)", path, written, len);
         }
         close(fd);
+        return ok;
     } else {
         LOGW("writeSys failed: %s", path);
+        return false;
     }
 }
 
 bool sysman::fileExists(const char* path) {
+    if(!path) return false;
     struct stat st;
     return stat(path, &st) == 0;
 }
 
 int sysman::readIntFromFile(const char* path) {
+    if(!path) return -1;
     FILE* f = fopen(path, "r");
     if(!f) return -1;
     int val = -1;
-    fscanf(f, "%d", &val);
+    if(fscanf(f, "%d", &val) != 1) {
+        val = -1;
+    }
     fclose(f);
     return val;
 }
 
 void sysman::logMessage(const char* tag, const char* msg) {
+    if(!tag || !msg) return;
     LOGI("[%s] %s", tag, msg);
 }
 
@@ -146,17 +266,16 @@ ProcessInfo sysman::getProcessByPid(int pid) {
 std::vector<ProcessInfo> sysman::scanProcesses() {
     std::vector<ProcessInfo> procs;
     int fgPid = findForegroundPid();
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if(!dir) return procs;
 
     struct dirent* entry;
-    while((entry = readdir(dir))) {
+    while((entry = readdir(dir.get()))) {
         if(entry->d_type != DT_DIR) continue;
         int pid = atoi(entry->d_name);
         if(pid <= 0) continue;
         procs.push_back(getProcessByPidWithFg(pid, fgPid));
     }
-    closedir(dir);
 
     std::sort(procs.begin(), procs.end(),
         [](const ProcessInfo& a, const ProcessInfo& b) {
@@ -198,13 +317,13 @@ static bool isExcludedForegroundProcess(int pid) {
 }
 
 int sysman::findForegroundPid() {
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if(!dir) return 0;
 
     int best_pid = 0;
     int best_score = 1000;
     struct dirent* entry;
-    while((entry = readdir(dir))) {
+    while((entry = readdir(dir.get()))) {
         if(entry->d_type != DT_DIR) continue;
         int pid = atoi(entry->d_name);
         if(pid <= 1) continue;
@@ -219,11 +338,11 @@ int sysman::findForegroundPid() {
             if(best_score == 0) break;
         }
     }
-    closedir(dir);
     return best_pid;
 }
 
 bool sysman::isAppInForeground(const char* package) {
+    if(!package || package[0] == '\0') return false;
     int fg_pid = findForegroundPid();
     if(fg_pid <= 0) return false;
     ProcessInfo info = getProcessByPid(fg_pid);
@@ -232,10 +351,6 @@ bool sysman::isAppInForeground(const char* package) {
 
 static const char* CGROUP_ROOT = "/dev/cgroup";
 static const char* CGROUP_FROZEN = "/dev/cgroup/frozen";
-static const char* CPSET_FOREGROUND = "/dev/cpuset/foreground/tasks";
-static const char* CPSET_BACKGROUND = "/dev/cpuset/background/tasks";
-static const char* CPSET_TOP_APP = "/dev/cpuset/top-app/tasks";
-static const char* CPSET_SYSTEM_BG = "/dev/cpuset/system-background/tasks";
 
 static bool hasCgroup2() {
     return fileExists("/sys/fs/cgroup/cgroup.controllers");
@@ -250,13 +365,14 @@ void sysman::setChatWhitelist(const char* packages[]) {
     std::lock_guard<std::mutex> lock(g_whitelist_mutex);
     g_chat_whitelist.clear();
     for(int i = 0; packages[i] != nullptr; i++) {
+        if(packages[i][0] == '\0') continue;
         g_chat_whitelist.push_back(packages[i]);
         LOGI("Chat whitelist: %s", packages[i]);
     }
 }
 
 void sysman::addWhitelist(const char* package) {
-    if(!package) return;
+    if(!package || package[0] == '\0') return;
     std::lock_guard<std::mutex> lock(g_whitelist_mutex);
     for(const auto& p : g_whitelist) {
         if(p == package) return;
@@ -286,77 +402,238 @@ bool sysman::isWhitelisted(const char* package) {
     return false;
 }
 
-bool sysman::freezePid(int pid) {
-    char path[256];
+static const char* FROZEN_PIDS_PRIMARY = "/data/adb/termon_frozen_pids";
+static const char* FROZEN_PIDS_FALLBACK = "/data/local/tmp/termon_frozen_pids";
 
-    if(hasCgroup2()) {
-        snprintf(path, sizeof(path), "/sys/fs/cgroup/freezer/cgroup.procs");
-        char val[32];
-        snprintf(val, sizeof(val), "%d", pid);
-        writeSys(path, val);
-        writeSys("/sys/fs/cgroup/freezer/cgroup.freeze", "1");
-        return true;
+static bool isNumericDirName(const char* name) {
+    if(!name || name[0] == '\0') return false;
+    for(const char* p = name; *p; p++) {
+        if(!std::isdigit(static_cast<unsigned char>(*p))) return false;
     }
-
-    if(hasCgroupV1() && fileExists(CGROUP_FROZEN)) {
-        snprintf(path, sizeof(path), "%s/cgroup.procs", CGROUP_FROZEN);
-        char val[32];
-        snprintf(val, sizeof(val), "%d", pid);
-        writeSys(path, val);
-
-        snprintf(path, sizeof(path), "%s/freezer.state", CGROUP_FROZEN);
-        writeSys(path, "FROZEN");
-        return true;
-    }
-
-    if(fileExists("/sys/fs/cgroup/freezer/")) {
-        snprintf(path, sizeof(path), "/sys/fs/cgroup/freezer/%d", pid);
-        mkdir(path, 0755);
-        char cg_path[256];
-        snprintf(cg_path, sizeof(cg_path), "/sys/fs/cgroup/freezer/%d/cgroup.procs", pid);
-        char val[32];
-        snprintf(val, sizeof(val), "%d", pid);
-        writeSys(cg_path, val);
-        snprintf(cg_path, sizeof(cg_path), "/sys/fs/cgroup/freezer/%d/freezer.state", pid);
-        writeSys(cg_path, "FROZEN");
-        return true;
-    }
-
-    kill(pid, SIGSTOP);
     return true;
 }
 
-bool sysman::thawPid(int pid) {
-    char path[256];
+static bool writeFrozenPidsFile(const char* path, const std::set<int>& pids) {
+    std::string buf;
+    for(int p : pids) {
+        if(p > 1) {
+            buf += std::to_string(p);
+            buf += '\n';
+        }
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if(fd < 0) return false;
+    bool ok = true;
+    if(!buf.empty()) {
+        ssize_t written = write(fd, buf.data(), buf.size());
+        ok = (written >= 0 && static_cast<size_t>(written) == buf.size());
+    }
+    close(fd);
+    return ok;
+}
 
-    if(hasCgroup2()) {
-        snprintf(path, sizeof(path), "/sys/fs/cgroup/freezer/cgroup.procs");
-        char val[32];
-        snprintf(val, sizeof(val), "%d", pid);
-        writeSys(path, val);
-        writeSys("/sys/fs/cgroup/freezer/cgroup.freeze", "0");
-        return true;
+static void clearPersistedFrozenPids() {
+    unlink(FROZEN_PIDS_PRIMARY);
+    unlink(FROZEN_PIDS_FALLBACK);
+}
+
+static void persistFrozenPids(const std::set<int>& pids) {
+    if(pids.empty()) {
+        clearPersistedFrozenPids();
+        return;
+    }
+    if(!writeFrozenPidsFile(FROZEN_PIDS_PRIMARY, pids)) {
+        writeFrozenPidsFile(FROZEN_PIDS_FALLBACK, pids);
+    }
+}
+
+static void loadPersistedFrozenPidsFrom(const char* path, std::set<int>& out) {
+    int fd = open(path, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if(fd < 0) return;
+    struct stat st;
+    if(fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || (st.st_mode & 0077) != 0) {
+        close(fd);
+        return;
+    }
+    jni_utils::ScopedFile f(fdopen(fd, "r"));
+    if(!f) {
+        close(fd);
+        return;
+    }
+    int selfPid = getpid();
+    char buf[64];
+    while(fgets(buf, sizeof(buf), f.get()) != nullptr) {
+        size_t len = strlen(buf);
+        while(len > 0 && (buf[len - 1] == '\n' || buf[len - 1] == '\r')) {
+            buf[--len] = '\0';
+        }
+        if(!isNumericDirName(buf)) continue;
+        int pid = atoi(buf);
+        if(pid > 1 && pid != selfPid) {
+            out.insert(pid);
+        }
+    }
+}
+
+static void collectCgroupFrozenPids(const char* baseDir, std::set<int>& out) {
+    if(!baseDir) return;
+    jni_utils::ScopedDir dir(baseDir);
+    if(!dir) return;
+    int selfPid = getpid();
+    struct dirent* entry;
+    while((entry = readdir(dir.get()))) {
+        if(!isNumericDirName(entry->d_name)) continue;
+        int pid = atoi(entry->d_name);
+        if(pid <= 1 || pid == selfPid) continue;
+        out.insert(pid);
+    }
+}
+
+static void recordFrozenPid(int pid) {
+    std::lock_guard<std::mutex> lock(g_frozen_mutex);
+    g_frozen_pids.insert(pid);
+    persistFrozenPids(g_frozen_pids);
+}
+
+bool sysman::freezePid(int pid) {
+    if(pid <= 1 || pid == getpid()) return false;
+    char cg_dir[256];
+    char cg_procs[256];
+    char cg_ctrl[256];
+    char val[32];
+    snprintf(val, sizeof(val), "%d", pid);
+
+    if(hasCgroup2() && fileExists("/sys/fs/cgroup/freezer")) {
+        snprintf(cg_dir, sizeof(cg_dir), "/sys/fs/cgroup/freezer/%d", pid);
+        mkdir(cg_dir, 0755);
+        snprintf(cg_procs, sizeof(cg_procs), "/sys/fs/cgroup/freezer/%d/cgroup.procs", pid);
+        snprintf(cg_ctrl, sizeof(cg_ctrl), "/sys/fs/cgroup/freezer/%d/cgroup.freeze", pid);
+        if(fileExists(cg_ctrl) && writeSys(cg_procs, val)) {
+            if(writeSys(cg_ctrl, "1")) {
+                recordFrozenPid(pid);
+                return true;
+            }
+            if(fileExists("/sys/fs/cgroup/freezer/cgroup.procs")) {
+                writeSys("/sys/fs/cgroup/freezer/cgroup.procs", val);
+            } else if(fileExists("/sys/fs/cgroup/cgroup.procs")) {
+                writeSys("/sys/fs/cgroup/cgroup.procs", val);
+            }
+        }
+        rmdir(cg_dir);
     }
 
     if(hasCgroupV1() && fileExists(CGROUP_FROZEN)) {
-        snprintf(path, sizeof(path), "%s/cgroup.procs", CGROUP_FROZEN);
-        char val[32];
-        snprintf(val, sizeof(val), "%d", pid);
-        writeSys(path, "0");
-        writeSys(path, val);
-        writeSys("/dev/cgroup/frozen/freezer.state", "THAWED");
-        return true;
+        snprintf(cg_dir, sizeof(cg_dir), "%s/%d", CGROUP_FROZEN, pid);
+        mkdir(cg_dir, 0755);
+        snprintf(cg_procs, sizeof(cg_procs), "%s/%d/cgroup.procs", CGROUP_FROZEN, pid);
+        snprintf(cg_ctrl, sizeof(cg_ctrl), "%s/%d/freezer.state", CGROUP_FROZEN, pid);
+        if(fileExists(cg_ctrl) && writeSys(cg_procs, val)) {
+            if(writeSys(cg_ctrl, "FROZEN")) {
+                recordFrozenPid(pid);
+                return true;
+            }
+            char parent_procs[256];
+            snprintf(parent_procs, sizeof(parent_procs), "%s/cgroup.procs", CGROUP_FROZEN);
+            if(fileExists(parent_procs)) {
+                writeSys(parent_procs, val);
+            } else {
+                snprintf(parent_procs, sizeof(parent_procs), "%s/cgroup.procs", CGROUP_ROOT);
+                if(fileExists(parent_procs)) {
+                    writeSys(parent_procs, val);
+                }
+            }
+        }
+        rmdir(cg_dir);
     }
 
-    if(fileExists("/sys/fs/cgroup/freezer/")) {
-        char cg_path[256];
-        snprintf(cg_path, sizeof(cg_path), "/sys/fs/cgroup/freezer/%d/freezer.state", pid);
-        writeSys(cg_path, "THAWED");
+    if(fileExists("/sys/fs/cgroup/freezer")) {
+        snprintf(cg_dir, sizeof(cg_dir), "/sys/fs/cgroup/freezer/%d", pid);
+        mkdir(cg_dir, 0755);
+        snprintf(cg_procs, sizeof(cg_procs), "/sys/fs/cgroup/freezer/%d/cgroup.procs", pid);
+        snprintf(cg_ctrl, sizeof(cg_ctrl), "/sys/fs/cgroup/freezer/%d/freezer.state", pid);
+        if(fileExists(cg_ctrl) && writeSys(cg_procs, val)) {
+            if(writeSys(cg_ctrl, "FROZEN")) {
+                recordFrozenPid(pid);
+                return true;
+            }
+            if(fileExists("/sys/fs/cgroup/freezer/cgroup.procs")) {
+                writeSys("/sys/fs/cgroup/freezer/cgroup.procs", val);
+            } else if(fileExists("/sys/fs/cgroup/cgroup.procs")) {
+                writeSys("/sys/fs/cgroup/cgroup.procs", val);
+            }
+        }
+        rmdir(cg_dir);
+    }
+
+    if(kill(pid, SIGSTOP) == 0) {
+        recordFrozenPid(pid);
         return true;
+    }
+    return false;
+}
+
+static bool thawPidUnlocked(int pid) {
+    if(pid <= 1 || pid == getpid()) return false;
+
+    char cg_dir[256];
+    char cg_ctrl[256];
+    char val[32];
+    snprintf(val, sizeof(val), "%d", pid);
+
+    snprintf(cg_dir, sizeof(cg_dir), "/sys/fs/cgroup/freezer/%d", pid);
+    snprintf(cg_ctrl, sizeof(cg_ctrl), "/sys/fs/cgroup/freezer/%d/cgroup.freeze", pid);
+    if(fileExists(cg_ctrl)) {
+        writeSys(cg_ctrl, "0");
+        if(fileExists("/sys/fs/cgroup/freezer/cgroup.procs")) {
+            writeSys("/sys/fs/cgroup/freezer/cgroup.procs", val);
+        } else if(fileExists("/sys/fs/cgroup/cgroup.procs")) {
+            writeSys("/sys/fs/cgroup/cgroup.procs", val);
+        }
+        rmdir(cg_dir);
+    }
+
+    snprintf(cg_dir, sizeof(cg_dir), "%s/%d", CGROUP_FROZEN, pid);
+    snprintf(cg_ctrl, sizeof(cg_ctrl), "%s/%d/freezer.state", CGROUP_FROZEN, pid);
+    if(fileExists(cg_ctrl)) {
+        writeSys(cg_ctrl, "THAWED");
+        char parent_procs[256];
+        snprintf(parent_procs, sizeof(parent_procs), "%s/cgroup.procs", CGROUP_FROZEN);
+        if(fileExists(parent_procs)) {
+            writeSys(parent_procs, val);
+        } else {
+            snprintf(parent_procs, sizeof(parent_procs), "%s/cgroup.procs", CGROUP_ROOT);
+            if(fileExists(parent_procs)) {
+                writeSys(parent_procs, val);
+            }
+        }
+        rmdir(cg_dir);
+    }
+
+    snprintf(cg_dir, sizeof(cg_dir), "/sys/fs/cgroup/freezer/%d", pid);
+    snprintf(cg_ctrl, sizeof(cg_ctrl), "/sys/fs/cgroup/freezer/%d/freezer.state", pid);
+    if(fileExists(cg_ctrl)) {
+        writeSys(cg_ctrl, "THAWED");
+        if(fileExists("/sys/fs/cgroup/freezer/cgroup.procs")) {
+            writeSys("/sys/fs/cgroup/freezer/cgroup.procs", val);
+        } else if(fileExists("/sys/fs/cgroup/cgroup.procs")) {
+            writeSys("/sys/fs/cgroup/cgroup.procs", val);
+        }
+        rmdir(cg_dir);
     }
 
     kill(pid, SIGCONT);
     return true;
+}
+
+bool sysman::thawPid(int pid) {
+    if(pid <= 1 || pid == getpid()) return false;
+    {
+        std::lock_guard<std::mutex> lock(g_frozen_mutex);
+        if(g_frozen_pids.erase(pid) > 0) {
+            persistFrozenPids(g_frozen_pids);
+        }
+    }
+    return thawPidUnlocked(pid);
 }
 
 void sysman::freezeBackground() {
@@ -377,21 +654,25 @@ void sysman::freezeBackground() {
 }
 
 void sysman::thawAll() {
-    DIR* dir = opendir("/proc");
-    if(!dir) return;
-
-    struct dirent* entry;
-    while((entry = readdir(dir))) {
-        if(entry->d_type != DT_DIR) continue;
-        int pid = atoi(entry->d_name);
-        if(pid <= 0) continue;
-        thawPid(pid);
+    std::set<int> pids;
+    {
+        std::lock_guard<std::mutex> lock(g_frozen_mutex);
+        pids.insert(g_frozen_pids.begin(), g_frozen_pids.end());
+        g_frozen_pids.clear();
+        loadPersistedFrozenPidsFrom(FROZEN_PIDS_PRIMARY, pids);
+        loadPersistedFrozenPidsFrom(FROZEN_PIDS_FALLBACK, pids);
+        clearPersistedFrozenPids();
     }
-    closedir(dir);
-    LOGI("All processes thawed");
+    collectCgroupFrozenPids("/sys/fs/cgroup/freezer", pids);
+    collectCgroupFrozenPids(CGROUP_FROZEN, pids);
+    for(int pid : pids) {
+        thawPidUnlocked(pid);
+    }
+    LOGI("Tracked processes thawed (%zu)", pids.size());
 }
 
 void sysman::writeCpuset(int pid, const char* cpuset_path) {
+    if(pid <= 1 || !cpuset_path) return;
     char path[256];
     snprintf(path, sizeof(path), "%s/tasks", cpuset_path);
     char val[32];
@@ -433,35 +714,50 @@ void sysman::allocateBigLITTLE(int foreground_pid) {
 }
 
 void sysman::restrictBackgroundCores() {
+    int numCpus = getCpuCount();
+    int maxIdx = numCpus - 1;
+    int bgMax = std::max(0, (numCpus / 2) - 1);
+    int sysBgMax = std::max(0, (numCpus / 4) - 1);
+    int fgMax = std::max(0, ((numCpus * 3) / 4) - 1);
+
+    std::string bgRange = formatCpuRange(bgMax);
+    std::string sysBgRange = formatCpuRange(sysBgMax);
+    std::string fgRange = formatCpuRange(fgMax);
+    std::string topRange = formatCpuRange(maxIdx);
+
     if(fileExists("/dev/cpuset/background/cpus")) {
-        writeSys("/dev/cpuset/background/cpus", "0-3");
+        writeSys("/dev/cpuset/background/cpus", bgRange.c_str());
     }
     if(fileExists("/dev/cpuset/system-background/cpus")) {
-        writeSys("/dev/cpuset/system-background/cpus", "0-1");
+        writeSys("/dev/cpuset/system-background/cpus", sysBgRange.c_str());
     }
     if(fileExists("/dev/cpuset/foreground/cpus")) {
-        writeSys("/dev/cpuset/foreground/cpus", "0-5");
+        writeSys("/dev/cpuset/foreground/cpus", fgRange.c_str());
     }
     if(fileExists("/dev/cpuset/top-app/cpus")) {
-        writeSys("/dev/cpuset/top-app/cpus", "0-7");
+        writeSys("/dev/cpuset/top-app/cpus", topRange.c_str());
     }
-    LOGI("CPU cores allocated: background=0-3, foreground=0-5, top-app=0-7");
+    LOGI("CPU cores allocated: background=%s, foreground=%s, top-app=%s",
+         bgRange.c_str(), fgRange.c_str(), topRange.c_str());
 }
 
 void sysman::releaseAllCores() {
+    int maxIdx = getCpuCount() - 1;
+    std::string allRange = formatCpuRange(maxIdx);
+
     if(fileExists("/dev/cpuset/background/cpus")) {
-        writeSys("/dev/cpuset/background/cpus", "0-7");
+        writeSys("/dev/cpuset/background/cpus", allRange.c_str());
     }
     if(fileExists("/dev/cpuset/system-background/cpus")) {
-        writeSys("/dev/cpuset/system-background/cpus", "0-7");
+        writeSys("/dev/cpuset/system-background/cpus", allRange.c_str());
     }
     if(fileExists("/dev/cpuset/foreground/cpus")) {
-        writeSys("/dev/cpuset/foreground/cpus", "0-7");
+        writeSys("/dev/cpuset/foreground/cpus", allRange.c_str());
     }
     if(fileExists("/dev/cpuset/top-app/cpus")) {
-        writeSys("/dev/cpuset/top-app/cpus", "0-7");
+        writeSys("/dev/cpuset/top-app/cpus", allRange.c_str());
     }
-    LOGI("All CPU cores released");
+    LOGI("All CPU cores released (%s)", allRange.c_str());
 }
 
 void sysman::focusForeground() {
@@ -485,11 +781,11 @@ void sysman::optimizeRAM() {
 }
 
 void sysman::reclaimFromFrozen() {
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if(!dir) return;
 
     struct dirent* entry;
-    while((entry = readdir(dir))) {
+    while((entry = readdir(dir.get()))) {
         if(entry->d_type != DT_DIR) continue;
         int pid = atoi(entry->d_name);
         if(pid <= 0) continue;
@@ -508,7 +804,7 @@ void sysman::reclaimFromFrozen() {
         }
         fclose(f);
 
-        if((state == 'T' || state == 'D') && rss > 4096) {
+        if(state == 'T' && rss > 4096) {
             char reclaim_path[256];
             snprintf(reclaim_path, sizeof(reclaim_path), "/proc/%d/reclaim", pid);
             if(fileExists(reclaim_path)) {
@@ -517,7 +813,6 @@ void sysman::reclaimFromFrozen() {
             }
         }
     }
-    closedir(dir);
 }
 
 void sysman::dropPageCache() {
@@ -535,6 +830,7 @@ void sysman::adjustSwappiness(int val) {
 }
 
 void sysman::setProcessOOM(int pid, int score) {
+    if(pid <= 0) return;
     char path[64];
     snprintf(path, sizeof(path), "/proc/%d/oom_score_adj", pid);
     char val[16];
@@ -543,6 +839,7 @@ void sysman::setProcessOOM(int pid, int score) {
 }
 
 void sysman::protectPid(int pid) {
+    if(pid <= 0) return;
     setProcessOOM(pid, -1000);
     setProcessOOM(getpid(), -1000);
 
@@ -557,13 +854,11 @@ void sysman::protectPid(int pid) {
 }
 
 int sysman::readCPUTemp() {
-    int temp = readIntFromFile("/sys/class/thermal/thermal_zone0/temp");
-    return (temp > 0) ? temp / 1000 : 0;
+    return readThermalZoneByType({"cpu", "tsens", "soc", "cluster"});
 }
 
 int sysman::readGPUTemp() {
-    int temp = readIntFromFile("/sys/class/thermal/thermal_zone1/temp");
-    return (temp > 0) ? temp / 1000 : 0;
+    return readThermalZoneByType({"gpu", "gpuss", "kgsl", "mali", "adreno"});
 }
 
 int sysman::readBatteryTemp() {
@@ -571,45 +866,85 @@ int sysman::readBatteryTemp() {
     return (temp > 0) ? temp / 10 : 0;
 }
 
+static void applyCpuFreqTarget(int targetFreq, bool pickMin, bool pickMax, const char* governor) {
+    int numCpus = getCpuCount();
+    for(int i = 0; i < numCpus; i++) {
+        char availFreqPath[128];
+        char maxFreqPath[128];
+        char minFreqPath[128];
+        snprintf(availFreqPath, sizeof(availFreqPath),
+            "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_available_frequencies", i);
+        snprintf(maxFreqPath, sizeof(maxFreqPath),
+            "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", i);
+        snprintf(minFreqPath, sizeof(minFreqPath),
+            "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_min_freq", i);
+
+        int chosen = selectAvailableFreq(availFreqPath, targetFreq, pickMin, pickMax);
+        if(chosen > 0 && fileExists(maxFreqPath)) {
+            char freqBuf[32];
+            snprintf(freqBuf, sizeof(freqBuf), "%d", chosen);
+            int curMin = readIntFromFile(minFreqPath);
+            if(curMin > chosen && fileExists(minFreqPath)) {
+                writeSys(minFreqPath, freqBuf);
+            }
+            writeSys(maxFreqPath, freqBuf);
+        }
+
+        if(governor) {
+            char availGovPath[128];
+            char govPath[128];
+            snprintf(availGovPath, sizeof(availGovPath),
+                "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_available_governors", i);
+            snprintf(govPath, sizeof(govPath),
+                "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_governor", i);
+            if(fileExists(govPath) && isGovernorAvailable(availGovPath, governor)) {
+                writeSys(govPath, governor);
+            }
+        }
+    }
+}
+
 void sysman::dynamicGovernorControl(int temp) {
+    int warnC;
+    int critC;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        warnC = g_thermal_warn;
+        critC = g_thermal_crit;
+    }
+
     if(temp >= THERMAL_EMERG) {
-        for(int i = 0; i < 8; i++) {
-            char path[64];
-            snprintf(path, sizeof(path),
-                "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", i);
-            writeSys(path, "300000");
+        applyCpuFreqTarget(0, true, false, "powersave");
+        const char* gpuAvail = "/sys/class/kgsl/kgsl-3d0/gpu_available_frequencies";
+        const char* gpuMax = "/sys/class/kgsl/kgsl-3d0/max_gpuclk";
+        if(fileExists(gpuMax)) {
+            int chosenGpu = selectAvailableFreq(gpuAvail, 0, true, false);
+            if(chosenGpu > 0) {
+                char gpuBuf[32];
+                snprintf(gpuBuf, sizeof(gpuBuf), "%d", chosenGpu);
+                writeSys(gpuMax, gpuBuf);
+            }
         }
-        writeSys("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "powersave");
-        if(fileExists("/sys/class/kgsl/kgsl-3d0/max_gpuclk")) {
-            writeSys("/sys/class/kgsl/kgsl-3d0/max_gpuclk", "100000000");
-        }
-        LOGW("EMERGENCY: temp=%d°C, max freq locked to 300MHz", temp);
-    } else if(temp >= THERMAL_CRIT) {
-        for(int i = 0; i < 8; i++) {
-            char path[64];
-            snprintf(path, sizeof(path),
-                "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", i);
-            writeSys(path, "1400000");
-        }
-        writeSys("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "schedutil");
-        LOGW("CRITICAL: temp=%d°C, cap at 1.4GHz", temp);
-    } else if(temp >= THERMAL_WARN) {
-        for(int i = 0; i < 8; i++) {
-            char path[64];
-            snprintf(path, sizeof(path),
-                "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", i);
-            writeSys(path, "1800000");
-        }
-        LOGI("WARNING: temp=%d°C, cap at 1.8GHz", temp);
+        LOGW("EMERGENCY: temp=%dC, clamped to minimum available frequency", temp);
+    } else if(temp >= critC) {
+        applyCpuFreqTarget(1400000, false, false, "schedutil");
+        LOGW("CRITICAL: temp=%dC, clamped near 1.4GHz", temp);
+    } else if(temp >= warnC) {
+        applyCpuFreqTarget(1800000, false, false, nullptr);
+        LOGI("WARNING: temp=%dC, clamped near 1.8GHz", temp);
     } else {
-        for(int i = 0; i < 8; i++) {
-            char path[64];
-            snprintf(path, sizeof(path),
-                "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_max_freq", i);
-            writeSys(path, "2800000");
+        applyCpuFreqTarget(0, false, true, "schedutil");
+        const char* gpuAvail = "/sys/class/kgsl/kgsl-3d0/gpu_available_frequencies";
+        const char* gpuMax = "/sys/class/kgsl/kgsl-3d0/max_gpuclk";
+        if(fileExists(gpuMax)) {
+            int chosenGpu = selectAvailableFreq(gpuAvail, 0, false, true);
+            if(chosenGpu > 0) {
+                char gpuBuf[32];
+                snprintf(gpuBuf, sizeof(gpuBuf), "%d", chosenGpu);
+                writeSys(gpuMax, gpuBuf);
+            }
         }
-        writeSys("/sys/devices/system/cpu/cpu0/cpufreq/scaling_governor", "schedutil");
-        LOGI("NORMAL: temp=%d°C, full performance", temp);
+        LOGI("NORMAL: temp=%dC, restored maximum available frequency", temp);
     }
 }
 
@@ -621,7 +956,13 @@ void sysman::autoThermalControl() {
     int max_temp = std::max({cpu_temp, gpu_temp, bat_temp});
     dynamicGovernorControl(max_temp);
 
-    if(max_temp >= THERMAL_CRIT) {
+    int critC;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        critC = g_thermal_crit;
+    }
+
+    if(max_temp >= critC) {
         int fg_pid = findForegroundPid();
         if(fg_pid > 0) {
             setProcessOOM(fg_pid, -500);
@@ -630,18 +971,36 @@ void sysman::autoThermalControl() {
 }
 
 void sysman::setThermalThresholds(int warn_c, int crit_c) {
+    if(warn_c > 0 && crit_c > warn_c) {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_thermal_warn = warn_c;
+        g_thermal_crit = crit_c;
+    }
     LOGI("Thermal thresholds: warn=%d\u00b0C, crit=%d\u00b0C", warn_c, crit_c);
 }
 
 void sysman::emergencyThrottle() {
-    LOGW("EMERGENCY THROTTLE DELEGATED TO SAFE EPHEMERAL GOVERNOR");
+    LOGW("EMERGENCY THROTTLE TRIGGERED: enforcing emergency thermal clamp");
+    dynamicGovernorControl(THERMAL_EMERG);
 }
 
 void sysman::restoreThermal() {
-    LOGI("RESTORE THERMAL DELEGATED TO SAFE EPHEMERAL GOVERNOR");
+    applyCpuFreqTarget(0, false, true, "schedutil");
+    const char* gpuAvail = "/sys/class/kgsl/kgsl-3d0/gpu_available_frequencies";
+    const char* gpuMax = "/sys/class/kgsl/kgsl-3d0/max_gpuclk";
+    if(fileExists(gpuMax)) {
+        int chosenGpu = selectAvailableFreq(gpuAvail, 0, false, true);
+        if(chosenGpu > 0) {
+            char gpuBuf[32];
+            snprintf(gpuBuf, sizeof(gpuBuf), "%d", chosenGpu);
+            writeSys(gpuMax, gpuBuf);
+        }
+    }
+    LOGI("Thermal settings restored to maximum available frequency and schedutil governor");
 }
 
 static void writeCgroup(const char* controller, const char* file, const char* val) {
+    if(!controller || !file || !val) return;
     char path[128];
     snprintf(path, sizeof(path), "/sys/fs/cgroup/%s/%s", controller, file);
     if(fileExists(path)) writeSys(path, val);
@@ -663,8 +1022,6 @@ void sysman::protectSelf() {
     writeCgroup("cpu/foreground", "cpu.share", "512");
     writeCgroup("cpu/background", "cpu.share", "50");
 
-    char cg_path[128];
-    snprintf(cg_path, sizeof(cg_path), "%d", pid);
     writeCgroup("blkio/top-app", "blkio.weight", "1000");
     writeCgroup("memory/top-app", "memory.priority", "1");
 
@@ -696,6 +1053,7 @@ void sysman::setFgsPriority() {
 }
 
 void sysman::preventKill(int pid) {
+    if(pid <= 0) return;
     setProcessOOM(pid, -1000);
 
     char path[64];
@@ -724,7 +1082,11 @@ void sysman::preventKill(int pid) {
 }
 
 bool sysman::init(const char* device_id) {
-    g_device_id = device_id;
+    if(!device_id) return false;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_device_id = device_id;
+    }
 
     const char* default_chat[] = {
         "com.whatsapp", "com.telegram", "org.telegram",
@@ -743,13 +1105,23 @@ bool sysman::init(const char* device_id) {
     addWhitelist("com.termux");
     addWhitelist("jackpal.androidterm");
 
-    g_initialized = true;
+    thawAll();
+
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_initialized = true;
+    }
     LOGI("System Manager initialized");
     return true;
 }
 
 void sysman::startAll() {
-    if(!g_initialized) {
+    bool initialized = false;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        initialized = g_initialized;
+    }
+    if(!initialized) {
         LOGE("System Manager not initialized!");
         return;
     }
@@ -770,41 +1142,15 @@ void sysman::stopAll() {
     restoreThermal();
     adjustSwappiness(60);
 
-    g_initialized = false;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_initialized = false;
+    }
     LOGI("All system manager services stopped");
 }
 
-static int g_uinput_fd = -1;
-static pthread_t g_uinput_thread = 0;
-static volatile bool g_uinput_running = false;
-
-static int openUinput() {
-    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-    if(fd < 0) fd = open("/dev/input/uinput", O_WRONLY | O_NONBLOCK | O_CLOEXEC);
-    if(fd < 0) {
-        return -1;
-    }
-    return fd;
-}
-
-static void execInput(const char* arg1, const char* arg2, const char* arg3,
-                       const char* arg4, const char* arg5) {
-    pid_t pid = fork();
-    if(pid == 0) {
-        const char* args[] = {"input", arg1, arg2, arg3, arg4, arg5, NULL};
-        int count = 0;
-        while(args[count] != NULL) count++;
-        const char** argv = (const char**)alloca((count + 1) * sizeof(char*));
-        for(int i = 0; i < count; i++) argv[i] = args[i];
-        argv[count] = NULL;
-        execvp("input", (char* const*)argv);
-        _exit(1);
-    } else if(pid > 0) {
-        waitpid(pid, nullptr, 0);
-    }
-}
-
 void sysman::injectTap(int x, int y) {
+    if(x < 0 || y < 0) return;
     LOGI("Action: tap(%d,%d)", x, y);
     char xs[16], ys[16];
     snprintf(xs, sizeof(xs), "%d", x);
@@ -814,11 +1160,14 @@ void sysman::injectTap(int x, int y) {
         execl("/system/bin/input", "input", "tap", xs, ys, NULL);
         _exit(1);
     } else if(pid > 0) {
-        waitpid(pid, nullptr, 0);
+        while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
     }
 }
 
 void sysman::injectSwipe(int x1, int y1, int x2, int y2, int duration_ms) {
+    if(x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) return;
+    if(duration_ms < 16) duration_ms = 16;
+    else if(duration_ms > 60000) duration_ms = 60000;
     LOGI("Action: swipe(%d,%d->%d,%d,%dms)", x1, y1, x2, y2, duration_ms);
     char buf[6][16];
     snprintf(buf[0], sizeof(buf[0]), "%d", x1);
@@ -832,11 +1181,12 @@ void sysman::injectSwipe(int x1, int y1, int x2, int y2, int duration_ms) {
               buf[0], buf[1], buf[2], buf[3], buf[4], NULL);
         _exit(1);
     } else if(pid > 0) {
-        waitpid(pid, nullptr, 0);
+        while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
     }
 }
 
 void sysman::injectKey(int keycode) {
+    if(keycode < 0 || keycode > 0x2ff) return;
     LOGI("Action: keyevent(%d)", keycode);
     char kc[16];
     snprintf(kc, sizeof(kc), "%d", keycode);
@@ -845,12 +1195,12 @@ void sysman::injectKey(int keycode) {
         execl("/system/bin/input", "input", "keyevent", kc, NULL);
         _exit(1);
     } else if(pid > 0) {
-        waitpid(pid, nullptr, 0);
+        while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
     }
 }
 
 void sysman::injectText(const char* text) {
-    if(!text) return;
+    if(!text || text[0] == '\0' || text[0] == '-') return;
     for(int i = 0; text[i]; i++) {
         char c = text[i];
         if(c < 32 || c > 126 || c == '\'' || c == '\\' || c == ';' ||
@@ -862,18 +1212,21 @@ void sysman::injectText(const char* text) {
             return;
         }
     }
-    LOGI("Action: text('%s')", text);
+    LOGI("Action: text(%zu bytes)", strlen(text));
     pid_t pid = fork();
     if(pid == 0) {
         execl("/system/bin/input", "input", "text", text, NULL);
         _exit(1);
     } else if(pid > 0) {
-        waitpid(pid, nullptr, 0);
+        while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
     }
 }
 
 void sysman::openApp(const char* package) {
-    if(!package) return;
+    if(!package || package[0] == '\0' || package[0] == '-') {
+        LOGE("openApp: empty or invalid package name");
+        return;
+    }
     for(int i = 0; package[i]; i++) {
         char c = package[i];
         if(!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
@@ -889,12 +1242,19 @@ void sysman::openApp(const char* package) {
               "-c", "android.intent.category.LAUNCHER", "1", NULL);
         _exit(1);
     } else if(pid > 0) {
-        waitpid(pid, nullptr, 0);
+        while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
     }
 }
 
 void sysman::openUrl(const char* url) {
-    if(!url) return;
+    if(!url || url[0] == '\0' || url[0] == '-') {
+        LOGE("openUrl: empty or invalid url");
+        return;
+    }
+    if(strncmp(url, "https://", 8) != 0 && strncmp(url, "http://", 7) != 0) {
+        LOGE("openUrl: url must start with https:// or http://");
+        return;
+    }
     for(int i = 0; url[i]; i++) {
         char c = url[i];
         if(c < 32 || c > 126 || c == '\'' || c == '\\' || c == ';' ||
@@ -912,43 +1272,13 @@ void sysman::openUrl(const char* url) {
               "android.intent.action.VIEW", "-d", url, NULL);
         _exit(1);
     } else if(pid > 0) {
-        waitpid(pid, nullptr, 0);
+        while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
     }
-}
-
-static bool isSafeShellChar(char c) {
-    if(c >= 'a' && c <= 'z') return true;
-    if(c >= 'A' && c <= 'Z') return true;
-    if(c >= '0' && c <= '9') return true;
-    const char safe[] = " /._-:@=+%,~";
-    for(int i = 0; safe[i]; i++) {
-        if(c == safe[i]) return true;
-    }
-    return false;
 }
 
 void sysman::executeShell(const char* cmd) {
-    if(!cmd) return;
-    for(int i = 0; cmd[i]; i++) {
-        if(!isSafeShellChar(cmd[i])) {
-            LOGE("executeShell: blocked character 0x%02x in command", (unsigned char)cmd[i]);
-            return;
-        }
-    }
-    size_t len = strlen(cmd);
-    if(len > 512) {
-        LOGE("executeShell: command too long (%zu)", len);
-        return;
-    }
-
-    LOGI("Action: shell(%s)", cmd);
-    pid_t pid = fork();
-    if(pid == 0) {
-        execl("/system/bin/sh", "sh", "-c", cmd, NULL);
-        _exit(1);
-    } else if(pid > 0) {
-        waitpid(pid, nullptr, 0);
-    }
+    (void)cmd;
+    LOGW("executeShell is disabled");
 }
 
 struct MemInfo {
@@ -1034,17 +1364,19 @@ static int calcCPUPercent(const CPUStats& prev, const CPUStats& curr) {
     return static_cast<int>((total_delta - idle_delta) * 100 / total_delta);
 }
 
-static pthread_mutex_t g_stats_mutex = PTHREAD_MUTEX_INITIALIZER;
+static std::mutex g_stats_mutex;
 
 std::string sysman::getSystemStats() {
     MemInfo mi = readMemInfo();
     CPUStats cs = readCPUStats();
     static CPUStats prev = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
-    pthread_mutex_lock(&g_stats_mutex);
-    int cpu_pct = calcCPUPercent(prev, cs);
-    prev = cs;
-    pthread_mutex_unlock(&g_stats_mutex);
+    int cpu_pct = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_stats_mutex);
+        cpu_pct = calcCPUPercent(prev, cs);
+        prev = cs;
+    }
 
     int frozen_count = getFrozenCount();
 
@@ -1071,13 +1403,12 @@ std::string sysman::getSystemStats() {
 
 int sysman::getProcessCount() {
     int count = 0;
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if(!dir) return 0;
     struct dirent* entry;
-    while((entry = readdir(dir))) {
+    while((entry = readdir(dir.get()))) {
         if(entry->d_type == DT_DIR && atoi(entry->d_name) > 0) count++;
     }
-    closedir(dir);
     return count;
 }
 
@@ -1091,10 +1422,10 @@ int sysman::getAvailRAM() {
 
 int sysman::getFrozenCount() {
     int count = 0;
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if(!dir) return count;
     struct dirent* entry;
-    while((entry = readdir(dir))) {
+    while((entry = readdir(dir.get()))) {
         if(entry->d_type != DT_DIR) continue;
         int pid = atoi(entry->d_name);
         if(pid <= 0) continue;
@@ -1111,13 +1442,15 @@ int sysman::getFrozenCount() {
         }
         fclose(f);
 
-        if(state == 'T' || state == 'D') count++;
+        if(state == 'T') count++;
     }
-    closedir(dir);
     return count;
 }
 
 void sysman::setInterval(int ms) {
-    g_poll_interval = ms;
+    {
+        std::lock_guard<std::mutex> lock(g_state_mutex);
+        g_poll_interval = ms;
+    }
     LOGI("Poll interval set to %d ms", ms);
 }

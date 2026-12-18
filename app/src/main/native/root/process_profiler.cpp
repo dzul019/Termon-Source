@@ -1,4 +1,6 @@
 #include <string>
+#include <vector>
+#include <algorithm>
 #include <jni.h>
 #include <cstdio>
 #include <cstdlib>
@@ -28,6 +30,14 @@ struct ProcessInfo {
     uint64_t cpu_time;
     double cpu_percent;
 };
+
+static bool isNumericName(const char* s) {
+    if (!s || !s[0]) return false;
+    for (const char* p = s; *p; ++p) {
+        if (*p < '0' || *p > '9') return false;
+    }
+    return true;
+}
 
 static bool parseKbField(const char* line, const char* key, int64_t& out) {
     size_t klen = strlen(key);
@@ -61,7 +71,7 @@ static ProcessInfo getProcessInfo(int pid) {
     info.pid = pid;
     info.state = '?';
 
-    char status[1024];
+    char status[4096];
     if (readProcFile(pid, "status", status, sizeof(status))) {
         char* saveptr = nullptr;
         char* line = strtok_r(status, "\n", &saveptr);
@@ -141,31 +151,27 @@ static std::string buildProcessJson(const ProcessInfo& p) {
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_com_ilmi_termon_NativeBridge_profilerGetTopProcesses(JNIEnv *env, jobject obj, jint limit) {
-    ProcessInfo procs[256];
-    int count = 0;
+Java_com_ilmi_termon_NativeBridge_profilerGetTopProcesses(JNIEnv *env, jclass, jint limit) {
+    JNI_TRY
+    std::vector<ProcessInfo> procs;
+    procs.reserve(512);
 
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if (!dir) return env->NewStringUTF("[]");
 
     struct dirent* entry;
-    while ((entry = readdir(dir)) && count < 256) {
+    while ((entry = readdir(dir.get())) && procs.size() < 4096) {
+        if (!isNumericName(entry->d_name)) continue;
         int pid = atoi(entry->d_name);
         if (pid <= 1) continue;
-        procs[count++] = getProcessInfo(pid);
-    }
-    closedir(dir);
-
-    for (int i = 0; i < count - 1; i++) {
-        for (int j = i + 1; j < count; j++) {
-            if (procs[j].rss_kb > procs[i].rss_kb) {
-                ProcessInfo temp = procs[i];
-                procs[i] = procs[j];
-                procs[j] = temp;
-            }
-        }
+        procs.push_back(getProcessInfo(pid));
     }
 
+    std::sort(procs.begin(), procs.end(), [](const ProcessInfo& a, const ProcessInfo& b) {
+        return a.rss_kb > b.rss_kb;
+    });
+
+    int count = static_cast<int>(procs.size());
     int n = limit < count ? limit : count;
     if (n < 0) n = 0;
     std::string json = "[";
@@ -176,33 +182,34 @@ Java_com_ilmi_termon_NativeBridge_profilerGetTopProcesses(JNIEnv *env, jobject o
     json += "]";
 
     return jni_utils::newSafeStringUTF(env, json);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_ilmi_termon_NativeBridge_profilerGetProcessByName(JNIEnv *env, jobject obj, jstring name) {
+Java_com_ilmi_termon_NativeBridge_profilerGetProcessByName(JNIEnv *env, jclass, jstring name) {
+    JNI_TRY
     if (name == nullptr) return env->NewStringUTF("[]");
-    const char* search = env->GetStringUTFChars(name, nullptr);
-    if (search == nullptr) return env->NewStringUTF("[]");
+    jni_utils::ScopedUtfChars search(env, name);
+    if (!search || env->ExceptionCheck()) return nullptr;
+
     ProcessInfo procs[64];
     int count = 0;
 
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if (!dir) {
-        env->ReleaseStringUTFChars(name, search);
         return env->NewStringUTF("[]");
     }
 
     struct dirent* entry;
-    while ((entry = readdir(dir)) && count < 64) {
+    while ((entry = readdir(dir.get())) && count < 64) {
+        if (!isNumericName(entry->d_name)) continue;
         int pid = atoi(entry->d_name);
         if (pid <= 0) continue;
         ProcessInfo info = getProcessInfo(pid);
-        if (strstr(info.name, search)) {
+        if (strstr(info.name, search.c_str())) {
             procs[count++] = info;
         }
     }
-    closedir(dir);
-    env->ReleaseStringUTFChars(name, search);
 
     std::string json = "[";
     for (int i = 0; i < count; i++) {
@@ -212,39 +219,45 @@ Java_com_ilmi_termon_NativeBridge_profilerGetProcessByName(JNIEnv *env, jobject 
     json += "]";
 
     return jni_utils::newSafeStringUTF(env, json);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jint JNICALL
-Java_com_ilmi_termon_NativeBridge_profilerGetTotalProcesses(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_profilerGetTotalProcesses(JNIEnv *env, jclass) {
+    JNI_TRY
     int count = 0;
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if (!dir) return 0;
     struct dirent* entry;
-    while ((entry = readdir(dir))) {
+    while ((entry = readdir(dir.get()))) {
+        if (!isNumericName(entry->d_name)) continue;
         if (atoi(entry->d_name) > 0) count++;
     }
-    closedir(dir);
     return count;
+    JNI_CATCH_RET(env, 0)
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_ilmi_termon_NativeBridge_profilerGetTotalRss(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_profilerGetTotalRss(JNIEnv *env, jclass) {
+    JNI_TRY
     int64_t total = 0;
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if (!dir) return 0;
     struct dirent* entry;
-    while ((entry = readdir(dir))) {
+    while ((entry = readdir(dir.get()))) {
+        if (!isNumericName(entry->d_name)) continue;
         int pid = atoi(entry->d_name);
         if (pid <= 0) continue;
         ProcessInfo info = getProcessInfo(pid);
         total += info.rss_kb;
     }
-    closedir(dir);
     return static_cast<jlong>(total);
+    JNI_CATCH_RET(env, 0)
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_ilmi_termon_NativeBridge_profilerGetSystemStats(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_profilerGetSystemStats(JNIEnv *env, jclass) {
+    JNI_TRY
     uint64_t totalCpu = getTotalCpuTime();
 
     int64_t memTotal = 0, memFree = 0, memAvail = 0, cached = 0, buffers = 0;
@@ -262,13 +275,13 @@ Java_com_ilmi_termon_NativeBridge_profilerGetSystemStats(JNIEnv *env, jobject ob
     }
 
     int procs = 0;
-    DIR* dir = opendir("/proc");
+    jni_utils::ScopedDir dir("/proc");
     if (dir) {
         struct dirent* entry;
-        while ((entry = readdir(dir))) {
+        while ((entry = readdir(dir.get()))) {
+            if (!isNumericName(entry->d_name)) continue;
             if (atoi(entry->d_name) > 0) procs++;
         }
-        closedir(dir);
     }
 
     char json[512];
@@ -278,6 +291,7 @@ Java_com_ilmi_termon_NativeBridge_profilerGetSystemStats(JNIEnv *env, jobject ob
         totalCpu, memTotal, memFree, memAvail, cached, buffers, procs);
 
     return jni_utils::newSafeStringUTF(env, json);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 }

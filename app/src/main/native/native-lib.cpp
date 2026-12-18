@@ -13,65 +13,76 @@ extern "C" {
 JNIEXPORT jboolean JNICALL
 Java_com_ilmi_termon_NativeBridge_initNative(
         JNIEnv *env,
-        jobject obj,
+        jclass,
         jstring device_id) {
+    JNI_TRY
     anti::initConfig();
     if (!device_id) return JNI_FALSE;
-    const char* id = env->GetStringUTFChars(device_id, nullptr);
-    if (!id) return JNI_FALSE;
-    bool result = root::initRootBridge(id);
-    env->ReleaseStringUTFChars(device_id, id);
+    jni_utils::ScopedUtfChars id(env, device_id);
+    if (!id || env->ExceptionCheck()) return JNI_FALSE;
+    bool result = root::initRootBridge(id.c_str());
     return result ? JNI_TRUE : JNI_FALSE;
+    JNI_CATCH_RET(env, JNI_FALSE)
 }
 
 JNIEXPORT jint JNICALL
 Java_com_ilmi_termon_NativeBridge_executeRoot(
         JNIEnv *env,
-        jobject obj,
+        jclass,
         jint command_id,
         jstring payload) {
+    JNI_TRY
     return root::executeSecureCommand(command_id, payload, env);
+    JNI_CATCH_RET(env, -1)
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_encryptData(
         JNIEnv *env,
-        jobject obj,
+        jclass,
         jstring data) {
+    JNI_TRY
     if (!data) return env->NewStringUTF("");
-    const char* input = env->GetStringUTFChars(data, nullptr);
-    if (!input) return env->NewStringUTF("");
-    std::string encrypted = crypto::encryptString(input);
-    env->ReleaseStringUTFChars(data, input);
+    jni_utils::ScopedUtfChars input(env, data);
+    if (!input || env->ExceptionCheck()) return nullptr;
+    std::string encrypted = crypto::encryptString(input.c_str());
     return jni_utils::newSafeStringUTF(env, encrypted);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_ilmi_termon_NativeBridge_verifyIntegrity(
         JNIEnv *env,
-        jobject obj) {
+        jclass) {
+    JNI_TRY
     return anti::checkIntegrity() == 0 ? JNI_TRUE : JNI_FALSE;
+    JNI_CATCH_RET(env, JNI_FALSE)
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_getThermalStatus(
         JNIEnv *env,
-        jobject obj) {
+        jclass) {
+    JNI_TRY
     std::string status = getThermalNative();
     return jni_utils::newSafeStringUTF(env, status);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_getGpuStatus(
         JNIEnv *env,
-        jobject obj) {
+        jclass) {
+    JNI_TRY
     std::string status = getGpuNative();
     return jni_utils::newSafeStringUTF(env, status);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_scanMalwareNative(
-        JNIEnv *env, jobject obj) {
+        JNIEnv *env, jclass) {
+    JNI_TRY
     auto results = security::scanMalware();
     std::string json = "[";
     for (size_t i = 0; i < results.size(); i++) {
@@ -82,258 +93,320 @@ Java_com_ilmi_termon_NativeBridge_scanMalwareNative(
     }
     json += "]";
     return jni_utils::newSafeStringUTF(env, json);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_scanPortsNative(
-        JNIEnv *env, jobject obj) {
+        JNIEnv *env, jclass) {
+    JNI_TRY
     auto results = security::scanPorts();
     std::string json = "[";
+    bool first = true;
     for (size_t i = 0; i < results.size(); i++) {
-        if (i > 0) json += ",";
+        if (results[i].status != "open") continue;
+        if (!first) json += ",";
+        first = false;
         json += "{\"port\":" + std::to_string(results[i].port) +
-                ",\"service\":\"" + jni_utils::escapeJsonString(results[i].service) +
+                ",\"status\":\"" + jni_utils::escapeJsonString(results[i].status) +
+                "\",\"service\":\"" + jni_utils::escapeJsonString(results[i].service) +
                 "\",\"safe\":" + std::string(results[i].is_safe ? "true" : "false") + "}";
     }
     json += "]";
     return jni_utils::newSafeStringUTF(env, json);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_ilmi_termon_NativeBridge_checkNetworkIntrusionNative(
-        JNIEnv *env, jobject obj) {
+        JNIEnv *env, jclass) {
+    JNI_TRY
     return security::checkNetworkIntrusion() ? JNI_TRUE : JNI_FALSE;
+    JNI_CATCH_RET(env, JNI_FALSE)
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_ilmi_termon_NativeBridge_isPortSafeNative(
-        JNIEnv *env, jobject obj, jint port) {
+        JNIEnv *env, jclass, jint port) {
+    JNI_TRY
     return security::isPortSafe(port) ? JNI_TRUE : JNI_FALSE;
+    JNI_CATCH_RET(env, JNI_FALSE)
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_generateSecurityReportNative(
-        JNIEnv *env, jobject obj) {
+        JNIEnv *env, jclass) {
+    JNI_TRY
     std::string report = security::generateSecurityReport();
     return jni_utils::newSafeStringUTF(env, report);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_ilmi_termon_NativeBridge_verifyLibraryCRC(
-        JNIEnv *env, jobject obj) {
+        JNIEnv *env, jclass) {
+    JNI_TRY
     return anti::verifyLibraryCRC() ? JNI_TRUE : JNI_FALSE;
+    JNI_CATCH_RET(env, JNI_FALSE)
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_ilmi_termon_NativeBridge_verifyApkHash(
-        JNIEnv *env, jobject obj, jstring apkPath) {
+        JNIEnv *env, jclass, jstring apkPath) {
+    JNI_TRY
     if (!apkPath) return JNI_FALSE;
-    const char* path = env->GetStringUTFChars(apkPath, nullptr);
-    if (!path) return JNI_FALSE;
-    bool result = anti::verifyApkHash(path);
-    env->ReleaseStringUTFChars(apkPath, path);
+    jni_utils::ScopedUtfChars path(env, apkPath);
+    if (!path || env->ExceptionCheck()) return JNI_FALSE;
+    bool result = anti::verifyApkHash(path.c_str());
     return result ? JNI_TRUE : JNI_FALSE;
+    JNI_CATCH_RET(env, JNI_FALSE)
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_getNativeConfig(
-        JNIEnv *env, jobject obj, jint keyIndex) {
+        JNIEnv *env, jclass, jint keyIndex) {
+    JNI_TRY
     std::string value = anti::getConfigValue(keyIndex);
     return jni_utils::newSafeStringUTF(env, value);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jboolean JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanInit(
         JNIEnv *env,
-        jobject obj,
+        jclass,
         jstring device_id) {
+    JNI_TRY
     if (!device_id) return JNI_FALSE;
-    const char* id = env->GetStringUTFChars(device_id, nullptr);
-    if (!id) return JNI_FALSE;
-    bool result = sysman::init(id);
-    env->ReleaseStringUTFChars(device_id, id);
+    jni_utils::ScopedUtfChars id(env, device_id);
+    if (!id || env->ExceptionCheck()) return JNI_FALSE;
+    bool result = sysman::init(id.c_str());
     return result ? JNI_TRUE : JNI_FALSE;
+    JNI_CATCH_RET(env, JNI_FALSE)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanStartAll(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanStartAll(JNIEnv *env, jclass) {
+    JNI_TRY
     sysman::startAll();
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanStopAll(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanStopAll(JNIEnv *env, jclass) {
+    JNI_TRY
     sysman::stopAll();
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanFreezeBackground(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanFreezeBackground(JNIEnv *env, jclass) {
+    JNI_TRY
     sysman::freezeBackground();
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanThawAll(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanThawAll(JNIEnv *env, jclass) {
+    JNI_TRY
     sysman::thawAll();
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanOptimizeRAM(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanOptimizeRAM(JNIEnv *env, jclass) {
+    JNI_TRY
     sysman::optimizeRAM();
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanFocusForeground(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanFocusForeground(JNIEnv *env, jclass) {
+    JNI_TRY
     sysman::focusForeground();
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanAutoThermal(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanAutoThermal(JNIEnv *env, jclass) {
+    JNI_TRY
     sysman::autoThermalControl();
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanEmergencyThrottle(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanEmergencyThrottle(JNIEnv *env, jclass) {
+    JNI_TRY
     sysman::emergencyThrottle();
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanProtectSelf(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanProtectSelf(JNIEnv *env, jclass) {
+    JNI_TRY
     sysman::protectSelf();
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanAddWhitelist(
         JNIEnv *env,
-        jobject obj,
+        jclass,
         jstring pkg) {
+    JNI_TRY
     if (!pkg) return;
-    const char* package = env->GetStringUTFChars(pkg, nullptr);
-    if (!package) return;
-    sysman::addWhitelist(package);
-    env->ReleaseStringUTFChars(pkg, package);
+    jni_utils::ScopedUtfChars package(env, pkg);
+    if (!package || env->ExceptionCheck()) return;
+    sysman::addWhitelist(package.c_str());
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanRemoveWhitelist(
         JNIEnv *env,
-        jobject obj,
+        jclass,
         jstring pkg) {
+    JNI_TRY
     if (!pkg) return;
-    const char* package = env->GetStringUTFChars(pkg, nullptr);
-    if (!package) return;
-    sysman::removeWhitelist(package);
-    env->ReleaseStringUTFChars(pkg, package);
+    jni_utils::ScopedUtfChars package(env, pkg);
+    if (!package || env->ExceptionCheck()) return;
+    sysman::removeWhitelist(package.c_str());
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT jint JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanGetCPUTemp(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanGetCPUTemp(JNIEnv *env, jclass) {
+    JNI_TRY
     return sysman::readCPUTemp();
+    JNI_CATCH_RET(env, 0)
 }
 
 JNIEXPORT jint JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanGetGPUTemp(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanGetGPUTemp(JNIEnv *env, jclass) {
+    JNI_TRY
     return sysman::readGPUTemp();
+    JNI_CATCH_RET(env, 0)
 }
 
 JNIEXPORT jint JNICALL
-Java_com_ilmi_termon_NativeBridge_sysmanGetBatteryTemp(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_sysmanGetBatteryTemp(JNIEnv *env, jclass) {
+    JNI_TRY
     return sysman::readBatteryTemp();
+    JNI_CATCH_RET(env, 0)
 }
 
 JNIEXPORT void JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanInjectTap(
-        JNIEnv *env, jobject obj, jint x, jint y) {
+        JNIEnv *env, jclass, jint x, jint y) {
+    JNI_TRY
     sysman::injectTap(x, y);
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanInjectSwipe(
-        JNIEnv *env, jobject obj,
+        JNIEnv *env, jclass,
         jint x1, jint y1, jint x2, jint y2, jint dur) {
+    JNI_TRY
     sysman::injectSwipe(x1, y1, x2, y2, dur);
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanInjectKey(
-        JNIEnv *env, jobject obj, jint keycode) {
+        JNIEnv *env, jclass, jint keycode) {
+    JNI_TRY
     sysman::injectKey(keycode);
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanInjectText(
-        JNIEnv *env, jobject obj, jstring text) {
+        JNIEnv *env, jclass, jstring text) {
+    JNI_TRY
     if (!text) return;
-    const char* t = env->GetStringUTFChars(text, nullptr);
-    if (!t) return;
-    sysman::injectText(t);
-    env->ReleaseStringUTFChars(text, t);
+    jni_utils::ScopedUtfChars t(env, text);
+    if (!t || env->ExceptionCheck()) return;
+    sysman::injectText(t.c_str());
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanOpenApp(
-        JNIEnv *env, jobject obj, jstring pkg) {
+        JNIEnv *env, jclass, jstring pkg) {
+    JNI_TRY
     if (!pkg) return;
-    const char* p = env->GetStringUTFChars(pkg, nullptr);
-    if (!p) return;
-    sysman::openApp(p);
-    env->ReleaseStringUTFChars(pkg, p);
+    jni_utils::ScopedUtfChars p(env, pkg);
+    if (!p || env->ExceptionCheck()) return;
+    sysman::openApp(p.c_str());
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanOpenUrl(
-        JNIEnv *env, jobject obj, jstring url) {
+        JNIEnv *env, jclass, jstring url) {
+    JNI_TRY
     if (!url) return;
-    const char* u = env->GetStringUTFChars(url, nullptr);
-    if (!u) return;
-    sysman::openUrl(u);
-    env->ReleaseStringUTFChars(url, u);
+    jni_utils::ScopedUtfChars u(env, url);
+    if (!u || env->ExceptionCheck()) return;
+    sysman::openUrl(u.c_str());
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanExecShell(
-        JNIEnv *env, jobject obj, jstring cmd) {
+        JNIEnv *env, jclass, jstring cmd) {
+    JNI_TRY
     if (!cmd) return;
-    const char* c = env->GetStringUTFChars(cmd, nullptr);
-    if (!c) return;
-    sysman::executeShell(c);
-    env->ReleaseStringUTFChars(cmd, c);
+    jni_utils::ScopedUtfChars c(env, cmd);
+    if (!c || env->ExceptionCheck()) return;
+    sysman::executeShell(c.c_str());
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanGetStats(
-        JNIEnv *env, jobject obj) {
+        JNIEnv *env, jclass) {
+    JNI_TRY
     std::string stats = sysman::getSystemStats();
     return jni_utils::newSafeStringUTF(env, stats);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 JNIEXPORT jint JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanGetProcessCount(
-        JNIEnv *env, jobject obj) {
+        JNIEnv *env, jclass) {
+    JNI_TRY
     return sysman::getProcessCount();
+    JNI_CATCH_RET(env, 0)
 }
 
 JNIEXPORT jint JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanGetTotalRAM(
-        JNIEnv *env, jobject obj) {
+        JNIEnv *env, jclass) {
+    JNI_TRY
     return sysman::getTotalRAM();
+    JNI_CATCH_RET(env, 0)
 }
 
 JNIEXPORT jint JNICALL
 Java_com_ilmi_termon_NativeBridge_sysmanGetAvailRAM(
-        JNIEnv *env, jobject obj) {
+        JNIEnv *env, jclass) {
+    JNI_TRY
     return sysman::getAvailRAM();
+    JNI_CATCH_RET(env, 0)
 }
 
 JNIEXPORT jstring JNICALL
 Java_com_ilmi_termon_NativeBridge_analyzeScreenImage(
-        JNIEnv *env, jobject obj, jbyteArray rgba, jstring goal) {
+        JNIEnv *env, jclass, jbyteArray rgba, jstring goal) {
+    JNI_TRY
     if (!rgba || !goal) return env->NewStringUTF("");
-    const char *g = env->GetStringUTFChars(goal, nullptr);
-    if (!g) return env->NewStringUTF("");
-    jbyte *bytes = env->GetByteArrayElements(rgba, nullptr);
+    jni_utils::ScopedUtfChars g(env, goal);
+    if (!g || env->ExceptionCheck()) return nullptr;
     std::string result = "{\"action\":\"wait\",\"reason\":\"vision analysis mode\"}";
-    if (bytes) env->ReleaseByteArrayElements(rgba, bytes, JNI_ABORT);
-    env->ReleaseStringUTFChars(goal, g);
     return jni_utils::newSafeStringUTF(env, result);
+    JNI_CATCH_RET(env, nullptr)
 }
 
 }

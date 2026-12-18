@@ -1,4 +1,6 @@
 #include <cstring>
+#include <cstdio>
+#include <cctype>
 #include <string>
 #include <vector>
 #include <fstream>
@@ -12,8 +14,12 @@
 #include <arpa/inet.h>
 #include <dirent.h>
 #include <sys/stat.h>
+#include <fcntl.h>
+#include <poll.h>
+#include <cerrno>
 
 #include "security_scanner.h"
+#include "../include/jni_utils.h"
 
 namespace security {
 
@@ -57,7 +63,6 @@ static std::string getServiceName(int port) {
 
 std::vector<ScanResult> scanMalware() {
     std::vector<ScanResult> results;
-    DIR* dir;
     struct dirent* entry;
 
     std::vector<std::string> scanPaths = {
@@ -71,16 +76,16 @@ std::vector<ScanResult> scanMalware() {
     };
 
     for (const auto& basePath : scanPaths) {
-        dir = opendir(basePath.c_str());
+        jni_utils::ScopedDir dir(basePath.c_str());
         if (!dir) continue;
 
-        while ((entry = readdir(dir)) != nullptr) {
+        while ((entry = readdir(dir.get())) != nullptr) {
             std::string filename = entry->d_name;
-            std::transform(filename.begin(), filename.end(), filename.begin(), ::tolower);
+            std::transform(filename.begin(), filename.end(), filename.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
             for (const auto& sig : MALWARE_SIGNATURES) {
                 std::string lowerSig = sig;
-                std::transform(lowerSig.begin(), lowerSig.end(), lowerSig.begin(), ::tolower);
+                std::transform(lowerSig.begin(), lowerSig.end(), lowerSig.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
 
                 if (filename.find(lowerSig) != std::string::npos) {
                     ScanResult result;
@@ -92,21 +97,36 @@ std::vector<ScanResult> scanMalware() {
                 }
             }
         }
-        closedir(dir);
     }
 
     return results;
 }
 
 static bool checkPort(int port) {
-    int sock = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    int sock = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (sock < 0) return false;
     struct sockaddr_in addr;
     memset(&addr, 0, sizeof(addr));
     addr.sin_family = AF_INET;
     addr.sin_port = htons(port);
     addr.sin_addr.s_addr = inet_addr("127.0.0.1");
-    bool isOpen = (connect(sock, (struct sockaddr*)&addr, sizeof(addr)) == 0);
+    bool isOpen = false;
+    int rc = connect(sock, (struct sockaddr*)&addr, sizeof(addr));
+    if (rc == 0) {
+        isOpen = true;
+    } else if (errno == EINPROGRESS) {
+        struct pollfd pfd;
+        pfd.fd = sock;
+        pfd.events = POLLOUT;
+        pfd.revents = 0;
+        if (poll(&pfd, 1, 200) > 0 && (pfd.revents & POLLOUT)) {
+            int soErr = 0;
+            socklen_t len = sizeof(soErr);
+            if (getsockopt(sock, SOL_SOCKET, SO_ERROR, &soErr, &len) == 0 && soErr == 0) {
+                isOpen = true;
+            }
+        }
+    }
     close(sock);
     return isOpen;
 }
@@ -137,17 +157,22 @@ std::vector<PortInfo> scanPorts() {
     return results;
 }
 
-bool checkNetworkIntrusion() {
-    std::ifstream netstat("/proc/net/tcp");
-    if (!netstat.is_open()) return false;
+static int countListeningSuspiciousPorts(const char* procPath) {
+    std::ifstream netstat(procPath);
+    if (!netstat.is_open()) return 0;
 
     std::string line;
+    std::getline(netstat, line);
     int suspiciousCount = 0;
 
     while (std::getline(netstat, line)) {
         std::istringstream iss(line);
+        std::string sl;
         std::string localAddress;
-        iss >> localAddress >> localAddress;
+        std::string remAddress;
+        std::string state;
+        if (!(iss >> sl >> localAddress >> remAddress >> state)) continue;
+        if (state != "0A" && state != "0a") continue;
 
         int port = 0;
         size_t colonPos = localAddress.find(':');
@@ -165,6 +190,12 @@ bool checkNetworkIntrusion() {
         }
     }
 
+    return suspiciousCount;
+}
+
+bool checkNetworkIntrusion() {
+    int suspiciousCount = countListeningSuspiciousPorts("/proc/net/tcp")
+                        + countListeningSuspiciousPorts("/proc/net/tcp6");
     return suspiciousCount > 0;
 }
 
@@ -181,7 +212,12 @@ bool isPortSafe(int port) {
 std::string generateSecurityReport() {
     std::time_t now = std::time(nullptr);
     char timestamp[100];
-    std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
+    struct tm tmBuf;
+    if (localtime_r(&now, &tmBuf) != nullptr) {
+        std::strftime(timestamp, sizeof(timestamp), "%Y-%m-%d %H:%M:%S", &tmBuf);
+    } else {
+        snprintf(timestamp, sizeof(timestamp), "unknown");
+    }
 
     std::string report = "=== Termon Security Report ===\n";
     report += "Timestamp: " + std::string(timestamp) + "\n";

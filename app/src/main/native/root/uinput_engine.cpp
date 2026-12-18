@@ -2,6 +2,8 @@
 #include <string>
 #include <vector>
 #include <mutex>
+#include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
@@ -9,6 +11,7 @@
 #include <linux/uinput.h>
 #include <sys/ioctl.h>
 #include <android/log.h>
+#include "jni_utils.h"
 
 #define LOG_TAG "UInputEngine"
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, LOG_TAG, __VA_ARGS__)
@@ -18,6 +21,7 @@ static constexpr int kMaxScreenX = 1080;
 static constexpr int kMaxScreenY = 2400;
 
 static std::mutex g_uinput_mutex;
+static std::mutex g_gesture_mutex;
 static int g_uinput_fd = -1;
 static bool g_initialized = false;
 
@@ -27,10 +31,25 @@ static inline int clampCoord(int val, int maxVal) {
     return val;
 }
 
+static bool writeAll(int fd, const void* buf, size_t len) {
+    const uint8_t* ptr = static_cast<const uint8_t*>(buf);
+    size_t written = 0;
+    while (written < len) {
+        ssize_t n = write(fd, ptr + written, len - written);
+        if (n < 0) {
+            if (errno == EINTR || errno == EAGAIN) continue;
+            return false;
+        }
+        if (n == 0) return false;
+        written += static_cast<size_t>(n);
+    }
+    return true;
+}
+
 static int openUinput() {
     const char* paths[] = {"/dev/uinput", "/dev/input/uinput", nullptr};
     for (int i = 0; paths[i]; i++) {
-        int fd = open(paths[i], O_WRONLY | O_NONBLOCK | O_CLOEXEC);
+        int fd = open(paths[i], O_WRONLY | O_CLOEXEC);
         if (fd >= 0) return fd;
     }
     return -1;
@@ -45,22 +64,31 @@ static bool setupUinputDevice(int fd) {
     uidev.id.product = 0x0001;
     uidev.id.version = 1;
 
-    ioctl(fd, UI_SET_EVBIT, EV_KEY);
-    ioctl(fd, UI_SET_EVBIT, EV_ABS);
-    ioctl(fd, UI_SET_EVBIT, EV_REL);
-    ioctl(fd, UI_SET_EVBIT, EV_SYN);
-
-    for (int i = 0; i <= 0x2ff; i++) {
-        ioctl(fd, UI_SET_KEYBIT, i);
+    if (ioctl(fd, UI_SET_EVBIT, EV_KEY) < 0 ||
+        ioctl(fd, UI_SET_EVBIT, EV_ABS) < 0 ||
+        ioctl(fd, UI_SET_EVBIT, EV_REL) < 0 ||
+        ioctl(fd, UI_SET_EVBIT, EV_SYN) < 0) {
+        LOGE("Failed to set uinput EVBIT");
+        return false;
     }
 
-    ioctl(fd, UI_SET_ABSBIT, ABS_X);
-    ioctl(fd, UI_SET_ABSBIT, ABS_Y);
-    ioctl(fd, UI_SET_ABSBIT, ABS_MT_SLOT);
-    ioctl(fd, UI_SET_ABSBIT, ABS_MT_POSITION_X);
-    ioctl(fd, UI_SET_ABSBIT, ABS_MT_POSITION_Y);
-    ioctl(fd, UI_SET_ABSBIT, ABS_MT_TRACKING_ID);
-    ioctl(fd, UI_SET_ABSBIT, ABS_MT_TOUCH_MAJOR);
+    for (int i = 0; i <= 0x2ff; i++) {
+        if (ioctl(fd, UI_SET_KEYBIT, i) < 0) {
+            LOGE("Failed to set uinput KEYBIT %d", i);
+            return false;
+        }
+    }
+
+    if (ioctl(fd, UI_SET_ABSBIT, ABS_X) < 0 ||
+        ioctl(fd, UI_SET_ABSBIT, ABS_Y) < 0 ||
+        ioctl(fd, UI_SET_ABSBIT, ABS_MT_SLOT) < 0 ||
+        ioctl(fd, UI_SET_ABSBIT, ABS_MT_POSITION_X) < 0 ||
+        ioctl(fd, UI_SET_ABSBIT, ABS_MT_POSITION_Y) < 0 ||
+        ioctl(fd, UI_SET_ABSBIT, ABS_MT_TRACKING_ID) < 0 ||
+        ioctl(fd, UI_SET_ABSBIT, ABS_MT_TOUCH_MAJOR) < 0) {
+        LOGE("Failed to set uinput ABSBIT");
+        return false;
+    }
 
     uidev.absmax[ABS_X] = kMaxScreenX;
     uidev.absmax[ABS_Y] = kMaxScreenY;
@@ -68,7 +96,8 @@ static bool setupUinputDevice(int fd) {
     uidev.absmax[ABS_MT_POSITION_Y] = kMaxScreenY;
     uidev.absmax[ABS_MT_SLOT] = 9;
 
-    if (write(fd, &uidev, sizeof(uidev)) < 0) {
+    ssize_t wrote = write(fd, &uidev, sizeof(uidev));
+    if (wrote != static_cast<ssize_t>(sizeof(uidev))) {
         LOGE("Failed to write uinput device");
         return false;
     }
@@ -87,7 +116,7 @@ static void emitEvent(int fd, uint16_t type, uint16_t code, int32_t value) {
     ev.type = type;
     ev.code = code;
     ev.value = value;
-    write(fd, &ev, sizeof(ev));
+    writeAll(fd, &ev, sizeof(ev));
 }
 
 static void sync(int fd) {
@@ -97,7 +126,8 @@ static void sync(int fd) {
 extern "C" {
 
 JNIEXPORT jboolean JNICALL
-Java_com_ilmi_termon_NativeBridge_uinputInit(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_uinputInit(JNIEnv *env, jclass) {
+    JNI_TRY
     std::lock_guard<std::mutex> lock(g_uinput_mutex);
     if (g_initialized) return JNI_TRUE;
 
@@ -116,37 +146,47 @@ Java_com_ilmi_termon_NativeBridge_uinputInit(JNIEnv *env, jobject obj) {
     g_initialized = true;
     LOGI("UInput engine initialized");
     return JNI_TRUE;
+    JNI_CATCH_RET(env, JNI_FALSE)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_uinputTap(JNIEnv *env, jobject obj, jint x, jint y) {
-    std::lock_guard<std::mutex> lock(g_uinput_mutex);
-    if (!g_initialized || g_uinput_fd < 0) return;
-
+Java_com_ilmi_termon_NativeBridge_uinputTap(JNIEnv *env, jclass, jint x, jint y) {
+    JNI_TRY
+    std::lock_guard<std::mutex> gestureLock(g_gesture_mutex);
     int cx = clampCoord(x, kMaxScreenX);
     int cy = clampCoord(y, kMaxScreenY);
 
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, cx);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, cy);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
-    sync(g_uinput_fd);
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, cx);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, cy);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
+        sync(g_uinput_fd);
+    }
 
     usleep(50000);
 
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
-    sync(g_uinput_fd);
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
+        sync(g_uinput_fd);
+    }
 
     LOGI("Tap: %d,%d", cx, cy);
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_uinputSwipe(JNIEnv *env, jobject obj, jint x1, jint y1, jint x2, jint y2, jint duration) {
-    std::lock_guard<std::mutex> lock(g_uinput_mutex);
-    if (!g_initialized || g_uinput_fd < 0) return;
-
+Java_com_ilmi_termon_NativeBridge_uinputSwipe(JNIEnv *env, jclass, jint x1, jint y1, jint x2, jint y2, jint duration) {
+    JNI_TRY
+    std::lock_guard<std::mutex> gestureLock(g_gesture_mutex);
     int cx1 = clampCoord(x1, kMaxScreenX);
     int cy1 = clampCoord(y1, kMaxScreenY);
     int cx2 = clampCoord(x2, kMaxScreenX);
@@ -155,46 +195,72 @@ Java_com_ilmi_termon_NativeBridge_uinputSwipe(JNIEnv *env, jobject obj, jint x1,
     int steps = clampedDur / 16;
     if (steps < 1) steps = 1;
 
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, cx1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, cy1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
-    sync(g_uinput_fd);
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, cx1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, cy1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
+        sync(g_uinput_fd);
+    }
 
     for (int i = 1; i <= steps; i++) {
+        usleep(16000);
         int x = clampCoord(cx1 + (cx2 - cx1) * i / steps, kMaxScreenX);
         int y = clampCoord(cy1 + (cy2 - cy1) * i / steps, kMaxScreenY);
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
         emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, x);
         emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, y);
         sync(g_uinput_fd);
-        usleep(16000);
     }
 
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
-    sync(g_uinput_fd);
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
+        sync(g_uinput_fd);
+    }
 
     LOGI("Swipe: %d,%d -> %d,%d (%dms)", cx1, cy1, cx2, cy2, clampedDur);
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_uinputKey(JNIEnv *env, jobject obj, jint keycode) {
+Java_com_ilmi_termon_NativeBridge_uinputKey(JNIEnv *env, jclass, jint keycode) {
+    JNI_TRY
+    std::lock_guard<std::mutex> gestureLock(g_gesture_mutex);
     if (keycode < 0 || keycode > 0x2ff) return;
-    std::lock_guard<std::mutex> lock(g_uinput_mutex);
-    if (!g_initialized || g_uinput_fd < 0) return;
 
-    emitEvent(g_uinput_fd, EV_KEY, static_cast<uint16_t>(keycode), 1);
-    sync(g_uinput_fd);
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+        emitEvent(g_uinput_fd, EV_KEY, static_cast<uint16_t>(keycode), 1);
+        sync(g_uinput_fd);
+    }
+
     usleep(50000);
-    emitEvent(g_uinput_fd, EV_KEY, static_cast<uint16_t>(keycode), 0);
-    sync(g_uinput_fd);
+
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+        emitEvent(g_uinput_fd, EV_KEY, static_cast<uint16_t>(keycode), 0);
+        sync(g_uinput_fd);
+    }
 
     LOGI("Key: %d", keycode);
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_uinputMultiTap(JNIEnv *env, jobject obj, jintArray points, jint count) {
+Java_com_ilmi_termon_NativeBridge_uinputMultiTap(JNIEnv *env, jclass, jintArray points, jint count) {
+    JNI_TRY
+    std::lock_guard<std::mutex> gestureLock(g_gesture_mutex);
     if (points == nullptr || count <= 0) return;
     jsize len = env->GetArrayLength(points);
     int maxCount = len / 2;
@@ -204,103 +270,156 @@ Java_com_ilmi_termon_NativeBridge_uinputMultiTap(JNIEnv *env, jobject obj, jintA
 
     jint* coords = env->GetIntArrayElements(points, nullptr);
     if (coords == nullptr) return;
-    std::vector<int> clampedCoords(static_cast<size_t>(count) * 2);
+    std::vector<int> clampedCoords;
+    try {
+        clampedCoords.resize(static_cast<size_t>(count) * 2);
+    } catch (...) {
+        env->ReleaseIntArrayElements(points, coords, JNI_ABORT);
+        throw;
+    }
     for (int i = 0; i < count; i++) {
         clampedCoords[static_cast<size_t>(i) * 2] = clampCoord(coords[i * 2], kMaxScreenX);
         clampedCoords[static_cast<size_t>(i) * 2 + 1] = clampCoord(coords[i * 2 + 1], kMaxScreenY);
     }
     env->ReleaseIntArrayElements(points, coords, JNI_ABORT);
 
-    std::lock_guard<std::mutex> lock(g_uinput_mutex);
-    if (!g_initialized || g_uinput_fd < 0) return;
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
 
-    for (int i = 0; i < count; i++) {
-        int x = clampedCoords[static_cast<size_t>(i) * 2];
-        int y = clampedCoords[static_cast<size_t>(i) * 2 + 1];
+        for (int i = 0; i < count; i++) {
+            int x = clampedCoords[static_cast<size_t>(i) * 2];
+            int y = clampedCoords[static_cast<size_t>(i) * 2 + 1];
 
-        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, i % 10);
-        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, i + 1);
-        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, x);
-        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, y);
-        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
-        sync(g_uinput_fd);
+            emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, i % 10);
+            emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, i + 1);
+            emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, x);
+            emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, y);
+            emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
+            sync(g_uinput_fd);
+        }
     }
 
     usleep(100000);
 
-    for (int i = 0; i < count; i++) {
-        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, i % 10);
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+
+        for (int i = 0; i < count; i++) {
+            emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, i % 10);
+            emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
+            sync(g_uinput_fd);
+        }
+    }
+
+    LOGI("Multi-tap: %d points", count);
+    JNI_CATCH_VOID(env)
+}
+
+JNIEXPORT void JNICALL
+Java_com_ilmi_termon_NativeBridge_uinputPinch(JNIEnv *env, jclass, jint cx, jint cy, jint distance, jboolean zoomIn) {
+    JNI_TRY
+    std::lock_guard<std::mutex> gestureLock(g_gesture_mutex);
+    int clampedCx = clampCoord(cx, kMaxScreenX);
+    int clampedCy = clampCoord(cy, kMaxScreenY);
+    int clampedDist = distance < 0 ? 0 : (distance > kMaxScreenX ? kMaxScreenX : distance);
+    int innerOffset = std::min(20, clampedDist / 4);
+
+    int startX1 = clampCoord(zoomIn ? clampedCx - innerOffset : clampedCx - clampedDist, kMaxScreenX);
+    int startX2 = clampCoord(zoomIn ? clampedCx + innerOffset : clampedCx + clampedDist, kMaxScreenX);
+    int endX1 = clampCoord(zoomIn ? clampedCx - clampedDist : clampedCx - innerOffset, kMaxScreenX);
+    int endX2 = clampCoord(zoomIn ? clampedCx + clampedDist : clampedCx + innerOffset, kMaxScreenX);
+
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, startX1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, clampedCy);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 2);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, startX2);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, clampedCy);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
+        sync(g_uinput_fd);
+    }
+
+    const int steps = 10;
+    for (int i = 1; i <= steps; i++) {
+        usleep(16000);
+        int curX1 = clampCoord(startX1 + (endX1 - startX1) * i / steps, kMaxScreenX);
+        int curX2 = clampCoord(startX2 + (endX2 - startX2) * i / steps, kMaxScreenX);
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, curX1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, clampedCy);
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, curX2);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, clampedCy);
+        sync(g_uinput_fd);
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 1);
         emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
         sync(g_uinput_fd);
     }
 
-    LOGI("Multi-tap: %d points", count);
-}
-
-JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_uinputPinch(JNIEnv *env, jobject obj, jint cx, jint cy, jint distance, jboolean zoomIn) {
-    std::lock_guard<std::mutex> lock(g_uinput_mutex);
-    if (!g_initialized || g_uinput_fd < 0) return;
-
-    int clampedCx = clampCoord(cx, kMaxScreenX);
-    int clampedCy = clampCoord(cy, kMaxScreenY);
-    int clampedDist = distance < 0 ? 0 : (distance > kMaxScreenX ? kMaxScreenX : distance);
-
-    int x1 = clampCoord(zoomIn ? clampedCx - clampedDist : clampedCx, kMaxScreenX);
-    int y1 = clampedCy;
-    int x2 = clampCoord(zoomIn ? clampedCx + clampedDist : clampedCx, kMaxScreenX);
-    int y2 = clampedCy;
-
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, x1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, y1);
-    sync(g_uinput_fd);
-
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 2);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, x2);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, y2);
-    sync(g_uinput_fd);
-
-    usleep(50000);
-
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
-    sync(g_uinput_fd);
-
     LOGI("Pinch: zoom=%d, center=%d,%d, distance=%d", zoomIn, clampedCx, clampedCy, clampedDist);
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_uinputLongPress(JNIEnv *env, jobject obj, jint x, jint y, jint duration) {
-    std::lock_guard<std::mutex> lock(g_uinput_mutex);
-    if (!g_initialized || g_uinput_fd < 0) return;
-
+Java_com_ilmi_termon_NativeBridge_uinputLongPress(JNIEnv *env, jclass, jint x, jint y, jint duration) {
+    JNI_TRY
+    std::lock_guard<std::mutex> gestureLock(g_gesture_mutex);
     int cx = clampCoord(x, kMaxScreenX);
     int cy = clampCoord(y, kMaxScreenY);
-
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 1);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, cx);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, cy);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
-    sync(g_uinput_fd);
-
     int clamped = duration < 0 ? 0 : (duration > 60000 ? 60000 : duration);
+
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, 1);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_X, cx);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_POSITION_Y, cy);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TOUCH_MAJOR, 10);
+        sync(g_uinput_fd);
+    }
+
     usleep((useconds_t)clamped * 1000);
 
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
-    emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
-    sync(g_uinput_fd);
+    {
+        std::lock_guard<std::mutex> lock(g_uinput_mutex);
+        if (!g_initialized || g_uinput_fd < 0) return;
+
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_SLOT, 0);
+        emitEvent(g_uinput_fd, EV_ABS, ABS_MT_TRACKING_ID, -1);
+        sync(g_uinput_fd);
+    }
 
     LOGI("Long press: %d,%d (%dms)", cx, cy, clamped);
+    JNI_CATCH_VOID(env)
 }
 
 JNIEXPORT void JNICALL
-Java_com_ilmi_termon_NativeBridge_uinputDestroy(JNIEnv *env, jobject obj) {
+Java_com_ilmi_termon_NativeBridge_uinputDestroy(JNIEnv *env, jclass) {
+    JNI_TRY
     std::lock_guard<std::mutex> lock(g_uinput_mutex);
     if (g_uinput_fd >= 0) {
         ioctl(g_uinput_fd, UI_DEV_DESTROY);
@@ -309,6 +428,7 @@ Java_com_ilmi_termon_NativeBridge_uinputDestroy(JNIEnv *env, jobject obj) {
         g_initialized = false;
         LOGI("UInput engine destroyed");
     }
+    JNI_CATCH_VOID(env)
 }
 
 }

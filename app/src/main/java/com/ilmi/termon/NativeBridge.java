@@ -75,7 +75,8 @@ public class NativeBridge {
         }
     }
 
-    public static String scanMalware(Context context) {
+    public static String safeScanMalwareNative() {
+        if (!nativeLoaded) return "[]";
         try {
             return scanMalwareNative();
         } catch (UnsatisfiedLinkError e) {
@@ -83,7 +84,30 @@ public class NativeBridge {
         }
     }
 
+    public static boolean safeCheckNetworkIntrusionNative() {
+        if (!nativeLoaded) return false;
+        try {
+            return checkNetworkIntrusionNative();
+        } catch (UnsatisfiedLinkError e) {
+            return false;
+        }
+    }
+
+    public static String safeAnalyzeScreenImage(byte[] rgba, String goal) {
+        if (!nativeLoaded) return null;
+        try {
+            return analyzeScreenImage(rgba, goal);
+        } catch (UnsatisfiedLinkError e) {
+            return null;
+        }
+    }
+
+    public static String scanMalware(Context context) {
+        return safeScanMalwareNative();
+    }
+
     public static String scanPorts(Context context) {
+        if (!nativeLoaded) return "[]";
         try {
             return scanPortsNative();
         } catch (UnsatisfiedLinkError e) {
@@ -92,14 +116,11 @@ public class NativeBridge {
     }
 
     public static boolean checkNetworkIntrusion(Context context) {
-        try {
-            return checkNetworkIntrusionNative();
-        } catch (UnsatisfiedLinkError e) {
-            return false;
-        }
+        return safeCheckNetworkIntrusionNative();
     }
 
     public static boolean isPortSafe(int port) {
+        if (!nativeLoaded) return true;
         try {
             return isPortSafeNative(port);
         } catch (UnsatisfiedLinkError e) {
@@ -108,6 +129,7 @@ public class NativeBridge {
     }
 
     public static String generateSecurityReport(Context context) {
+        if (!nativeLoaded) return "Native security unavailable";
         try {
             return generateSecurityReportNative();
         } catch (UnsatisfiedLinkError e) {
@@ -116,6 +138,7 @@ public class NativeBridge {
     }
 
     public static boolean startSystemManager() {
+        if (!nativeLoaded) return false;
         try {
             String deviceId = android.os.Build.FINGERPRINT;
             return sysmanInit(deviceId);
@@ -126,10 +149,12 @@ public class NativeBridge {
     }
 
     public static void startAllServices() {
+        if (!nativeLoaded) return;
         try { sysmanStartAll(); } catch (UnsatisfiedLinkError e) { Logger.add("sysmanStartAll: " + e); }
     }
 
     public static void stopAllServices() {
+        if (!nativeLoaded) return;
         try { sysmanStopAll(); } catch (UnsatisfiedLinkError e) { Logger.add("sysmanStopAll: " + e); }
     }
 
@@ -139,6 +164,7 @@ public class NativeBridge {
     }
 
     public static void thawAllProcesses() {
+        if (!nativeLoaded) return;
         try { sysmanThawAll(); } catch (UnsatisfiedLinkError e) { Logger.add("sysmanThaw: " + e); }
     }
 
@@ -148,26 +174,32 @@ public class NativeBridge {
     }
 
     public static void focusForegroundApp() {
+        if (!nativeLoaded) return;
         try { sysmanFocusForeground(); } catch (UnsatisfiedLinkError e) { Logger.add("sysmanFocus: " + e); }
     }
 
     public static void runAutoThermal() {
+        if (!nativeLoaded) return;
         try { sysmanAutoThermal(); } catch (UnsatisfiedLinkError e) { Logger.add("sysmanThermal: " + e); }
     }
 
     public static void emergencyThrottle() {
+        if (!nativeLoaded) return;
         try { sysmanEmergencyThrottle(); } catch (UnsatisfiedLinkError e) { Logger.add("sysmanEmergency: " + e); }
     }
 
     public static void protectFromKill() {
+        if (!nativeLoaded) return;
         try { sysmanProtectSelf(); } catch (UnsatisfiedLinkError e) { Logger.add("sysmanProtect: " + e); }
     }
 
     public static void whitelistApp(String pkg) {
+        if (!nativeLoaded) return;
         try { sysmanAddWhitelist(pkg); } catch (UnsatisfiedLinkError e) { Logger.add("sysmanAddWhitelist: " + e); }
     }
 
     public static void unwhitelistApp(String pkg) {
+        if (!nativeLoaded) return;
         try { sysmanRemoveWhitelist(pkg); } catch (UnsatisfiedLinkError e) { Logger.add("sysmanRemoveWhitelist: " + e); }
     }
 
@@ -187,30 +219,37 @@ public class NativeBridge {
     }
 
     public static void tapScreen(int x, int y) {
+        if (!nativeLoaded) return;
         try { sysmanInjectTap(x, y); } catch (UnsatisfiedLinkError e) { Logger.add("tapScreen: " + e); }
     }
 
     public static void swipeScreen(int x1, int y1, int x2, int y2, int durMs) {
+        if (!nativeLoaded) return;
         try { sysmanInjectSwipe(x1, y1, x2, y2, durMs); } catch (UnsatisfiedLinkError e) { Logger.add("swipeScreen: " + e); }
     }
 
     public static void pressKey(int keycode) {
+        if (!nativeLoaded) return;
         try { sysmanInjectKey(keycode); } catch (UnsatisfiedLinkError e) { Logger.add("pressKey: " + e); }
     }
 
     public static void typeText(String text) {
+        if (!nativeLoaded) return;
         try { sysmanInjectText(text); } catch (UnsatisfiedLinkError e) { Logger.add("typeText: " + e); }
     }
 
     public static void launchApp(String pkg) {
+        if (!nativeLoaded) return;
         try { sysmanOpenApp(pkg); } catch (UnsatisfiedLinkError e) { Logger.add("launchApp: " + e); }
     }
 
     public static void launchUrl(String url) {
+        if (!nativeLoaded) return;
         try { sysmanOpenUrl(url); } catch (UnsatisfiedLinkError e) { Logger.add("launchUrl: " + e); }
     }
 
     public static void runShell(String cmd) {
+        if (!nativeLoaded) return;
         try { sysmanExecShell(cmd); } catch (UnsatisfiedLinkError e) { Logger.add("runShell: " + e); }
     }
 
@@ -220,14 +259,17 @@ public class NativeBridge {
     }
 
     public static int getRunningProcessCount() {
+        if (!nativeLoaded) return 0;
         try { return sysmanGetProcessCount(); } catch (UnsatisfiedLinkError e) { return 0; }
     }
 
     public static int getTotalRAMMB() {
+        if (!nativeLoaded) return 0;
         try { return sysmanGetTotalRAM(); } catch (UnsatisfiedLinkError e) { return 0; }
     }
 
     public static int getAvailRAMMB() {
+        if (!nativeLoaded) return 0;
         try { return sysmanGetAvailRAM(); } catch (UnsatisfiedLinkError e) { return 0; }
     }
 
@@ -275,6 +317,7 @@ public class NativeBridge {
     public static native void uinputDestroy();
 
     public static int getFrozenProcessCount() {
+        if (!nativeLoaded) return 0;
         try {
             String stats = sysmanGetStats();
             if (stats != null && stats.contains("frozen")) {

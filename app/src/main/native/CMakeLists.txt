@@ -10,14 +10,12 @@ add_library(
     thermald_native
     SHARED
     native-lib.cpp
-    root/root_daemon.cpp
     root/command_mapper.cpp
     root/shell_bridge.cpp
     root/thermal_native.cpp
     root/gpu_native.cpp
     root/encrypt.cpp
     root/security_scanner.cpp
-    root/sysopt.cpp
     root/sysman.cpp
     root/hidden_config.cpp
     root/uinput_engine.cpp
@@ -35,17 +33,9 @@ target_include_directories(
     ${CMAKE_SOURCE_DIR}/root
 )
 
-add_executable(
-    thermald_daemon
-    daemon/thermald_daemon.c
-)
-
-target_link_libraries(thermald_daemon log)
-
 find_library(log-lib log)
 target_link_libraries(thermald_native ${log-lib})
 
 if(ANDROID_ABI STREQUAL "arm64-v8a")
     target_link_options(thermald_native PRIVATE "-Wl,-z,max-page-size=16384")
-    target_link_options(thermald_daemon PRIVATE "-Wl,-z,max-page-size=16384")
 endif()

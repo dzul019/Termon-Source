@@ -1,4 +1,5 @@
 #include <fstream>
+#include <string>
 #include <unistd.h>
 #include <android/log.h>
 
@@ -22,14 +23,14 @@ int getCurrentTemp() {
 void setThermalLimit(bool enable) {
     std::ofstream file(THROTTLE_CTRL);
     if(file.is_open()) {
-        file << (enable ? "0" : "1");
-        LOGD("Thermal limit set: %s", enable ? "disabled" : "enabled");
+        file << (enable ? "1" : "0");
+        LOGD("Thermal limit set: %s", enable ? "enabled" : "disabled");
     }
 }
 
 bool isThrottling() {
     std::ifstream file(THROTTLE_CTRL);
-    int state = 1;
+    int state = 0;
     if(file.is_open()) {
         file >> state;
     }
