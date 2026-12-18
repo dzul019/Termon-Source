@@ -147,7 +147,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginStart="5dp"
-                                    android:text="CPU"
+                                    android:text="@string/cpu"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="11sp"
                                     android:textStyle="bold"
@@ -208,7 +208,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginStart="5dp"
-                                    android:text="GPU"
+                                    android:text="@string/gpu"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="11sp"
                                     android:textStyle="bold"
@@ -266,7 +266,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginStart="5dp"
-                                    android:text="DAYA"
+                                    android:text="@string/dash_power"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="11sp"
                                     android:textStyle="bold"
@@ -292,7 +292,7 @@
                                 android:layout_height="wrap_content"
                                 android:maxLines="1"
                                 android:ellipsize="end"
-                                android:text="Normal"
+                                android:text="@string/dash_normal"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11sp"/>
                         </LinearLayout>
@@ -317,7 +317,7 @@
                         android:id="@+id/tv_graph_title"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Tren Suhu"
+                        android:text="@string/dash_temp_trend"
                         android:textAllCaps="true"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp"
@@ -388,7 +388,7 @@
                                 android:background="@drawable/bg_termon_tel_tile"
                                 android:paddingHorizontal="8dp"
                                 android:paddingVertical="3dp"
-                                android:text="Baik"
+                                android:text="@string/good"
                                 android:textColor="@color/text"
                                 android:textSize="11sp"
                                 android:textStyle="bold"
@@ -405,7 +405,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="Baterai"
+                                android:text="@string/battery"
                                 android:textColor="@color/text"
                                 android:textSize="14sp"
                                 android:textStyle="bold"/>
@@ -425,7 +425,7 @@
                             android:maxLines="1"
                             android:ellipsize="end"
                             android:fontFeatureSettings="tnum"
-                            android:text="Memantau..."
+                            android:text="@string/dash_monitoring"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp"/>
 
@@ -447,7 +447,7 @@
                             android:maxLines="2"
                             android:ellipsize="end"
                             android:fontFeatureSettings="tnum"
-                            android:text="Estimasi daya..."
+                            android:text="@string/dash_power_estimate"
                             android:textColor="@color/text"
                             android:textSize="11.5sp"
                             android:textStyle="bold"/>
@@ -460,7 +460,7 @@
                             android:maxLines="1"
                             android:ellipsize="end"
                             android:fontFeatureSettings="tnum"
-                            android:text="Tegangan · Arus"
+                            android:text="@string/dash_voltage_current"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp"/>
                     </LinearLayout>
@@ -532,7 +532,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="Penyimpanan"
+                                android:text="@string/dash_storage"
                                 android:textColor="@color/text"
                                 android:textSize="14sp"
                                 android:textStyle="bold"/>
@@ -552,7 +552,7 @@
                             android:maxLines="1"
                             android:ellipsize="end"
                             android:fontFeatureSettings="tnum"
-                            android:text="Android · Aktif --"
+                            android:text="@string/dash_sys_meta_default"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp"/>
 
@@ -574,7 +574,7 @@
                             android:maxLines="2"
                             android:ellipsize="end"
                             android:fontFeatureSettings="tnum"
-                            android:text="Memeriksa penyimpanan..."
+                            android:text="@string/dash_checking_storage"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp"/>
                     </LinearLayout>

@@ -20,6 +20,7 @@ import com.google.android.material.bottomsheet.BottomSheetDialog;
 import com.google.android.material.button.MaterialButton;
 import com.ilmi.termon.R;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -288,7 +289,7 @@ public class BottomSheetHelper {
         actions.setBaselineAligned(false);
 
         MaterialButton btnCancel = new MaterialButton(ctx, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        btnCancel.setText("Batal");
+        btnCancel.setText(Lang.t(ctx, "Cancel", "Batal"));
         btnCancel.setAllCaps(false);
         btnCancel.setMaxLines(1);
         btnCancel.setCornerRadius(dp(ctx, 14));
@@ -306,7 +307,7 @@ public class BottomSheetHelper {
         btnOk.setMaxLines(1);
         btnOk.setCornerRadius(dp(ctx, 14));
         btnOk.setBackgroundTintList(ContextCompat.getColorStateList(ctx, destructive ? R.color.red : R.color.accent));
-        btnOk.setTextColor(ContextCompat.getColor(ctx, destructive ? R.color.white : R.color.bg));
+        btnOk.setTextColor(ContextCompat.getColor(ctx, destructive ? R.color.on_error : R.color.bg));
         LinearLayout.LayoutParams olp = new LinearLayout.LayoutParams(0, dp(ctx, 46), 1f);
         olp.leftMargin = dp(ctx, 6);
         btnOk.setLayoutParams(olp);
@@ -384,7 +385,7 @@ public class BottomSheetHelper {
         actions.setBaselineAligned(false);
 
         MaterialButton btnCancel = new MaterialButton(ctx, null, com.google.android.material.R.attr.materialButtonOutlinedStyle);
-        btnCancel.setText("Batal");
+        btnCancel.setText(Lang.t(ctx, "Cancel", "Batal"));
         btnCancel.setAllCaps(false);
         btnCancel.setMaxLines(1);
         btnCancel.setCornerRadius(dp(ctx, 14));

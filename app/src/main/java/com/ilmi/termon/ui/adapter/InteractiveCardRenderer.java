@@ -17,6 +17,7 @@ import androidx.core.content.ContextCompat;
 import com.ilmi.termon.R;
 import com.ilmi.termon.ui.AnimationHelper;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.ArrayList;
@@ -225,8 +226,9 @@ public class InteractiveCardRenderer {
             }
         }
 
-        String submitLabel = obj.optString("submit", "Kirim pilihan").trim();
-        if (submitLabel.isEmpty()) submitLabel = "Kirim pilihan";
+        String defSubmit = Lang.t(ctx, "Submit selection", "Kirim pilihan");
+        String submitLabel = obj.optString("submit", defSubmit).trim();
+        if (submitLabel.isEmpty()) submitLabel = defSubmit;
         TextView btnSubmit = new TextView(ctx);
         btnSubmit.setText(submitLabel);
         btnSubmit.setGravity(Gravity.CENTER);
@@ -244,7 +246,7 @@ public class InteractiveCardRenderer {
         AnimationHelper.attachPressScale(btnSubmit);
 
         if (state.submitted) {
-            btnSubmit.setText("Pilihan terkirim");
+            btnSubmit.setText(Lang.t(ctx, "Selection submitted", "Pilihan terkirim"));
             btnSubmit.setAlpha(0.55f);
         }
         btnSubmit.setOnClickListener(v -> {
@@ -258,7 +260,7 @@ public class InteractiveCardRenderer {
                     sb.append(qTitles[i]).append(": ").append(selectedValues[i]);
                 }
             }
-            btnSubmit.setText("Pilihan terkirim");
+            btnSubmit.setText(Lang.t(ctx, "Selection submitted", "Pilihan terkirim"));
             btnSubmit.setAlpha(0.55f);
             if (onSubmit != null && sb.length() > 0) {
                 onSubmit.accept(sb.toString());
@@ -314,8 +316,9 @@ public class InteractiveCardRenderer {
         LinearLayout card = createCardShell(ctx);
 
         TextView badge = new TextView(ctx);
-        String rawBadge = obj.optString("title", "Latihan soal").trim();
-        badge.setText(rawBadge.isEmpty() ? "Latihan soal" : rawBadge);
+        String defQuiz = Lang.t(ctx, "Practice quiz", "Latihan soal");
+        String rawBadge = obj.optString("title", defQuiz).trim();
+        badge.setText(rawBadge.isEmpty() ? defQuiz : rawBadge);
         badge.setTextColor(colSec);
         badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         badge.setTypeface(null, Typeface.BOLD);
@@ -372,9 +375,9 @@ public class InteractiveCardRenderer {
                 }
                 ov.setBackground(gd);
             }
-            String prefix = correct ? "Benar. " : "Kurang tepat. ";
+            String prefix = correct ? Lang.t(ctx, "Correct. ", "Benar. ") : Lang.t(ctx, "Not quite. ", "Kurang tepat. ");
             char correctLetter = (char) ('A' + Math.min(correctPos, 25));
-            tvExplain.setText(prefix + (explanation.isEmpty() ? "Jawaban yang tepat adalah opsi " + correctLetter + "." : explanation));
+            tvExplain.setText(prefix + (explanation.isEmpty() ? Lang.t(ctx, "The correct answer is option " + correctLetter + ".", "Jawaban yang tepat adalah opsi " + correctLetter + ".") : explanation));
             tvExplain.setVisibility(View.VISIBLE);
         };
 
@@ -461,7 +464,7 @@ public class InteractiveCardRenderer {
         hdr.setPadding(0, 0, 0, Math.round(8 * d));
 
         TextView tvTitle = new TextView(ctx);
-        tvTitle.setText(obj.optString("title", "Checklist Langkah").trim());
+        tvTitle.setText(obj.optString("title", Lang.t(ctx, "Step Checklist", "Checklist Langkah")).trim());
         tvTitle.setTextColor(colText);
         tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         tvTitle.setTypeface(null, Typeface.BOLD);

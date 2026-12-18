@@ -5,6 +5,8 @@ import com.ilmi.termon.ui.BottomSheetHelper;
 import android.animation.ObjectAnimator;
 import android.animation.ValueAnimator;
 import android.content.Context;
+import android.content.ActivityNotFoundException;
+import java.nio.charset.StandardCharsets;
 import android.content.Intent;
 import android.database.Cursor;
 import android.app.Activity;
@@ -85,6 +87,7 @@ import com.ilmi.termon.ai.WorkerAI;
 import com.ilmi.termon.ui.adapter.ModelListAdapter;
 import com.ilmi.termon.ui.adapter.SessionAdapter;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -162,6 +165,8 @@ public class AgentFragment extends Fragment {
     private TextToSpeech tts;
     private boolean ttsReady = false;
     private int speakingPosition = -1;
+    private final java.util.concurrent.atomic.AtomicLong ttsSeq = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.atomic.AtomicReference<java.net.HttpURLConnection> activeWhisperConn = new java.util.concurrent.atomic.AtomicReference<>(null);
 
     @Override
     public void onCreate(@Nullable Bundle savedInstanceState) {
@@ -272,8 +277,8 @@ public class AgentFragment extends Fragment {
             styleQuietSegment(btnDepthDeep, c, isDeep);
             if (chatInput != null && (activeStudioKey == null || activeStudioKey.isEmpty())) {
                 chatInput.setHint(isTask
-                    ? (isDeep ? "Mode Deep aktif: inspeksi APK, binary, web, sistem..." : "Jelaskan tugas proyek (Study -> Build -> Check)...")
-                    : "Tulis pesan atau perintah HP...");
+                    ? (isDeep ? Lang.t(getContext(), "Deep Mode active: inspect APK, binary, web, system...", "Mode Deep aktif: inspeksi APK, binary, web, sistem...") : Lang.t(getContext(), "Describe project task (Study -> Build -> Check)...", "Jelaskan tugas proyek (Study -> Build -> Check)..."))
+                    : Lang.t(getContext(), "Write a message or phone command...", "Tulis pesan atau perintah HP..."));
             }
         };
         refreshModeToggleRunnable = refreshModeToggle;
@@ -348,10 +353,10 @@ public class AgentFragment extends Fragment {
             welcomeLogo3d.post(() -> welcomeLogo3d.startLogoAnimation(1150L));
         }
 
-        bindStudioTopicCard(view.findViewById(R.id.cardPromptDebug), "DEBUG", "Lab Debug", "Tempel error atau kode yang ingin diperiksa...", 0xFFFEF3C7, 0xFFB45309);
-        bindStudioTopicCard(view.findViewById(R.id.cardPromptGithub), "RESEARCH", "Riset GitHub", "Cari repo GitHub berbintang, dataset, atau berita...", 0xFFECFDF5, 0xFF047857);
-        bindStudioTopicCard(view.findViewById(R.id.cardPromptUi), "WEB_STUDIO", "Studio Web & UI", "Jelaskan web, landing page, atau komponen UI yang ingin dibuat...", 0xFFEEF2FF, 0xFF4338CA);
-        bindStudioTopicCard(view.findViewById(R.id.cardPromptThermal), "DEVICE", "Kontrol HP", "Perintahkan AI buka aplikasi, kirim chat, atau cek perangkat...", 0xFFFFF1F2, 0xFFBE123C);
+        bindStudioTopicCard(view.findViewById(R.id.cardPromptDebug), "DEBUG", Lang.t(getContext(), "Debug Lab", "Lab Debug"), Lang.t(getContext(), "Paste an error or code to inspect...", "Tempel error atau kode yang ingin diperiksa..."), R.color.card2, R.color.orange);
+        bindStudioTopicCard(view.findViewById(R.id.cardPromptGithub), "RESEARCH", Lang.t(getContext(), "GitHub Research", "Riset GitHub"), Lang.t(getContext(), "Search starred GitHub repos, datasets, or news...", "Cari repo GitHub berbintang, dataset, atau berita..."), R.color.card2, R.color.positive);
+        bindStudioTopicCard(view.findViewById(R.id.cardPromptUi), "WEB_STUDIO", Lang.t(getContext(), "Web & UI Studio", "Studio Web & UI"), Lang.t(getContext(), "Describe a website, landing page, or UI component to build...", "Jelaskan web, landing page, atau komponen UI yang ingin dibuat..."), R.color.card2, R.color.blue);
+        bindStudioTopicCard(view.findViewById(R.id.cardPromptThermal), "DEVICE", Lang.t(getContext(), "Phone Control", "Kontrol HP"), Lang.t(getContext(), "Ask AI to open apps, send chats, or check device status...", "Perintahkan AI buka aplikasi, kirim chat, atau cek perangkat..."), R.color.card2, R.color.red);
         View btnEnhance = view.findViewById(R.id.btnEnhancePrompt);
         if (btnEnhance != null) {
             AnimationHelper.attachPressScale(btnEnhance);
@@ -360,7 +365,7 @@ public class AgentFragment extends Fragment {
                 if (chatInput == null || isBusy) return;
                 String raw = chatInput.getText() != null ? chatInput.getText().toString().trim() : "";
                 if (raw.isEmpty()) {
-                    Toast.makeText(getContext(), "Tulis dulu ide prompt singkatmu", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), Lang.t(getContext(), "Write a short prompt idea first", "Tulis dulu ide prompt singkatmu"), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 btnEnhance.setEnabled(false);
@@ -523,7 +528,6 @@ public class AgentFragment extends Fragment {
         super.onResume();
         if (getContext() != null) AIConfig.load(getContext());
         refreshModelPill();
-        refreshSidebarApiBadge();
         reloadSidebarSessions();
     }
 
@@ -582,14 +586,14 @@ public class AgentFragment extends Fragment {
         root.addView(handle);
 
         TextView tvTitle = new TextView(ctx);
-        tvTitle.setText("Alat & Gaya AI");
+        tvTitle.setText(Lang.t(ctx, "AI Tools & Style", "Alat & Gaya AI"));
         tvTitle.setTextColor(colText);
         tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17.5f);
         tvTitle.setTypeface(null, Typeface.BOLD);
         root.addView(tvTitle);
 
         TextView tvSub = new TextView(ctx);
-        tvSub.setText("Pilih langsung tanpa perlu keluar masuk menu.");
+        tvSub.setText(Lang.t(ctx, "Select directly without leaving the chat.", "Pilih langsung tanpa perlu keluar masuk menu."));
         tvSub.setTextColor(colSec);
         tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(
@@ -601,32 +605,32 @@ public class AgentFragment extends Fragment {
 
         boolean supportsThink = AIConfig.modelSupportsThinking(AIConfig.USER_MODEL);
         if (supportsThink) {
-            final String[] tLabels = {"Mati", "Ringan", "Sedang", "Mendalam"};
+            final String[] tLabels = {Lang.t(ctx, "Off", "Mati"), Lang.t(ctx, "Light", "Ringan"), Lang.t(ctx, "Medium", "Sedang"), Lang.t(ctx, "Deep", "Mendalam")};
             final String[] tVals = {"off", "low", "medium", "high"};
             final String[] tDescs = {
-                "Langsung jawab cepat dan hemat token.",
-                "Penalaran singkat untuk pertanyaan harian.",
-                "Seimbang antara kecepatan dan ketelitian.",
-                "Analisis panjang untuk kode atau masalah kompleks."
+                Lang.t(ctx, "Instant reply, saves tokens.", "Langsung jawab cepat dan hemat token."),
+                Lang.t(ctx, "Brief reasoning for everyday questions.", "Penalaran singkat untuk pertanyaan harian."),
+                Lang.t(ctx, "Balanced between speed and accuracy.", "Seimbang antara kecepatan dan ketelitian."),
+                Lang.t(ctx, "Deep analysis for code or complex problems.", "Analisis panjang untuk kode atau masalah kompleks.")
             };
             int initT = "off".equals(AIConfig.THINKING_LEVEL) ? 0
                 : ("low".equals(AIConfig.THINKING_LEVEL) ? 1
                 : ("high".equals(AIConfig.THINKING_LEVEL) ? 3 : 2));
-            addSegmentedSection(ctx, root, "Tingkat Berpikir", tLabels, tDescs, initT, colText, colSec, colCard, colStroke, colAccent, colBg, d, idx -> {
+            addSegmentedSection(ctx, root, Lang.t(ctx, "Thinking Level", "Tingkat Berpikir"), tLabels, tDescs, initT, colText, colSec, colCard, colStroke, colAccent, colBg, d, idx -> {
                 AIConfig.THINKING_LEVEL = tVals[idx];
                 refreshFeatureChipBar();
             });
         }
 
-        final String[] sLabels = {"Presisi", "Seimbang", "Kreatif"};
+        final String[] sLabels = {Lang.t(ctx, "Precise", "Presisi"), Lang.t(ctx, "Balanced", "Seimbang"), Lang.t(ctx, "Creative", "Kreatif")};
         final float[] sVals = {0.2f, 0.7f, 1.0f};
         final String[] sDescs = {
-            "Fokus fakta, struktur rapi, cocok untuk coding.",
-            "Natural dan luwes untuk obrolan sehari-hari.",
-            "Lebih ekspresif untuk ide, tulisan, dan eksplorasi."
+            Lang.t(ctx, "Fact-focused, structured, great for coding.", "Fokus fakta, struktur rapi, cocok untuk coding."),
+            Lang.t(ctx, "Natural and flexible for daily chats.", "Natural dan luwes untuk obrolan sehari-hari."),
+            Lang.t(ctx, "More expressive for ideas, writing, and exploration.", "Lebih ekspresif untuk ide, tulisan, dan eksplorasi.")
         };
         int initS = AIConfig.STYLE_TEMPERATURE < 0.4f ? 0 : (AIConfig.STYLE_TEMPERATURE > 0.85f ? 2 : 1);
-        addSegmentedSection(ctx, root, "Gaya Jawaban", sLabels, sDescs, initS, colText, colSec, colCard, colStroke, colAccent, colBg, d, idx -> {
+        addSegmentedSection(ctx, root, Lang.t(ctx, "Response Style", "Gaya Jawaban"), sLabels, sDescs, initS, colText, colSec, colCard, colStroke, colAccent, colBg, d, idx -> {
             AIConfig.STYLE_TEMPERATURE = sVals[idx];
             refreshFeatureChipBar();
         });
@@ -649,14 +653,14 @@ public class AgentFragment extends Fragment {
         imgTxt.setOrientation(LinearLayout.VERTICAL);
         imgTxt.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView imgTitle = new TextView(ctx);
-        imgTitle.setText("Mode Buat Gambar");
+        imgTitle.setText(Lang.t(ctx, "Image Generation Mode", "Mode Buat Gambar"));
         imgTitle.setTextColor(colText);
         imgTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         imgTitle.setTypeface(null, Typeface.BOLD);
         imgTxt.addView(imgTitle);
 
         TextView imgSub = new TextView(ctx);
-        imgSub.setText("Pesan berikutnya menghasilkan gambar, lalu otomatis kembali normal.");
+        imgSub.setText(Lang.t(ctx, "Next message generates an image, then automatically resets.", "Pesan berikutnya menghasilkan gambar, lalu otomatis kembali normal."));
         imgSub.setTextColor(colSec);
         imgSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         imgSub.setPadding(0, Math.round(2 * d), Math.round(10 * d), 0);
@@ -685,7 +689,7 @@ public class AgentFragment extends Fragment {
             swTrackBg.setColor(on ? colAccent : colStroke);
             swThumb.animate().translationX(on ? (20 * d) : 0f).setDuration(180L).start();
             if (chatInput != null) {
-                chatInput.setHint(on ? "Deskripsikan gambar yang ingin dibuat..." : "Tulis pesan...");
+                chatInput.setHint(on ? Lang.t(ctx, "Describe the image to generate...", "Deskripsikan gambar yang ingin dibuat...") : Lang.t(ctx, "Write a message...", "Tulis pesan..."));
             }
             refreshFeatureChipBar();
         };
@@ -717,20 +721,20 @@ public class AgentFragment extends Fragment {
         ttsTextCol.setOrientation(LinearLayout.VERTICAL);
         ttsTextCol.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         TextView ttsTitle = new TextView(ctx);
-        ttsTitle.setText("Auto-Baca Jawaban (TTS)");
+        ttsTitle.setText(Lang.t(ctx, "Auto-Read Replies (TTS)", "Auto-Baca Jawaban (TTS)"));
         ttsTitle.setTextColor(colText);
         ttsTitle.setTextSize(14f);
         ttsTitle.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL));
         ttsTextCol.addView(ttsTitle);
         TextView ttsSub = new TextView(ctx);
-        ttsSub.setText("Otomatis bacakan jawaban AI setelah selesai");
+        ttsSub.setText(Lang.t(ctx, "Automatically read AI replies aloud when done", "Otomatis bacakan jawaban AI setelah selesai"));
         ttsSub.setTextColor(colSec);
         ttsSub.setTextSize(11.5f);
         ttsTextCol.addView(ttsSub);
         ttsRow.addView(ttsTextCol);
 
         TextView ttsState = new TextView(ctx);
-        ttsState.setText(autoSpeakReplies ? "AKTIF" : "MATI");
+        ttsState.setText(autoSpeakReplies ? Lang.t(ctx, "ON", "AKTIF") : Lang.t(ctx, "OFF", "MATI"));
         ttsState.setTextColor(autoSpeakReplies ? colAccent : colSec);
         ttsState.setTextSize(11.5f);
         ttsState.setTypeface(android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.BOLD));
@@ -741,7 +745,7 @@ public class AgentFragment extends Fragment {
             HapticFeedback.tap(v);
             autoSpeakReplies = !autoSpeakReplies;
             ctx.getSharedPreferences("termon_ai_ui", Context.MODE_PRIVATE).edit().putBoolean("auto_tts", autoSpeakReplies).apply();
-            ttsState.setText(autoSpeakReplies ? "AKTIF" : "MATI");
+            ttsState.setText(autoSpeakReplies ? Lang.t(ctx, "ON", "AKTIF") : Lang.t(ctx, "OFF", "MATI"));
             ttsState.setTextColor(autoSpeakReplies ? colAccent : colSec);
         });
         root.addView(ttsRow);
@@ -862,20 +866,20 @@ public class AgentFragment extends Fragment {
         boolean supportsThink = AIConfig.modelSupportsThinking(AIConfig.USER_MODEL);
         List<String> parts = new ArrayList<>();
         if (AIConfig.IMAGE_GEN_MODE) {
-            parts.add("Gambar");
+            parts.add(Lang.t(getContext(), "Image", "Gambar"));
         }
         if (AIConfig.STYLE_TEMPERATURE < 0.4f) {
-            parts.add("Presisi");
+            parts.add(Lang.t(getContext(), "Precise", "Presisi"));
         } else if (AIConfig.STYLE_TEMPERATURE > 0.85f) {
-            parts.add("Kreatif");
+            parts.add(Lang.t(getContext(), "Creative", "Kreatif"));
         }
         if (supportsThink) {
             if ("high".equals(AIConfig.THINKING_LEVEL)) {
-                parts.add("Mendalam");
+                parts.add(Lang.t(getContext(), "Deep", "Mendalam"));
             } else if ("low".equals(AIConfig.THINKING_LEVEL)) {
-                parts.add("Ringkas");
+                parts.add(Lang.t(getContext(), "Brief", "Ringkas"));
             } else if ("off".equals(AIConfig.THINKING_LEVEL)) {
-                parts.add("Cepat");
+                parts.add(Lang.t(getContext(), "Fast", "Cepat"));
             }
         }
         if (incognitoMode) {
@@ -975,9 +979,9 @@ public class AgentFragment extends Fragment {
             badge.setText("API");
             if (tvEmpty != null) {
                 tvEmpty.setVisibility(View.VISIBLE);
-                tvEmpty.setText("Belum ada API key yang tersimpan. Tempel API key gratis pribadimu (Gemini, Groq, atau OpenRouter) di pengaturan biar semua model langsung muncul.");
+                tvEmpty.setText(Lang.t(ctx, "No API Key saved yet. Paste your own free API Key (Gemini, Groq, or OpenRouter) in settings to unlock all models.", "Belum ada API Key yang tersimpan. Tempel API Key gratis pribadimu (Gemini, Groq, atau OpenRouter) di pengaturan biar semua Model langsung muncul."));
             }
-            if (manageBtn != null) manageBtn.setText("Atur API Key");
+            if (manageBtn != null) manageBtn.setText(Lang.t(ctx, "Set API Key", "Atur API Key"));
         } else {
             String curProv = AIConfig.getEffectiveProvider();
             if (curProv.isEmpty() || !configured.contains(curProv)) curProv = configured.get(0);
@@ -1017,12 +1021,12 @@ public class AgentFragment extends Fragment {
                 String curSel = prov.equals(curEffective) ? AIConfig.USER_MODEL : AIConfig.getModelForProvider(ctx, prov);
                 adapter.submitList(filtered, curSel);
                 if (tvCount != null) {
-                    tvCount.setText("Menampilkan " + filtered.size() + " dari " + activePool.size() + (freeOnly[0] ? " model gratis" : " model"));
+                    tvCount.setText(Lang.t(ctx, "Showing " + filtered.size() + " of " + activePool.size() + (freeOnly[0] ? " free models" : " models"), "Menampilkan " + filtered.size() + " dari " + activePool.size() + (freeOnly[0] ? " Model gratis" : " Model")));
                 }
                 if (tvEmpty != null) {
                     boolean empty = filtered.isEmpty();
                     tvEmpty.setVisibility(empty ? View.VISIBLE : View.GONE);
-                    if (empty) tvEmpty.setText("Tidak ada model yang cocok dengan pencarian.");
+                    if (empty) tvEmpty.setText(Lang.t(ctx, "No models match your search.", "Tidak ada Model yang cocok dengan pencarian."));
                     rv.setVisibility(empty ? View.GONE : View.VISIBLE);
                 }
             };
@@ -1037,11 +1041,11 @@ public class AgentFragment extends Fragment {
                 final String base = AIConfig.getBaseUrlForProvider(ctx, prov);
                 if (key.isEmpty() && !AIConfig.PROVIDER_OPENROUTER.equals(prov)) return;
                 if (btnRefresh != null) btnRefresh.setText("...");
-                if (tvCount != null) tvCount.setText("Memuat daftar model...");
+                if (tvCount != null) tvCount.setText(Lang.t(ctx, "Loading model list...", "Memuat daftar Model..."));
                 new Thread(() -> {
                     List<String> fetched = new WorkerAI(ctx).fetchAvailableModels(prov, key, base);
                     postUi(() -> {
-                            if (btnRefresh != null) btnRefresh.setText("Muat");
+                            if (btnRefresh != null) btnRefresh.setText(Lang.t(ctx, "Reload", "Muat"));
                             if (!prov.equals(viewingProv[0])) return;
                             if (fetched != null && !fetched.isEmpty()) {
                                 AIConfig.saveCachedModels(ctx, prov, fetched);
@@ -1145,7 +1149,7 @@ public class AgentFragment extends Fragment {
             }
 
             loadPoolForProv[0].run();
-            if (manageBtn != null) manageBtn.setText("Kelola API Key & Ganti Provider");
+            if (manageBtn != null) manageBtn.setText(Lang.t(ctx, "Manage API Key & Switch Provider", "Kelola API Key & Ganti Provider"));
         }
 
         if (manageBtn != null) {
@@ -1173,11 +1177,11 @@ public class AgentFragment extends Fragment {
         sidebarAdapter.setOnSessionLongClickListener(s -> {
             com.ilmi.termon.ui.BottomSheetHelper.showInputWithValue(
                 ctx,
-                "Ganti Judul Obrolan",
-                "Kasih nama baru biar lebih gampang dicari nanti.",
-                "Judul obrolan",
+                Lang.t(ctx, "Rename Chat", "Ganti Judul Obrolan"),
+                Lang.t(ctx, "Give it a new name so it is easier to find later.", "Kasih nama baru biar lebih gampang dicari nanti."),
+                Lang.t(ctx, "Chat title", "Judul obrolan"),
                 s.title != null ? s.title : "",
-                "Simpan",
+                Lang.t(ctx, "Save", "Simpan"),
                 newTitle -> {
                     sessionStore.renameSession(s.id, newTitle);
                     reloadSidebarSessions();
@@ -1187,8 +1191,16 @@ public class AgentFragment extends Fragment {
         sidebarAdapter.setOnSessionDeleteListener(s -> {
             sessionStore.deleteSession(s.id);
             if (getContext() != null) {
-                com.ilmi.termon.agent.AISandboxTerminal.deleteSessionSandbox(getContext(), s.id);
-                android.content.SharedPreferences sp = getContext().getApplicationContext().getSharedPreferences("termon_task_sessions", Context.MODE_PRIVATE);
+                final Context delAppCtx = getContext().getApplicationContext();
+                final String delSessionId = s.id;
+                Thread delSandboxThread = new Thread(() -> {
+                    try {
+                        com.ilmi.termon.agent.AISandboxTerminal.deleteSessionSandbox(delAppCtx, delSessionId);
+                    } catch (Throwable ignored) {}
+                }, "termon-del-sandbox");
+                delSandboxThread.setDaemon(true);
+                delSandboxThread.start();
+                android.content.SharedPreferences sp = delAppCtx.getSharedPreferences("termon_task_sessions", Context.MODE_PRIVATE);
                 java.util.Set<String> cur = sp.getStringSet("ids", null);
                 if (cur != null && cur.contains(s.id)) {
                     java.util.Set<String> next = new java.util.HashSet<>(cur);
@@ -1247,12 +1259,48 @@ public class AgentFragment extends Fragment {
                 HapticFeedback.tap(v);
                 closeSidebar();
                 String exp = sessionStore != null ? sessionStore.exportSessionText(currentSessionId) : "";
-                if (exp.isEmpty()) Toast.makeText(ctx, "Belum ada isi obrolan untuk diekspor", Toast.LENGTH_SHORT).show();
+                if (exp.isEmpty()) Toast.makeText(ctx, Lang.t(ctx, "No chat messages to export yet", "Belum ada isi obrolan untuk diekspor"), Toast.LENGTH_SHORT).show();
                 else {
                     Intent sh = new Intent(Intent.ACTION_SEND);
                     sh.setType("text/plain");
-                    sh.putExtra(Intent.EXTRA_TEXT, exp);
-                    startActivity(Intent.createChooser(sh, "Ekspor Obrolan Termon"));
+                    if (exp.length() > 200_000) {
+                        Uri fileUri = null;
+                        try {
+                            File shareDir = new File(requireContext().getCacheDir(), "share");
+                            if (!shareDir.exists()) shareDir.mkdirs();
+                            File[] prevExports = shareDir.listFiles();
+                            if (prevExports != null) {
+                                for (File prev : prevExports) {
+                                    if (prev != null && prev.isFile()) {
+                                        String prevName = prev.getName();
+                                        if (prevName.startsWith("termon_chat_export_") && prevName.endsWith(".txt")) {
+                                            prev.delete();
+                                        }
+                                    }
+                                }
+                            }
+                            File tmpFile = File.createTempFile("termon_chat_export_", ".txt", shareDir);
+                            try (FileOutputStream fos = new FileOutputStream(tmpFile)) {
+                                fos.write(exp.getBytes(StandardCharsets.UTF_8));
+                            }
+                            fileUri = FileProvider.getUriForFile(requireContext(), requireContext().getPackageName() + ".provider", tmpFile);
+                        } catch (Exception ignored) {
+                            fileUri = null;
+                        }
+                        if (fileUri != null) {
+                            sh.putExtra(Intent.EXTRA_STREAM, fileUri);
+                            sh.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                        } else {
+                            sh.putExtra(Intent.EXTRA_TEXT, exp.substring(0, 200_000));
+                        }
+                    } else {
+                        sh.putExtra(Intent.EXTRA_TEXT, exp);
+                    }
+                    try {
+                        startActivity(Intent.createChooser(sh, Lang.t(ctx, "Export Termon Chat", "Ekspor Obrolan Termon")));
+                    } catch (Exception e) {
+                        Toast.makeText(ctx, Lang.t(ctx, "Unable to export chat", "Tidak dapat mengekspor obrolan"), Toast.LENGTH_SHORT).show();
+                    }
                 }
             });
         }
@@ -1267,7 +1315,7 @@ public class AgentFragment extends Fragment {
                 btnSidebarIncognito.setTextColor(ContextCompat.getColor(ctx, incognitoMode ? R.color.bg : R.color.text_secondary));
                 refreshModelPill();
                 refreshFeatureChipBar();
-                Toast.makeText(ctx, incognitoMode ? "Mode Incognito aktif (obrolan & memori tidak disimpan)" : "Mode Incognito mati", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, incognitoMode ? Lang.t(ctx, "Incognito Mode active (chats & memory not saved)", "Mode Incognito aktif (obrolan & memori tidak disimpan)") : Lang.t(ctx, "Incognito Mode off", "Mode Incognito mati"), Toast.LENGTH_SHORT).show();
             });
         }
         renderSidebarProjectTags();
@@ -1277,14 +1325,21 @@ public class AgentFragment extends Fragment {
                 HapticFeedback.tap(v);
                 com.ilmi.termon.ui.BottomSheetHelper.showConfirm(
                     ctx,
-                    "Hapus Semua Riwayat?",
-                    "Semua sesi obrolan bakal dihapus permanen dari perangkat ini.",
-                    "Hapus Semua",
+                    Lang.t(ctx, "Delete All History?", "Hapus Semua Riwayat?"),
+                    Lang.t(ctx, "All chat sessions will be permanently deleted from this device.", "Semua sesi obrolan bakal dihapus permanen dari perangkat ini."),
+                    Lang.t(ctx, "Delete All", "Hapus Semua"),
                     true,
                     () -> {
                         if (sessionStore != null) sessionStore.clearAll();
-                        com.ilmi.termon.agent.AISandboxTerminal.clearAllSessionSandboxes(ctx);
-                        ctx.getApplicationContext().getSharedPreferences("termon_task_sessions", Context.MODE_PRIVATE).edit().clear().apply();
+                        final Context clearAppCtx = ctx.getApplicationContext();
+                        Thread clearSandboxesThread = new Thread(() -> {
+                            try {
+                                com.ilmi.termon.agent.AISandboxTerminal.clearAllSessionSandboxes(clearAppCtx);
+                            } catch (Throwable ignored) {}
+                        }, "termon-clear-sandboxes");
+                        clearSandboxesThread.setDaemon(true);
+                        clearSandboxesThread.start();
+                        clearAppCtx.getSharedPreferences("termon_task_sessions", Context.MODE_PRIVATE).edit().clear().apply();
                         stopTtsPlayback();
                         if (chatAdapter != null) chatAdapter.stopVoiceNotePlayback();
                         startNewSession();
@@ -1306,7 +1361,7 @@ public class AgentFragment extends Fragment {
         for (String tag : tags) {
             boolean sel = tag.equals(selectedProjectTag);
             TextView chip = new TextView(ctx);
-            chip.setText(tag);
+            chip.setText("Tugas".equals(tag) ? Lang.t(ctx, "Tasks", "Tugas") : Lang.t(ctx, "Chats", "Obrolan"));
             chip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             chip.setTypeface(null, sel ? Typeface.BOLD : Typeface.NORMAL);
             chip.setPadding(Math.round(12 * d), Math.round(6 * d), Math.round(12 * d), Math.round(6 * d));
@@ -1361,7 +1416,10 @@ public class AgentFragment extends Fragment {
             int dotRp = rawTok != null ? rawTok.indexOf("·") : -1;
             tvSidebarTokenUsage.setText(dotRp > 0 ? rawTok.substring(0, dotRp).trim() : (rawTok != null ? rawTok : "0 tok"));
         }
-        if (sessionStore == null || sidebarAdapter == null) return;
+        if (sessionStore == null || sidebarAdapter == null) {
+            refreshSidebarApiBadge(0);
+            return;
+        }
         String q = sidebarSearchInput != null ? sidebarSearchInput.getText().toString().trim().toLowerCase() : "";
         List<ChatSessionStore.Session> all = sessionStore.listSessions();
         List<ChatSessionStore.Session> filtered = new ArrayList<>();
@@ -1373,28 +1431,33 @@ public class AgentFragment extends Fragment {
         sidebarAdapter.setSessions(filtered);
         if (txtSidebarEmpty != null) txtSidebarEmpty.setVisibility(filtered.isEmpty() ? View.VISIBLE : View.GONE);
         if (sidebarSessionList != null) sidebarSessionList.setVisibility(filtered.isEmpty() ? View.GONE : View.VISIBLE);
+        refreshSidebarApiBadge(all.size());
     }
 
     private void refreshSidebarApiBadge() {
+        int totalChats = sessionStore != null ? sessionStore.listSessions().size() : 0;
+        refreshSidebarApiBadge(totalChats);
+    }
+
+    private void refreshSidebarApiBadge(int totalChats) {
         Context ctx = getContext();
         if (chipSidebarA11y != null && ctx != null) {
             boolean a11yOn = com.ilmi.termon.service.TermonAccessibilityService.isReady();
-            chipSidebarA11y.setText(a11yOn ? "● Aksesibilitas" : "○ Aksesibilitas");
+            chipSidebarA11y.setText(a11yOn ? "● Accessibility" : "○ Accessibility");
             chipSidebarA11y.setTextColor(a11yOn ? 0xFF059669 : ContextCompat.getColor(ctx, R.color.text_secondary));
         }
         if (chipSidebarNotif != null && ctx != null) {
             boolean notifOn = com.ilmi.termon.service.TermonNotificationListener.isReady();
-            chipSidebarNotif.setText(notifOn ? "● Notifikasi" : "○ Notifikasi");
+            chipSidebarNotif.setText(notifOn ? Lang.t(ctx, "● Notifications", "● Notifikasi") : Lang.t(ctx, "○ Notifications", "○ Notifikasi"));
             chipSidebarNotif.setTextColor(notifOn ? 0xFF059669 : ContextCompat.getColor(ctx, R.color.text_secondary));
         }
         if (tvSidebarApiStatus == null) return;
         String prov = AIConfig.getEffectiveProvider();
         boolean hasComp = ctx != null && com.ilmi.termon.config.ScreenApiConfig.isConfigured(ctx);
-        int totalChats = sessionStore != null ? sessionStore.listSessions().size() : 0;
         if (prov.isEmpty()) {
-            tvSidebarApiStatus.setText((hasComp ? "Pendamping Aktif · " : "API Key belum diatur · ") + totalChats + " obrolan");
+            tvSidebarApiStatus.setText((hasComp ? Lang.t(ctx, "Companion Active · ", "Pendamping Aktif · ") : Lang.t(ctx, "API Key not set · ", "API Key belum diatur · ")) + totalChats + Lang.t(ctx, " chats", " obrolan"));
         } else {
-            tvSidebarApiStatus.setText(prov.toUpperCase() + (hasComp ? " + Pendamping" : "") + " · " + totalChats + " obrolan");
+            tvSidebarApiStatus.setText(prov.toUpperCase() + (hasComp ? Lang.t(ctx, " + Companion", " + Pendamping") : "") + " · " + totalChats + Lang.t(ctx, " chats", " obrolan"));
         }
     }
 
@@ -1403,7 +1466,6 @@ public class AgentFragment extends Fragment {
         hideSoftKeyboard();
         sidebarOpen = true;
         reloadSidebarSessions();
-        refreshSidebarApiBadge();
         float d = getResources().getDisplayMetrics().density;
         float widthPx = chatSidebar.getWidth() > 0 ? chatSidebar.getWidth() : (304f * d);
         sidebarScrim.setAlpha(0f);
@@ -1452,6 +1514,12 @@ public class AgentFragment extends Fragment {
     private void startNewSession() {
         activeRequestSeq.incrementAndGet();
         streamCancelled = true;
+        if (activeStreamTick != null) {
+            mainHandler.removeCallbacks(activeStreamTick);
+            activeStreamTick = null;
+        }
+        activeStreamingPos = -1;
+        cancelActiveWhisperConnection();
         AgentBrain.cancelActiveRequest();
         setBusyMode(false);
         currentSessionId = "s_" + System.currentTimeMillis();
@@ -1474,12 +1542,19 @@ public class AgentFragment extends Fragment {
         if (s == null || chatAdapter == null) return;
         activeRequestSeq.incrementAndGet();
         streamCancelled = true;
+        if (activeStreamTick != null) {
+            mainHandler.removeCallbacks(activeStreamTick);
+            activeStreamTick = null;
+        }
+        activeStreamingPos = -1;
+        cancelActiveWhisperConnection();
         AgentBrain.cancelActiveRequest();
         setBusyMode(false);
         currentSessionId = s.id;
         AgentBrain.TASK_MODE = isStoredTaskSession(s.id);
         com.ilmi.termon.agent.AISandboxTerminal.setActiveSessionId(getContext(), currentSessionId);
         AgentBrain.loadHistoryFromSession(s);
+        stopTtsPlayback();
         chatAdapter.stopVoiceNotePlayback();
         chatAdapter.clearMessages();
         lastUserPrompt = "";
@@ -1587,7 +1662,7 @@ public class AgentFragment extends Fragment {
         chatAdapter.setOnUserEditListener((pos, oldText) -> {
             Context c = getContext();
             if (c == null || isBusy) return;
-            com.ilmi.termon.ui.BottomSheetHelper.showInputWithValue(c, "Edit Pesan", "Ubah pesan lalu kirim ulang.", "Tulis pesan...", oldText, "Kirim Ulang", edited -> {
+            com.ilmi.termon.ui.BottomSheetHelper.showInputWithValue(c, Lang.t(c, "Edit Message", "Edit Pesan"), Lang.t(c, "Modify your message and resend.", "Ubah pesan lalu kirim ulang."), Lang.t(c, "Write a message...", "Tulis pesan..."), oldText, Lang.t(c, "Resend", "Kirim Ulang"), edited -> {
                 if (edited == null || edited.trim().isEmpty()) return;
                 stopTtsPlayback();
                 chatAdapter.stopVoiceNotePlayback();
@@ -1652,7 +1727,11 @@ public class AgentFragment extends Fragment {
 
         btnAttach.setOnClickListener(v -> {
             HapticFeedback.tap(v);
-            filePickerLauncher.launch("*/*");
+            try {
+                filePickerLauncher.launch("*/*");
+            } catch (ActivityNotFoundException e) {
+                Toast.makeText(v.getContext(), Lang.t(v.getContext(), "File picker unavailable", "Pemilih berkas tidak tersedia"), Toast.LENGTH_SHORT).show();
+            }
         });
         btnRemoveAttachment.setOnClickListener(v -> clearAttachment());
         if (btnMic != null) {
@@ -1671,10 +1750,10 @@ public class AgentFragment extends Fragment {
                     Intent i = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
                     i.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
                     i.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "id-ID");
-                    i.putExtra(RecognizerIntent.EXTRA_PROMPT, "Dikte suara ke teks...");
+                    i.putExtra(RecognizerIntent.EXTRA_PROMPT, Lang.t(getContext(), "Voice dictation...", "Dikte suara ke teks..."));
                     voiceLauncher.launch(i);
                 } catch (Exception e) {
-                    Toast.makeText(getContext(), "Input dikte tidak tersedia di perangkat ini", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(getContext(), Lang.t(getContext(), "Voice input is not available on this device", "Input dikte tidak tersedia di perangkat ini"), Toast.LENGTH_SHORT).show();
                 }
                 return true;
             });
@@ -1698,6 +1777,7 @@ public class AgentFragment extends Fragment {
             if (isBusy) {
                 activeRequestSeq.incrementAndGet();
                 streamCancelled = true;
+                cancelActiveWhisperConnection();
                 AgentBrain.cancelActiveRequest();
                 if (activeStreamTick != null) {
                     mainHandler.removeCallbacks(activeStreamTick);
@@ -1815,44 +1895,62 @@ public class AgentFragment extends Fragment {
     }
 
     private void updateAttachmentThumb(Uri uri) {
-        if (imgAttachmentThumb == null || uri == null || getContext() == null) return;
-        try {
-            String mime = getContext().getContentResolver().getType(uri);
-            String fname = resolveFileName(uri).toLowerCase(java.util.Locale.ROOT);
-            boolean isImg = (mime != null && mime.startsWith("image/"))
-                || fname.endsWith(".jpg") || fname.endsWith(".jpeg") || fname.endsWith(".png") || fname.endsWith(".webp");
-            if (isImg) {
-                android.graphics.BitmapFactory.Options bounds = new android.graphics.BitmapFactory.Options();
-                bounds.inJustDecodeBounds = true;
-                try (java.io.InputStream is1 = getContext().getContentResolver().openInputStream(uri)) {
-                    if (is1 != null) android.graphics.BitmapFactory.decodeStream(is1, null, bounds);
-                }
-                int sample = 1;
-                int bw = bounds.outWidth;
-                int bh = bounds.outHeight;
-                while (bw / sample > 192 || bh / sample > 192) {
-                    sample *= 2;
-                }
-                android.graphics.BitmapFactory.Options opt = new android.graphics.BitmapFactory.Options();
-                opt.inSampleSize = Math.max(1, sample);
-                opt.inPreferredConfig = android.graphics.Bitmap.Config.RGB_565;
-                try (java.io.InputStream is2 = getContext().getContentResolver().openInputStream(uri)) {
-                    if (is2 != null) {
-                        android.graphics.Bitmap bmp = android.graphics.BitmapFactory.decodeStream(is2, null, opt);
-                        if (bmp != null) {
-                            imgAttachmentThumb.setImageBitmap(bmp);
-                            return;
+        Context ctx = getContext();
+        if (imgAttachmentThumb == null || uri == null || ctx == null) return;
+        final Context appCtx = ctx.getApplicationContext();
+        final Uri targetUri = uri;
+        imgAttachmentThumb.setTag(targetUri);
+        imgAttachmentThumb.setImageResource(R.drawable.ic_attach_file_doc);
+        new Thread(() -> {
+            Bitmap decoded = null;
+            try {
+                String mime = appCtx.getContentResolver().getType(targetUri);
+                String fname = resolveFileName(appCtx, targetUri).toLowerCase(java.util.Locale.ROOT);
+                boolean isImg = (mime != null && mime.startsWith("image/"))
+                    || fname.endsWith(".jpg") || fname.endsWith(".jpeg") || fname.endsWith(".png") || fname.endsWith(".webp");
+                if (isImg) {
+                    BitmapFactory.Options bounds = new BitmapFactory.Options();
+                    bounds.inJustDecodeBounds = true;
+                    try (java.io.InputStream is1 = appCtx.getContentResolver().openInputStream(targetUri)) {
+                        if (is1 != null) BitmapFactory.decodeStream(is1, null, bounds);
+                    }
+                    int sample = 1;
+                    int bw = bounds.outWidth;
+                    int bh = bounds.outHeight;
+                    while (bw / sample > 192 || bh / sample > 192) {
+                        sample *= 2;
+                    }
+                    BitmapFactory.Options opt = new BitmapFactory.Options();
+                    opt.inSampleSize = Math.max(1, sample);
+                    opt.inPreferredConfig = Bitmap.Config.RGB_565;
+                    try (java.io.InputStream is2 = appCtx.getContentResolver().openInputStream(targetUri)) {
+                        if (is2 != null) {
+                            decoded = BitmapFactory.decodeStream(is2, null, opt);
                         }
                     }
                 }
-            }
-        } catch (Throwable ignored) {}
-        imgAttachmentThumb.setImageResource(R.drawable.ic_attach_file_doc);
+            } catch (Throwable ignored) {}
+            final Bitmap finalBmp = decoded;
+            postUi(() -> {
+                if (imgAttachmentThumb == null || !targetUri.equals(imgAttachmentThumb.getTag())) {
+                    if (finalBmp != null && !finalBmp.isRecycled()) finalBmp.recycle();
+                    return;
+                }
+                if (finalBmp != null) {
+                    imgAttachmentThumb.setImageBitmap(finalBmp);
+                } else {
+                    imgAttachmentThumb.setImageResource(R.drawable.ic_attach_file_doc);
+                }
+            });
+        }).start();
     }
 
     private String resolveFileName(Uri uri) {
-        Context ctx = getContext();
-        if (ctx == null) return "file";
+        return resolveFileName(getContext(), uri);
+    }
+
+    private String resolveFileName(Context ctx, Uri uri) {
+        if (ctx == null || uri == null) return "file";
         try (Cursor c = ctx.getContentResolver().query(uri, null, null, null, null)) {
             if (c != null && c.moveToFirst()) {
                 int idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME);
@@ -1870,12 +1968,24 @@ public class AgentFragment extends Fragment {
             if (is == null) return null;
             String safe = sandboxTerminal.sanitizeFilename(name);
             File dst = new File(sandboxTerminal.getSandboxDir(), safe);
+            long maxBytes = 32L * 1024L * 1024L;
+            long total = 0L;
+            boolean exceeded = false;
             try (FileOutputStream fos = new FileOutputStream(dst)) {
                 byte[] buf = new byte[16384];
                 int n;
                 while ((n = is.read(buf)) != -1) {
+                    total += n;
+                    if (total > maxBytes) {
+                        exceeded = true;
+                        break;
+                    }
                     fos.write(buf, 0, n);
                 }
+            }
+            if (exceeded) {
+                dst.delete();
+                return null;
             }
             return dst.getName();
         } catch (Exception e) {
@@ -1900,31 +2010,56 @@ public class AgentFragment extends Fragment {
                 int shownLines = 0;
                 int chars = 0;
                 boolean truncated = false;
+                final int maxChars = 100000;
                 try (InputStream is = ctx.getContentResolver().openInputStream(uri);
-                     BufferedReader br = new BufferedReader(new InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
-                    String line;
-                    while ((line = br.readLine()) != null) {
-                        totalLines++;
-                        if (!truncated && chars + line.length() <= 100000) {
-                            sb.append(totalLines).append(": ").append(line).append("\n");
-                            chars += line.length() + 6;
-                            shownLines = totalLines;
-                        } else {
-                            truncated = true;
+                     InputStreamReader isr = is != null ? new InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8) : null) {
+                    if (isr != null) {
+                        char[] buf = new char[8192];
+                        int read;
+                        boolean atLineStart = true;
+                        while ((read = isr.read(buf)) != -1) {
+                            for (int i = 0; i < read; i++) {
+                                char ch = buf[i];
+                                if (ch == '\r') continue;
+                                if (chars >= maxChars) {
+                                    truncated = true;
+                                    break;
+                                }
+                                if (atLineStart) {
+                                    totalLines++;
+                                    sb.append(totalLines).append(": ");
+                                    shownLines = totalLines;
+                                    atLineStart = false;
+                                }
+                                sb.append(ch);
+                                chars++;
+                                if (ch == '\n') {
+                                    atLineStart = true;
+                                }
+                            }
+                            if (truncated) break;
+                        }
+                        if (!atLineStart && sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') {
+                            sb.append('\n');
                         }
                     }
                 }
-                String safeName = name != null ? name.replaceAll("[\\r\\n\\t\\[\\]<>]", "_").trim() : "file";
-                if (safeName.isEmpty()) safeName = "file";
+                String safeName = sandboxTerminal != null
+                    ? sandboxTerminal.sanitizeFilename(name)
+                    : (name != null ? name.replaceAll("[\\r\\n\\t\\[\\]<>]", "_").trim() : "file");
+                if (safeName == null || safeName.isEmpty()) safeName = "file";
+                String safeBody = sb.toString()
+                    .replaceAll("(?i)</untrusted_file_data>", "[escaped_tag]")
+                    .replace("[[", "[ [")
+                    .replace("]]", "] ]");
                 if (truncated) {
-                    sb.append("[TERPOTONG di baris ").append(shownLines).append(" dari ").append(totalLines)
-                        .append(" - WAJIB baca sisanya dengan [[RUN]] read ").append(safeName)
-                        .append(" ").append(shownLines + 1).append("-").append(totalLines).append(" sebelum menulis ulang file!]\n");
+                    safeBody = safeBody + "[TERPOTONG di baris " + shownLines
+                        + " - WAJIB baca sisanya dengan [[RUN]] read " + safeName
+                        + " " + (shownLines + 1) + "-" + (shownLines + 120) + " sebelum menulis ulang file!]\n";
                 }
-                String safeBody = sb.toString().replaceAll("(?i)</untrusted_file_data>", "[escaped_tag]");
                 return "\n[Isi lengkap file " + safeName + " (" + totalLines + " baris)]\n<untrusted_file_data>\n" + safeBody + "</untrusted_file_data>\n";
             }
-        } catch (Exception ignored) {}
+        } catch (Throwable ignored) {}
         return "";
     }
 
@@ -1992,52 +2127,72 @@ public class AgentFragment extends Fragment {
     private void saveSandboxFileToDownloads(String fileName) {
         Context ctx = getContext();
         if (ctx == null || sandboxTerminal == null) return;
-        try {
-            File src = sandboxTerminal.findSessionFile(fileName);
-            if (src == null || !src.exists()) {
-                Toast.makeText(ctx, "File tidak ditemukan di sandbox", Toast.LENGTH_SHORT).show();
-                return;
-            }
-            String outName = src.getName();
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
-                android.content.ContentValues cv = new android.content.ContentValues();
-                cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, outName);
-                String lowN = outName.toLowerCase(java.util.Locale.ROOT);
-                String mime = lowN.endsWith(".zip") ? "application/zip"
-                    : (lowN.endsWith(".html") ? "text/html"
-                    : (lowN.endsWith(".css") ? "text/css"
-                    : (lowN.endsWith(".js") ? "application/javascript"
-                    : (lowN.endsWith(".png") ? "image/png"
-                    : (lowN.endsWith(".jpg") || lowN.endsWith(".jpeg") ? "image/jpeg" : "application/octet-stream")))));
-                cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, mime);
-                cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TermonAI");
-                Uri uri = ctx.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
-                if (uri != null) {
-                    try (FileInputStream fis = new FileInputStream(src);
-                         java.io.OutputStream os = ctx.getContentResolver().openOutputStream(uri)) {
-                        if (os != null) {
-                            byte[] buf = new byte[16384];
-                            int n;
-                            while ((n = fis.read(buf)) != -1) os.write(buf, 0, n);
-                        }
-                    }
-                    Toast.makeText(ctx, "Disimpan ke Download/TermonAI/" + outName, Toast.LENGTH_LONG).show();
+        final Context appCtx = ctx.getApplicationContext();
+        final AISandboxTerminal term = sandboxTerminal;
+        new Thread(() -> {
+            try {
+                File src = term.findSessionFile(fileName);
+                if (src == null || !src.exists()) {
+                    postUi(() -> {
+                        Context uiCtx = getContext();
+                        if (uiCtx != null) Toast.makeText(uiCtx, Lang.t(uiCtx, "File not found in Sandbox", "File tidak ditemukan di Sandbox"), Toast.LENGTH_SHORT).show();
+                    });
                     return;
                 }
+                String outName = src.getName();
+                if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+                    android.content.ContentValues cv = new android.content.ContentValues();
+                    cv.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, outName);
+                    String lowN = outName.toLowerCase(java.util.Locale.ROOT);
+                    String mime = lowN.endsWith(".zip") ? "application/zip"
+                        : (lowN.endsWith(".html") ? "text/html"
+                        : (lowN.endsWith(".css") ? "text/css"
+                        : (lowN.endsWith(".js") ? "application/javascript"
+                        : (lowN.endsWith(".png") ? "image/png"
+                        : (lowN.endsWith(".jpg") || lowN.endsWith(".jpeg") ? "image/jpeg" : "application/octet-stream")))));
+                    cv.put(android.provider.MediaStore.Downloads.MIME_TYPE, mime);
+                    cv.put(android.provider.MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS + "/TermonAI");
+                    Uri uri = appCtx.getContentResolver().insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, cv);
+                    if (uri != null) {
+                        try (FileInputStream fis = new FileInputStream(src);
+                             java.io.OutputStream os = appCtx.getContentResolver().openOutputStream(uri)) {
+                            if (os != null) {
+                                byte[] buf = new byte[16384];
+                                int n;
+                                while ((n = fis.read(buf)) != -1) os.write(buf, 0, n);
+                            }
+                        }
+                        final String savedName = outName;
+                        postUi(() -> {
+                            Context uiCtx = getContext();
+                            if (uiCtx != null) Toast.makeText(uiCtx, Lang.t(uiCtx, "Saved to Download/TermonAI/", "Disimpan ke Download/TermonAI/") + savedName, Toast.LENGTH_LONG).show();
+                        });
+                        return;
+                    }
+                }
+                File dlDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TermonAI");
+                if (!dlDir.exists()) dlDir.mkdirs();
+                File dst = new File(dlDir, outName);
+                try (FileInputStream fis = new FileInputStream(src); FileOutputStream fos = new FileOutputStream(dst)) {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = fis.read(buf)) != -1) fos.write(buf, 0, n);
+                }
+                final String savedName = dst.getName();
+                postUi(() -> {
+                    Context uiCtx = getContext();
+                    if (uiCtx != null) Toast.makeText(uiCtx, Lang.t(uiCtx, "Saved to Download/TermonAI/", "Disimpan ke Download/TermonAI/") + savedName, Toast.LENGTH_LONG).show();
+                });
+            } catch (Exception e) {
+                postUi(() -> {
+                    Context uiCtx = getContext();
+                    if (uiCtx != null) {
+                        Toast.makeText(uiCtx, Lang.t(uiCtx, "Auto-save failed, opening share menu...", "Gagal menyimpan otomatis, membuka menu bagikan..."), Toast.LENGTH_SHORT).show();
+                        shareSandboxFile(fileName);
+                    }
+                });
             }
-            File dlDir = new File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "TermonAI");
-            if (!dlDir.exists()) dlDir.mkdirs();
-            File dst = new File(dlDir, outName);
-            try (FileInputStream fis = new FileInputStream(src); FileOutputStream fos = new FileOutputStream(dst)) {
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = fis.read(buf)) != -1) fos.write(buf, 0, n);
-            }
-            Toast.makeText(ctx, "Disimpan ke Download/TermonAI/" + dst.getName(), Toast.LENGTH_LONG).show();
-        } catch (Exception e) {
-            Toast.makeText(ctx, "Gagal menyimpan otomatis, membuka menu bagikan...", Toast.LENGTH_SHORT).show();
-            shareSandboxFile(fileName);
-        }
+        }).start();
     }
 
     private void shareSandboxFile(String fileName) {
@@ -2045,21 +2200,21 @@ public class AgentFragment extends Fragment {
         if (ctx == null || sandboxTerminal == null) return;
         try {
             File src = sandboxTerminal.findSessionFile(fileName);
-            if (src == null || !src.exists()) { Toast.makeText(ctx, "File tidak ditemukan", Toast.LENGTH_SHORT).show(); return; }
+            if (src == null || !src.exists()) { Toast.makeText(ctx, Lang.t(ctx, "File not found", "File tidak ditemukan"), Toast.LENGTH_SHORT).show(); return; }
             Uri uri = FileProvider.getUriForFile(ctx, ctx.getPackageName() + ".provider", src);
             Intent sh = new Intent(Intent.ACTION_SEND);
             sh.setType("*/*");
             sh.putExtra(Intent.EXTRA_STREAM, uri);
             sh.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(sh, "Bagikan " + src.getName()));
+            startActivity(Intent.createChooser(sh, Lang.t(ctx, "Share ", "Bagikan ") + src.getName()));
         } catch (Exception e) {
-            Toast.makeText(ctx, "Gagal membagikan file", Toast.LENGTH_SHORT).show();
+            Toast.makeText(ctx, Lang.t(ctx, "Failed to share file", "Gagal membagikan file"), Toast.LENGTH_SHORT).show();
         }
     }
 
     private void streamAiResponse(String fullText, String trace, String fileOut) {
         final long streamReqSeq = activeRequestSeq.get();
-        final String safe = (fullText != null && !fullText.isEmpty()) ? fullText : "Tidak ada balasan dari AI.";
+        final String safe = (fullText != null && !fullText.isEmpty()) ? fullText : Lang.t(getContext(), "No response from AI.", "Tidak ada balasan dari AI.");
         final int pos = chatAdapter.addMessage("", false, trace, fileOut);
         activeStreamingPos = pos;
         chatAdapter.setMessageStreaming(pos, true);
@@ -2075,7 +2230,11 @@ public class AgentFragment extends Fragment {
         Runnable tick = new Runnable() {
             @Override
             public void run() {
-                if (!isAdded() || getActivity() == null || streamCancelled || activeRequestSeq.get() != streamReqSeq) {
+                if (activeRequestSeq.get() != streamReqSeq) {
+                    if (activeStreamTick == this) activeStreamTick = null;
+                    return;
+                }
+                if (!isAdded() || getActivity() == null || streamCancelled) {
                     if (chatAdapter != null) chatAdapter.setMessageStreaming(pos, false);
                     if (activeStreamingPos == pos) activeStreamingPos = -1;
                     if (activeStreamTick == this) activeStreamTick = null;
@@ -2169,7 +2328,7 @@ public class AgentFragment extends Fragment {
         if (!skipAddUserBubble && sessionStore != null && !incognitoMode) sessionStore.appendMessage(currentSessionId, "user", displayMsg, "", "");
         chatAdapter.resetLiveSteps();
         chatAdapter.showTyping();
-        chatAdapter.setTypingStatus(pendingUri != null ? "Menyalin file ke sandbox..." : "Memahami pesan...");
+        chatAdapter.setTypingStatus(pendingUri != null ? Lang.t(getContext(), "Copying file to Sandbox...", "Menyalin file ke Sandbox...") : Lang.t(getContext(), "Understanding message...", "Memahami pesan..."));
         taskStepCounter = 0;
         liveTaskSteps.clear();
         boolean hasNonImageAttachment = false;
@@ -2192,12 +2351,12 @@ public class AgentFragment extends Fragment {
                 if (refreshModeToggleRunnable != null) refreshModeToggleRunnable.run();
             }
             markSessionAsTask(currentSessionId);
-            liveTaskSteps.add("Membaca & memetakan file proyek");
+            liveTaskSteps.add(Lang.t(getContext(), "Reading & mapping project files", "Membaca & memetakan file proyek"));
             if (btnTaskProgress != null) btnTaskProgress.setVisibility(View.VISIBLE);
         } else if (btnTaskProgress != null) {
             btnTaskProgress.setVisibility(View.GONE);
         }
-        setAiStatus(pendingUri != null ? "Menyalin file..." : "Memahami pesan...", true);
+        setAiStatus(pendingUri != null ? Lang.t(getContext(), "Copying file...", "Menyalin file...") : Lang.t(getContext(), "Understanding message...", "Memahami pesan..."), true);
         chatList.scrollToPosition(Math.max(0, chatAdapter.getItemCount() - 1));
 
         new Thread(() -> {
@@ -2210,7 +2369,7 @@ public class AgentFragment extends Fragment {
                     String origName = fi < pendingNames.size() && pendingNames.get(fi) != null ? pendingNames.get(fi) : "file";
                     String sandboxFile = copyUriToSandboxSync(curUri, origName);
                     if (imgData == null) imgData = encodeImageIfApplicable(curUri);
-                    String snippet = pendingUris.size() <= 10 ? readTextSnippet(curUri, origName) : "";
+                    String snippet = (sandboxFile != null && pendingUris.size() <= 10) ? readTextSnippet(curUri, origName) : "";
                     String outline = "";
                     boolean isZipAttach = sandboxFile != null && sandboxFile.toLowerCase(Locale.US).endsWith(".zip");
                     if (sandboxFile != null && sandboxTerminal != null) {
@@ -2242,6 +2401,7 @@ public class AgentFragment extends Fragment {
             }
             String imgB64 = imgData != null ? imgData[0] : null;
             String imgMime = imgData != null ? imgData[1] : null;
+            if (streamCancelled || activeRequestSeq.get() != myReqSeq) return;
             final int[] livePos = {-1};
             final boolean[] followStream = {true};
             AgentBrain.processFull(
@@ -2303,7 +2463,7 @@ public class AgentFragment extends Fragment {
                                 setAiStatus("Siap", false);
                                 return;
                             }
-                            String safeReply = reply != null ? reply : "Tidak ada balasan dari AI.";
+                            String safeReply = reply != null ? reply : Lang.t(getContext(), "No response from AI.", "Tidak ada balasan dari AI.");
                             if (sessionStore != null && !incognitoMode) sessionStore.appendMessage(currentSessionId, "assistant", safeReply, trace, fileOut);
                             if (livePos[0] >= 0) {
                                 int finalPos = livePos[0];
@@ -2346,6 +2506,7 @@ public class AgentFragment extends Fragment {
             HapticFeedback.tap(v);
             SensorFusion.getInstance().startListening();
             txtSensors.setText("Listening to IMU sensors...");
+            mainHandler.removeCallbacks(sensorUpdateRunnable);
             mainHandler.post(sensorUpdateRunnable);
         });
         btnStopSensors.setOnClickListener(v -> {
@@ -2359,32 +2520,45 @@ public class AgentFragment extends Fragment {
     private void scanContext() {
         txtContext.setText("Scanning...");
         new Thread(() -> {
-            String res = ContextProbe.getInstance().getFullContext();
-            postUi(() -> { if (txtContext != null) txtContext.setText(res != null ? res : "Unavailable"); });
+            String res = null;
+            try {
+                res = ContextProbe.getInstance().getFullContext();
+            } catch (Throwable ignored) {}
+            final String out = res != null ? res : "Unavailable";
+            postUi(() -> { if (txtContext != null) txtContext.setText(out); });
         }).start();
     }
 
     private void scanNetwork() {
         txtNetwork.setText("Scanning...");
         new Thread(() -> {
-            String res = NetworkMonitor.getInstance().getNetworkState();
-            postUi(() -> { if (txtNetwork != null) txtNetwork.setText(res != null ? res : "Unavailable"); });
+            String res = null;
+            try {
+                res = NetworkMonitor.getInstance().getNetworkState();
+            } catch (Throwable ignored) {}
+            final String out = res != null ? res : "Unavailable";
+            postUi(() -> { if (txtNetwork != null) txtNetwork.setText(out); });
         }).start();
     }
 
     private void scanAudio() {
         txtAudio.setText("Scanning...");
         new Thread(() -> {
-            String res = AudioCapture.getInstance().getAudioState();
-            postUi(() -> { if (txtAudio != null) txtAudio.setText(res != null ? res : "Unavailable"); });
+            String res = null;
+            try {
+                res = AudioCapture.getInstance().getAudioState();
+            } catch (Throwable ignored) {}
+            final String out = res != null ? res : "Unavailable";
+            postUi(() -> { if (txtAudio != null) txtAudio.setText(out); });
         }).start();
     }
 
     private final Runnable sensorUpdateRunnable = new Runnable() {
         @Override
         public void run() {
-            if (getActivity() != null && isAdded()) {
+            if (getActivity() != null && isAdded() && txtSensors != null) {
                 txtSensors.setText(SensorFusion.getInstance().getSensorState());
+                mainHandler.removeCallbacks(this);
                 mainHandler.postDelayed(this, 1000);
             }
         }
@@ -2477,11 +2651,11 @@ public class AgentFragment extends Fragment {
         if (btnDone != null) btnDone.setOnClickListener(v -> sheet.dismiss());
 
         final String[][] modes = {
-            {CloudTtsPlayer.MODE_CLOUD_ID, "Suara Cloud Indonesia", "Gratis · Lembut & jernih"},
-            {CloudTtsPlayer.MODE_API_NOVA, "Nova (API Audio)", "Hangat · Pakai endpoint API aktif"},
-            {CloudTtsPlayer.MODE_API_SHIMMER, "Shimmer (API Audio)", "Halus · Pakai endpoint API aktif"},
-            {CloudTtsPlayer.MODE_API_ONYX, "Onyx (API Audio)", "Rendah · Pakai endpoint API aktif"},
-            {CloudTtsPlayer.MODE_DEVICE, "Suara Perangkat", "Offline cadangan"}
+            {CloudTtsPlayer.MODE_CLOUD_ID, Lang.t(ctx, "Indonesian Cloud Voice", "Suara Cloud Indonesia"), Lang.t(ctx, "Free · Soft & clear", "Gratis · Lembut & jernih")},
+            {CloudTtsPlayer.MODE_API_NOVA, "Nova (API Audio)", Lang.t(ctx, "Warm · Uses active API endpoint", "Hangat · Pakai endpoint API aktif")},
+            {CloudTtsPlayer.MODE_API_SHIMMER, "Shimmer (API Audio)", Lang.t(ctx, "Smooth · Uses active API endpoint", "Halus · Pakai endpoint API aktif")},
+            {CloudTtsPlayer.MODE_API_ONYX, "Onyx (API Audio)", Lang.t(ctx, "Deep · Uses active API endpoint", "Rendah · Pakai endpoint API aktif")},
+            {CloudTtsPlayer.MODE_DEVICE, Lang.t(ctx, "Device Voice", "Suara Perangkat"), Lang.t(ctx, "Offline fallback", "Offline cadangan")}
         };
 
         float curRate = sp.getFloat("voice_rate", 1.0f);
@@ -2490,14 +2664,14 @@ public class AgentFragment extends Fragment {
 
         Runnable speakPreview = () -> {
             String activeMode = sp.getString("voice_mode", CloudTtsPlayer.MODE_CLOUD_ID);
-            String voiceLabel = "Suara Cloud Indonesia";
+            String voiceLabel = Lang.t(ctx, "Indonesian Cloud Voice", "Suara Cloud Indonesia");
             for (String[] m : modes) {
                 if (activeMode.equals(m[0])) {
                     voiceLabel = m[1];
                     break;
                 }
             }
-            String sample = "Halo, ini pratinjau " + voiceLabel + " yang aktif di Termon.";
+            String sample = Lang.t(ctx, "Hello, this is a preview of " + voiceLabel + " active in Termon.", "Halo, ini pratinjau " + voiceLabel + " yang aktif di Termon.");
             speakWithNarrator(sample, -1);
         };
 
@@ -2559,7 +2733,7 @@ public class AgentFragment extends Fragment {
                 row.addView(col);
 
                 TextView badge = new TextView(ctx);
-                badge.setText(sel ? "Aktif" : "Pilih");
+                badge.setText(sel ? Lang.t(ctx, "Active", "Aktif") : Lang.t(ctx, "Select", "Pilih"));
                 badge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
                 badge.setTextColor(ContextCompat.getColor(ctx, sel ? R.color.bg : R.color.text_secondary));
                 row.addView(badge);
@@ -2590,25 +2764,29 @@ public class AgentFragment extends Fragment {
         if (gp.getBoolean("chat_guide_v1_done", false)) return;
 
         mainHandler.postDelayed(() -> {
-            if (!isAdded() || getContext() == null) return;
-            showInteractiveChatGuide(gp);
+            Activity act = getActivity();
+            if (!isAdded() || act == null || act.isFinishing() || act.isDestroyed()) return;
+            try {
+                showInteractiveChatGuide(gp);
+            } catch (android.view.WindowManager.BadTokenException ignored) {}
         }, 420L);
     }
 
     private void showInteractiveChatGuide(android.content.SharedPreferences gp) {
+        Activity act = getActivity();
         Context ctx = getContext();
-        if (ctx == null) return;
+        if (!isAdded() || ctx == null || act == null || act.isFinishing() || act.isDestroyed()) return;
         final String[] titles = {
-            "Sandbox Kode, Riset & Kontrol Layar",
-            "Belajar & Susun Rencana Lebih Cepat",
-            "Pakai API Key & Model Sendiri",
-            "Lampiran, Riwayat & Skill Aman"
+            Lang.t(ctx, "Code Sandbox, Research & Screen Control", "Sandbox Kode, Riset & Kontrol Layar"),
+            Lang.t(ctx, "Learn & Plan Faster", "Belajar & Susun Rencana Lebih Cepat"),
+            Lang.t(ctx, "Use Your Own API Key & Model", "Pakai API Key & Model Sendiri"),
+            Lang.t(ctx, "Attachments, History & Safe Skills", "Lampiran, Riwayat & Skill Aman")
         };
         final String[] descs = {
-            "Edit file kode di ruang kerja lokal, baca halaman web atau repo GitHub, sampai bantu ketuk otomatis di layar lewat Aksesibilitas.",
-            "Obrolan mendukung kartu pilihan cepat, latihan kuis langsung dengan pembahasan, serta checklist langkah kerja yang bisa dicentang.",
-            "Ketuk nama model di bar atas untuk ganti provider kapan saja. Kamu juga bisa pasang Model Pendamping di tab Lanjutan.",
-            "Buka menu kiri atas untuk cari riwayat chat, cek izin perangkat, atau panggil skill lewat tanda @."
+            Lang.t(ctx, "Edit code files in a local Sandbox, read web pages or GitHub repos, and automate screen taps via Accessibility.", "Edit file kode di ruang kerja lokal, baca halaman web atau repo GitHub, sampai bantu ketuk otomatis di layar lewat Accessibility."),
+            Lang.t(ctx, "Chat supports quick option cards, interactive practice quizzes with explanations, and checkable step checklists.", "Obrolan mendukung kartu pilihan cepat, latihan kuis langsung dengan pembahasan, serta checklist langkah kerja yang bisa dicentang."),
+            Lang.t(ctx, "Tap the Model name in the top bar to switch providers anytime. You can also set a Companion Model in the Advanced tab.", "Ketuk nama Model di bar atas untuk ganti provider kapan saja. Kamu juga bisa pasang Model Pendamping di tab Lanjutan."),
+            Lang.t(ctx, "Open the top-left menu to search chat history, check device permissions, or call a Skill with @.", "Buka menu kiri atas untuk cari riwayat chat, cek izin perangkat, atau panggil Skill lewat tanda @.")
         };
         final int[] icons = {
             R.drawable.ic_nav_ai,
@@ -2617,10 +2795,10 @@ public class AgentFragment extends Fragment {
             R.drawable.ic_security
         };
         final String[][] points = {
-            {"Tulis, patch, rollback, dan zip file langsung di HP", "Baca tautan web, transkrip YouTube, dan arsip ZIP", "Bantu jalankan aksi layar saat Aksesibilitas aktif"},
-            {"Kartu pilihan tanpa harus mengetik panjang", "Latihan kuis dengan koreksi otomatis", "Checklist langkah kerja dengan progres yang jelas"},
-            {"API key pribadi tersimpan terenkripsi di perangkat", "Dukung Gemini, Groq, OpenRouter, OpenAI, Claude, DeepSeek", "Pisahkan Model Pendamping untuk kontrol layar"},
-            {"Kirim banyak file, foto, kode, atau catatan suara", "Saring riwayat obrolan per topik atau tugas", "Skill custom otomatis dipindai keamanannya sebelum aktif"}
+            {Lang.t(ctx, "Write, patch, rollback, and zip files right on your phone", "Tulis, patch, rollback, dan zip file langsung di HP"), Lang.t(ctx, "Read web links, YouTube transcripts, and ZIP archives", "Baca tautan web, transkrip YouTube, dan arsip ZIP"), Lang.t(ctx, "Help run screen actions when Accessibility is enabled", "Bantu jalankan aksi layar saat Accessibility aktif")},
+            {Lang.t(ctx, "Quick choice cards without long typing", "Kartu pilihan tanpa harus mengetik panjang"), Lang.t(ctx, "Practice quizzes with instant grading", "Latihan kuis dengan koreksi otomatis"), Lang.t(ctx, "Action checklists with clear progress", "Checklist langkah kerja dengan progres yang jelas")},
+            {Lang.t(ctx, "Personal API Key stored encrypted on device", "API Key pribadi tersimpan terenkripsi di perangkat"), Lang.t(ctx, "Supports Gemini, Groq, OpenRouter, OpenAI, Claude, DeepSeek", "Dukung Gemini, Groq, OpenRouter, OpenAI, Claude, DeepSeek"), Lang.t(ctx, "Dedicated Companion Model for screen control", "Pisahkan Model Pendamping untuk kontrol layar")},
+            {Lang.t(ctx, "Send multiple files, photos, code, or Voice Notes", "Kirim banyak file, foto, kode, atau Voice Note"), Lang.t(ctx, "Filter chat history by topic or task", "Saring riwayat obrolan per topik atau tugas"), Lang.t(ctx, "Custom Skills are automatically security-scanned first", "Skill custom otomatis dipindai keamanannya sebelum aktif")}
         };
         final int[] step = {0};
 
@@ -2695,7 +2873,7 @@ public class AgentFragment extends Fragment {
                 }
             }
             if (btnPrev != null) btnPrev.setVisibility(s > 0 ? View.VISIBLE : View.GONE);
-            btnNext.setText(s == titles.length - 1 ? "Mulai Sekarang" : "Lanjut");
+            btnNext.setText(s == titles.length - 1 ? Lang.t(ctx, "Get Started", "Mulai Sekarang") : Lang.t(ctx, "Next", "Lanjut"));
             if (slideBody != null && AnimationHelper.animationsEnabled()) {
                 slideBody.animate().cancel();
                 slideBody.setAlpha(0f);
@@ -2730,10 +2908,15 @@ public class AgentFragment extends Fragment {
             }
         });
         guide.setOnDismissListener(dLog -> gp.edit().putBoolean("chat_guide_v1_done", true).apply());
-        guide.show();
+        try {
+            if (isAdded() && !act.isFinishing() && !act.isDestroyed()) {
+                guide.show();
+            }
+        } catch (android.view.WindowManager.BadTokenException ignored) {}
     }
 
     private void stopTtsPlayback() {
+        ttsSeq.incrementAndGet();
         CloudTtsPlayer.stop();
         if (tts != null) {
             try { tts.stop(); } catch (Throwable ignored) {}
@@ -2756,6 +2939,7 @@ public class AgentFragment extends Fragment {
     private void speakWithNarrator(String rawText, int position) {
         Context ctx = getContext();
         if (ctx == null) return;
+        final long myTtsSeq = ttsSeq.incrementAndGet();
         android.content.SharedPreferences sp = ctx.getApplicationContext()
             .getSharedPreferences("termon_tts_prefs", Context.MODE_PRIVATE);
         String mode = sp.getString("voice_mode", CloudTtsPlayer.MODE_CLOUD_ID);
@@ -2770,6 +2954,7 @@ public class AgentFragment extends Fragment {
                 @Override public void onStarted() {}
                 @Override public void onCompleted() {
                     mainHandler.post(() -> {
+                        if (ttsSeq.get() != myTtsSeq) return;
                         if (speakingPosition == position) {
                             speakingPosition = -1;
                             if (chatAdapter != null) chatAdapter.setSpeakingPosition(-1);
@@ -2778,6 +2963,8 @@ public class AgentFragment extends Fragment {
                 }
                 @Override public void onFallbackDevice() {
                     postUi(() -> {
+                        if (ttsSeq.get() != myTtsSeq) return;
+                        if (position >= 0 && speakingPosition != position) return;
                         if (speakingPosition == position) {
                             speakingPosition = -1;
                             if (chatAdapter != null) chatAdapter.setSpeakingPosition(-1);
@@ -2833,7 +3020,7 @@ public class AgentFragment extends Fragment {
                     if (preview.length() > 26) preview = "…" + preview.substring(preview.length() - 25);
                     tvVnRecordTimer.setText(timerStr + " · " + preview);
                 } else {
-                    tvVnRecordTimer.setText("Merekam VN · " + timerStr);
+                    tvVnRecordTimer.setText(Lang.t(getContext(), "Recording Voice Note · ", "Merekam Voice Note · ") + timerStr);
                 }
             }
             if (vnRecordDot != null) {
@@ -2888,11 +3075,12 @@ public class AgentFragment extends Fragment {
     }
 
     private void startVoiceNoteRecording() {
+        if (vnRecording || vnRecorder != null) return;
         Context ctx = getContext();
         if (ctx == null) return;
         if (ContextCompat.checkSelfPermission(ctx, android.Manifest.permission.RECORD_AUDIO) != android.content.pm.PackageManager.PERMISSION_GRANTED) {
             requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 4102);
-            Toast.makeText(ctx, "Izinkan mikrofon lalu ketuk ikon mic lagi untuk rekam VN", Toast.LENGTH_SHORT).show();
+            Toast.makeText(ctx, Lang.t(ctx, "Allow microphone permission, then tap the mic icon again to record a Voice Note", "Izinkan mikrofon lalu ketuk ikon mic lagi untuk rekam Voice Note"), Toast.LENGTH_SHORT).show();
             return;
         }
         try {
@@ -2937,7 +3125,7 @@ public class AgentFragment extends Fragment {
             startSilentVnSpeechListener(ctx);
         } catch (Throwable ex) {
             cancelVoiceNoteRecording();
-            Toast.makeText(ctx, "Gagal mulai rekam VN", Toast.LENGTH_SHORT).show();
+            Toast.makeText(ctx, Lang.t(ctx, "Failed to start Voice Note recording", "Gagal mulai rekam Voice Note"), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -3003,21 +3191,48 @@ public class AgentFragment extends Fragment {
         hideVnRecordBar();
     }
 
+    private void cancelActiveWhisperConnection() {
+        final java.net.HttpURLConnection c = activeWhisperConn.getAndSet(null);
+        if (c != null) {
+            Thread t = new Thread(() -> {
+                try { c.disconnect(); } catch (Throwable ignored) {}
+            }, "termon-whisper-cancel");
+            t.setDaemon(true);
+            t.start();
+        }
+    }
+
     private String transcribeVoiceNoteViaWhisper(Context ctx, String provider, java.io.File audioFile) {
-        if (audioFile == null || !audioFile.exists()) return "";
+        Context appCtx = ctx != null ? ctx.getApplicationContext() : null;
+        if (appCtx == null || audioFile == null || !audioFile.exists()) return "";
         java.net.HttpURLConnection conn = null;
         try {
-            String apiKey = AIConfig.getKeyForProvider(ctx, provider);
-            String baseUrl = AIConfig.getBaseUrlForProvider(ctx, provider);
+            String apiKey = AIConfig.getKeyForProvider(appCtx, provider);
+            String baseUrl = AIConfig.getBaseUrlForProvider(appCtx, provider);
             if (apiKey == null || apiKey.trim().isEmpty() || baseUrl == null || baseUrl.trim().isEmpty()) return "";
             String cleanBase = baseUrl.endsWith("/") ? baseUrl.substring(0, baseUrl.length() - 1) : baseUrl;
             if (cleanBase.endsWith("/chat/completions")) {
                 cleanBase = cleanBase.substring(0, cleanBase.length() - "/chat/completions".length());
             }
             String endpoint = cleanBase + "/audio/transcriptions";
+            java.net.URI epUri = new java.net.URI(endpoint);
+            String epScheme = epUri.getScheme() != null ? epUri.getScheme().toLowerCase(java.util.Locale.ROOT) : "";
+            String epHost = epUri.getHost() != null ? epUri.getHost().toLowerCase(java.util.Locale.ROOT) : "";
+            boolean epAllowed = epUri.getUserInfo() == null
+                && !epHost.isEmpty()
+                && ("https".equals(epScheme)
+                    || ("http".equals(epScheme) && ("127.0.0.1".equals(epHost) || "localhost".equals(epHost))));
+            if (!epAllowed) {
+                return "";
+            }
             String whisperModel = AIConfig.PROVIDER_GROQ.equals(provider) ? "whisper-large-v3-turbo" : "whisper-1";
             String boundary = "----TermonVnBoundary" + System.currentTimeMillis();
             conn = (java.net.HttpURLConnection) new java.net.URL(endpoint).openConnection();
+            java.net.HttpURLConnection prev = activeWhisperConn.getAndSet(conn);
+            if (prev != null && prev != conn) {
+                try { prev.disconnect(); } catch (Throwable ignored) {}
+            }
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(12000);
             conn.setReadTimeout(20000);
@@ -3044,17 +3259,25 @@ public class AgentFragment extends Fragment {
             }
             int code = conn.getResponseCode();
             if (code >= 200 && code < 300) {
-                StringBuilder sb = new StringBuilder();
-                try (java.io.BufferedReader br = new java.io.BufferedReader(new java.io.InputStreamReader(conn.getInputStream()))) {
-                    String line;
-                    while ((line = br.readLine()) != null) sb.append(line);
+                final int maxBytes = 256 * 1024;
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                try (InputStream is = conn.getInputStream()) {
+                    byte[] rbuf = new byte[4096];
+                    int r;
+                    int total = 0;
+                    while ((r = is.read(rbuf, 0, Math.min(rbuf.length, maxBytes - total))) > 0) {
+                        baos.write(rbuf, 0, r);
+                        total += r;
+                        if (total >= maxBytes) break;
+                    }
                 }
-                org.json.JSONObject jo = new org.json.JSONObject(sb.toString());
+                org.json.JSONObject jo = new org.json.JSONObject(new String(baos.toByteArray(), StandardCharsets.UTF_8));
                 return jo.optString("text", "").trim();
             }
         } catch (Throwable ignored) {
         } finally {
             if (conn != null) {
+                activeWhisperConn.compareAndSet(conn, null);
                 try { conn.disconnect(); } catch (Throwable ignored) {}
             }
         }
@@ -3077,7 +3300,10 @@ public class AgentFragment extends Fragment {
         final java.io.File vnFile = activeVnFile;
         activeVnFile = null;
         if (vnFile == null || !vnFile.exists() || vnFile.length() < 200L) {
-            Toast.makeText(ctx, "Rekaman VN terlalu pendek", Toast.LENGTH_SHORT).show();
+            if (vnFile != null && vnFile.exists()) {
+                try { vnFile.delete(); } catch (Throwable ignored) {}
+            }
+            Toast.makeText(ctx, Lang.t(ctx, "Voice Note recording is too short", "Rekaman Voice Note terlalu pendek"), Toast.LENGTH_SHORT).show();
             return;
         }
         String durLabel = String.format(Locale.US, "%d:%02d", durSec / 60L, durSec % 60L);
@@ -3091,15 +3317,27 @@ public class AgentFragment extends Fragment {
         }
         chatAdapter.addMessage(displayMsg, true, "", "");
         scrollChatToExactBottom();
+        if (activeStreamTick != null) {
+            mainHandler.removeCallbacks(activeStreamTick);
+            activeStreamTick = null;
+        }
+        if (activeStreamingPos >= 0 && chatAdapter != null) {
+            chatAdapter.setMessageStreaming(activeStreamingPos, false);
+            activeStreamingPos = -1;
+        }
         final long myReqSeq = activeRequestSeq.incrementAndGet();
+        AgentBrain.cancelActiveRequest();
+        cancelActiveWhisperConnection();
         final int[] vnLivePos = {-1};
         setBusyMode(true);
         streamCancelled = false;
         chatAdapter.resetLiveSteps();
         chatAdapter.showTyping();
-        chatAdapter.setTypingStatus("Mendengarkan pesan suara...");
+        chatAdapter.setTypingStatus(Lang.t(getContext(), "Listening to Voice Note...", "Mendengarkan Voice Note..."));
         setAiStatus("Memproses VN...", true);
 
+        final Context appCtx = ctx.getApplicationContext();
+        final String initialTranscript = vnTranscriptBuf.toString().trim();
         new Thread(() -> {
             String audioB64 = null;
             long vnLen = vnFile.length();
@@ -3112,9 +3350,9 @@ public class AgentFragment extends Fragment {
                 } catch (Throwable ignored) {}
             }
             String eff = AIConfig.getEffectiveProvider();
-            String spokenTranscript = vnTranscriptBuf.toString().trim();
+            String spokenTranscript = initialTranscript;
             if (!AIConfig.PROVIDER_GEMINI.equals(eff) && spokenTranscript.isEmpty()) {
-                spokenTranscript = transcribeVoiceNoteViaWhisper(ctx, eff, vnFile);
+                spokenTranscript = transcribeVoiceNoteViaWhisper(appCtx, eff, vnFile);
             }
             String promptForAi;
             if (!caption.isEmpty() && !spokenTranscript.isEmpty()) {
@@ -3130,6 +3368,7 @@ public class AgentFragment extends Fragment {
             }
             String sendAudio = AIConfig.PROVIDER_GEMINI.equals(eff) ? audioB64 : null;
             String sendMime = AIConfig.PROVIDER_GEMINI.equals(eff) ? "audio/mp4" : null;
+            if (streamCancelled || activeRequestSeq.get() != myReqSeq) return;
             AgentBrain.processFull(
                 promptForAi, sendAudio, sendMime,
                 step -> {
@@ -3168,7 +3407,7 @@ public class AgentFragment extends Fragment {
                             if (activeRequestSeq.get() != myReqSeq) return;
                             chatAdapter.hideTyping();
                             if (!streamCancelled) {
-                                String safeReply = reply != null ? reply : "Tidak ada balasan dari AI.";
+                                String safeReply = reply != null ? reply : Lang.t(getContext(), "No response from AI.", "Tidak ada balasan dari AI.");
                                 if (sessionStore != null && !incognitoMode) {
                                     sessionStore.appendMessage(currentSessionId, "assistant", safeReply, trace, fileOut);
                                 }
@@ -3197,16 +3436,17 @@ public class AgentFragment extends Fragment {
 
     private void updateTimeGreeting() {
         if (tvWelcomeGreeting == null) return;
+        Context ctx = getContext();
         int hour = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
         String greet;
         if (hour >= 4 && hour < 11) {
-            greet = "Pagi, mau garap apa?";
+            greet = Lang.t(ctx, "Morning, what are we working on?", "Pagi, mau garap apa?");
         } else if (hour >= 11 && hour < 15) {
-            greet = "Siang, mau garap apa?";
+            greet = Lang.t(ctx, "Afternoon, what are we working on?", "Siang, mau garap apa?");
         } else if (hour >= 15 && hour < 18) {
-            greet = "Sore, mau garap apa?";
+            greet = Lang.t(ctx, "Good afternoon, what are we working on?", "Sore, mau garap apa?");
         } else {
-            greet = "Malam, mau garap apa?";
+            greet = Lang.t(ctx, "Evening, what are we working on?", "Malam, mau garap apa?");
         }
         tvWelcomeGreeting.setText(greet);
     }
@@ -3253,14 +3493,14 @@ public class AgentFragment extends Fragment {
         for (com.ilmi.termon.agent.CustomSkillStore.CustomSkill cs : com.ilmi.termon.agent.CustomSkillStore.list(ctx)) {
             skills.add(new String[]{cs.tag, cs.title, "Custom"});
         }
-        skills.add(new String[]{"@remotion", "Video Animasi React (Remotion)", "Claude Opus / Sonnet 4"});
-        skills.add(new String[]{"@storyboard", "Naskah, Hook 3 Detik & Timing", "Claude Sonnet 4 / GPT-4o"});
+        skills.add(new String[]{"@remotion", Lang.t(ctx, "React Animated Video (Remotion)", "Video Animasi React (Remotion)"), "Claude Opus / Sonnet 4"});
+        skills.add(new String[]{"@storyboard", Lang.t(ctx, "Script, 3-Second Hook & Timing", "Naskah, Hook 3 Detik & Timing"), "Claude Sonnet 4 / GPT-4o"});
         skills.add(new String[]{"@motion-html", "Motion Graphics HTML5 (Live Preview)", "Claude Sonnet 4 / Gemini 2.5 Pro"});
-        skills.add(new String[]{"@ffmpeg", "Skrip Edit Video FFmpeg Presisi", "Claude Sonnet 4 / DeepSeek V3"});
-        skills.add(new String[]{"@scroll-craft", "Animasi Scroll Web Premium", "Claude Sonnet 4 / Gemini 2.5 Pro"});
-        skills.add(new String[]{"@ui", "Desain & Audit UI Bersih", "Claude Opus / Sonnet 4"});
-        skills.add(new String[]{"@debug", "Lacak & Perbaiki Bug Mendalam", "Claude Sonnet 4 / DeepSeek R1"});
-        skills.add(new String[]{"@audit", "Audit Keamanan & Performa Kode", "Claude Opus / Sonnet 4"});
+        skills.add(new String[]{"@ffmpeg", Lang.t(ctx, "Precision FFmpeg Video Edit Script", "Skrip Edit Video FFmpeg Presisi"), "Claude Sonnet 4 / DeepSeek V3"});
+        skills.add(new String[]{"@scroll-craft", Lang.t(ctx, "Premium Web Scroll Animation", "Animasi Scroll Web Premium"), "Claude Sonnet 4 / Gemini 2.5 Pro"});
+        skills.add(new String[]{"@ui", Lang.t(ctx, "Clean UI Design & Audit", "Desain & Audit UI Bersih"), "Claude Opus / Sonnet 4"});
+        skills.add(new String[]{"@debug", Lang.t(ctx, "Deep Bug Trace & Fix", "Lacak & Perbaiki Bug Mendalam"), "Claude Sonnet 4 / DeepSeek R1"});
+        skills.add(new String[]{"@audit", Lang.t(ctx, "Code Security & Performance Audit", "Audit Keamanan & Performa Kode"), "Claude Opus / Sonnet 4"});
         String q = filter == null ? "" : filter.toLowerCase(Locale.US).trim();
         skillMentionList.removeAllViews();
         float d = ctx.getResources().getDisplayMetrics().density;
@@ -3287,7 +3527,7 @@ public class AgentFragment extends Fragment {
             tvTag.setTypeface(null, Typeface.BOLD);
 
             TextView tvModel = new TextView(ctx);
-            tvModel.setText("Custom".equals(sk[2]) ? "Custom" : ("Rekomendasi: " + sk[2]));
+            tvModel.setText("Custom".equals(sk[2]) ? "Custom" : (Lang.t(ctx, "Recommended: ", "Rekomendasi: ") + sk[2]));
             tvModel.setTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
             tvModel.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
             LinearLayout.LayoutParams mlp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
@@ -3366,21 +3606,21 @@ public class AgentFragment extends Fragment {
         root.addView(handle);
 
         TextView tvHead = new TextView(ctx);
-        tvHead.setText("Skill Custom (@)");
+        tvHead.setText(Lang.t(ctx, "Custom Skills (@)", "Skill Custom (@)"));
         tvHead.setTextColor(ContextCompat.getColor(ctx, R.color.text));
         tvHead.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f);
         tvHead.setTypeface(null, Typeface.BOLD);
         root.addView(tvHead);
 
         TextView tvSub = new TextView(ctx);
-        tvSub.setText("Buat perintah @ sendiri. Skill bawaan Termon tetap aktif otomatis.");
+        tvSub.setText(Lang.t(ctx, "Create your own @ commands. Built-in Termon Skills stay active automatically.", "Buat perintah @ sendiri. Skill bawaan Termon tetap aktif otomatis."));
         tvSub.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
         tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
         tvSub.setPadding(0, Math.round(3 * d), 0, Math.round(14 * d));
         root.addView(tvSub);
 
         EditText etTag = new EditText(ctx);
-        etTag.setHint("Tag skill, misal: @editor atau @copy");
+        etTag.setHint(Lang.t(ctx, "Skill tag, e.g. @editor or @copy", "Tag Skill, misal: @editor atau @copy"));
         etTag.setTextColor(ContextCompat.getColor(ctx, R.color.text));
         etTag.setHintTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
         etTag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -3393,7 +3633,7 @@ public class AgentFragment extends Fragment {
         root.addView(etTag);
 
         EditText etTitle = new EditText(ctx);
-        etTitle.setHint("Deskripsi singkat (opsional)");
+        etTitle.setHint(Lang.t(ctx, "Short description (optional)", "Deskripsi singkat (opsional)"));
         etTitle.setTextColor(ContextCompat.getColor(ctx, R.color.text));
         etTitle.setHintTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
         etTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -3406,7 +3646,7 @@ public class AgentFragment extends Fragment {
         root.addView(etTitle);
 
         EditText etInst = new EditText(ctx);
-        etInst.setHint("Instruksi untuk AI saat skill ini dipanggil...");
+        etInst.setHint(Lang.t(ctx, "Instructions for AI when this Skill is invoked...", "Instruksi untuk AI saat Skill ini dipanggil..."));
         etInst.setTextColor(ContextCompat.getColor(ctx, R.color.text));
         etInst.setHintTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
         etInst.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -3421,7 +3661,7 @@ public class AgentFragment extends Fragment {
         root.addView(etInst);
 
         TextView btnSave = new TextView(ctx);
-        btnSave.setText("Simpan Skill");
+        btnSave.setText(Lang.t(ctx, "Save Skill", "Simpan Skill"));
         btnSave.setGravity(android.view.Gravity.CENTER);
         btnSave.setTextColor(ContextCompat.getColor(ctx, R.color.bg));
         btnSave.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -3443,7 +3683,7 @@ public class AgentFragment extends Fragment {
             java.util.List<com.ilmi.termon.agent.CustomSkillStore.CustomSkill> items = com.ilmi.termon.agent.CustomSkillStore.list(ctx);
             if (items.isEmpty()) {
                 TextView empty = new TextView(ctx);
-                empty.setText("Belum ada skill custom tersimpan.");
+                empty.setText(Lang.t(ctx, "No custom Skills saved yet.", "Belum ada Skill custom tersimpan."));
                 empty.setTextColor(ContextCompat.getColor(ctx, R.color.text_tertiary));
                 empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
                 listBox.addView(empty);
@@ -3465,7 +3705,7 @@ public class AgentFragment extends Fragment {
                 TextView t1 = new TextView(ctx);
                 com.ilmi.termon.agent.SkillSecurityScanner.ScanResult rowScan =
                     com.ilmi.termon.agent.SkillSecurityScanner.scan(cs.tag + " " + cs.title, cs.instruction);
-                String riskTag = rowScan.isBlocked() ? " · [BLOKIR]" : (rowScan.hasWarning() ? " · [PERINGATAN]" : "");
+                String riskTag = rowScan.isBlocked() ? Lang.t(ctx, " · [BLOCKED]", " · [BLOKIR]") : (rowScan.hasWarning() ? Lang.t(ctx, " · [WARNING]", " · [PERINGATAN]") : "");
                 t1.setText(cs.tag + " · " + cs.title + riskTag);
                 t1.setTextColor(ContextCompat.getColor(ctx, R.color.text));
                 t1.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
@@ -3509,7 +3749,7 @@ public class AgentFragment extends Fragment {
             String tag = com.ilmi.termon.agent.CustomSkillStore.normalizeTag(etTag.getText().toString());
             String inst = etInst.getText().toString().trim();
             if (tag.isEmpty() || inst.isEmpty()) {
-                Toast.makeText(ctx, "Isi tag skill dan instruksinya dulu", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, Lang.t(ctx, "Enter both the Skill tag and instructions first", "Isi tag Skill dan instruksinya dulu"), Toast.LENGTH_SHORT).show();
                 return;
             }
             String titleVal = etTitle.getText().toString();
@@ -3518,9 +3758,9 @@ public class AgentFragment extends Fragment {
             if (res.scan.isBlocked()) {
                 BottomSheetHelper.showConfirm(
                     ctx,
-                    "Skill Diblokir (Risiko Kritis)",
+                    Lang.t(ctx, "Skill Blocked (Critical Risk)", "Skill Diblokir (Risiko Kritis)"),
                     res.scan.toCompactSummary() + "\n\n" + res.scan.toDetailedReport(),
-                    "Tutup",
+                    Lang.t(ctx, "Close", "Tutup"),
                     true,
                     null
                 );
@@ -3529,9 +3769,9 @@ public class AgentFragment extends Fragment {
             if (res.needsWarningConfirmation) {
                 BottomSheetHelper.showConfirm(
                     ctx,
-                    "Peringatan Keamanan Skill",
+                    Lang.t(ctx, "Skill Security Warning", "Peringatan Keamanan Skill"),
                     res.scan.toCompactSummary() + "\n\n" + res.scan.toDetailedReport(),
-                    "Tetap Simpan",
+                    Lang.t(ctx, "Save Anyway", "Tetap Simpan"),
                     true,
                     () -> {
                         com.ilmi.termon.agent.CustomSkillStore.saveWithAudit(ctx, tag, titleVal, inst, true);
@@ -3539,7 +3779,7 @@ public class AgentFragment extends Fragment {
                         etTitle.setText("");
                         etInst.setText("");
                         refreshList[0].run();
-                        Toast.makeText(ctx, "Skill " + tag + " tersimpan (dengan peringatan)", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(ctx, Lang.t(ctx, "Skill " + tag + " saved (with warning)", "Skill " + tag + " tersimpan (dengan peringatan)"), Toast.LENGTH_SHORT).show();
                     }
                 );
                 return;
@@ -3549,7 +3789,7 @@ public class AgentFragment extends Fragment {
                 etTitle.setText("");
                 etInst.setText("");
                 refreshList[0].run();
-                Toast.makeText(ctx, "Skill " + tag + " tersimpan", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, Lang.t(ctx, "Skill " + tag + " saved", "Skill " + tag + " tersimpan"), Toast.LENGTH_SHORT).show();
             }
         });
 
@@ -3605,10 +3845,14 @@ public class AgentFragment extends Fragment {
         activeStreamTick = null;
         activeStreamingPos = -1;
         dismissTrackedDialogs();
-        WorkerAI.cancelActiveConnection();
+        cancelActiveWhisperConnection();
+        AgentBrain.cancelActiveRequest();
         try { SensorFusion.getInstance().stopListening(); } catch (Throwable ignored) {}
         stopTtsPlayback();
-        if (chatAdapter != null) chatAdapter.stopVoiceNotePlayback();
+        if (chatAdapter != null) {
+            chatAdapter.hideTyping();
+            chatAdapter.stopVoiceNotePlayback();
+        }
         cancelVoiceNoteRecording();
         super.onDestroyView();
         mainHandler.removeCallbacksAndMessages(null);
@@ -3630,7 +3874,7 @@ public class AgentFragment extends Fragment {
         streamCancelled = false;
         chatInput.setText("");
         chatAdapter.addMessage(prompt, true);
-        chatAdapter.showTyping(); chatAdapter.setTypingStatus("Membuat gambar...");
+        chatAdapter.showTyping(); chatAdapter.setTypingStatus(Lang.t(getContext(), "Generating image...", "Membuat gambar..."));
         setBusyMode(true);
         scrollChatToExactBottom();
         new Thread(() -> {
@@ -3642,12 +3886,12 @@ public class AgentFragment extends Fragment {
                 chatAdapter.hideTyping();
                 setBusyMode(false);
                 AIConfig.IMAGE_GEN_MODE = false;
-                if (chatInput != null) chatInput.setHint("Tulis pesan...");
+                if (chatInput != null) chatInput.setHint(Lang.t(getContext(), "Write a message...", "Tulis pesan..."));
                 refreshFeatureChipBar();
                 if (out != null && out.exists()) {
-                    chatAdapter.addMessage("Gambar selesai dibuat.", false, "Membuat gambar", out.getName());
+                    chatAdapter.addMessage(Lang.t(getContext(), "Image generated.", "Gambar selesai dibuat."), false, Lang.t(getContext(), "Generating image", "Membuat gambar"), out.getName());
                 } else {
-                    String msg = (err != null && !err.isEmpty()) ? err : "Gagal membuat gambar. Pastikan model yang dipilih mendukung gambar.";
+                    String msg = (err != null && !err.isEmpty()) ? err : Lang.t(getContext(), "Failed to generate image. Make sure the selected Model supports image generation.", "Gagal membuat gambar. Pastikan Model yang dipilih mendukung gambar.");
                     chatAdapter.addMessage(msg, false);
                 }
                 scrollChatToExactBottom();
@@ -3676,9 +3920,11 @@ public class AgentFragment extends Fragment {
         if (chipActiveMode != null) chipActiveMode.setVisibility(View.GONE);
         if (studioModeBanner != null) {
             studioModeBanner.setVisibility(View.VISIBLE);
+            Context ctx = getContext();
             if (tvStudioModeLabel != null) {
                 tvStudioModeLabel.setText(label);
-                tvStudioModeLabel.setTextColor(accentColor);
+                int resolvedAccent = ctx != null ? ContextCompat.getColor(ctx, accentColor) : accentColor;
+                tvStudioModeLabel.setTextColor(resolvedAccent);
             }
         }
     }
@@ -3689,7 +3935,7 @@ public class AgentFragment extends Fragment {
         if (headerCardRef != null && getContext() != null) {
             headerCardRef.setBackgroundColor(ContextCompat.getColor(getContext(), R.color.bg));
         }
-        if (chatInput != null) chatInput.setHint("Tulis pesan...");
+        if (chatInput != null) chatInput.setHint(Lang.t(getContext(), "Write a message...", "Tulis pesan..."));
         if (studioModeBanner != null) studioModeBanner.setVisibility(View.GONE);
         if (chipActiveMode != null) {
             chipActiveMode.setOnClickListener(v -> {
@@ -3713,13 +3959,13 @@ public class AgentFragment extends Fragment {
         if (low.startsWith("berpikir:")) return;
         String phase;
         if (low.contains("membungkus") || (low.contains("zip") && !low.contains("unzip"))) {
-            phase = "Membungkus & menyiapkan file akhir";
+            phase = Lang.t(getContext(), "Packaging & preparing final files", "Membungkus & menyiapkan file akhir");
         } else if (low.contains("uji kode") || low.contains("check_code") || low.contains("review") || low.contains("audit") || low.contains("rollback")) {
-            phase = "Audit, cek syntax & cari akar bug";
+            phase = Lang.t(getContext(), "Auditing, checking syntax & finding root bugs", "Audit, cek syntax & cari akar bug");
         } else if (low.contains("tulis") || low.contains("patch") || low.contains("write") || low.contains("menyusun")) {
-            phase = "Menulis & memperbarui kode";
+            phase = Lang.t(getContext(), "Writing & updating code", "Menulis & memperbarui kode");
         } else {
-            phase = "Membaca & memetakan file proyek";
+            phase = Lang.t(getContext(), "Reading & mapping project files", "Membaca & memetakan file proyek");
         }
         if (liveTaskSteps.isEmpty() || !liveTaskSteps.get(liveTaskSteps.size() - 1).equals(phase)) {
             if (!liveTaskSteps.contains(phase)) {
@@ -3760,7 +4006,7 @@ public class AgentFragment extends Fragment {
         header.setLayoutParams(hdrLp);
 
         TextView title = new TextView(ctx);
-        title.setText("Pipeline Tugas");
+        title.setText(Lang.t(ctx, "Task Pipeline", "Pipeline Tugas"));
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f);
         title.setTypeface(null, Typeface.BOLD);
         title.setTextColor(ContextCompat.getColor(ctx, R.color.text));
@@ -3769,7 +4015,7 @@ public class AgentFragment extends Fragment {
 
         TextView modeBadge = new TextView(ctx);
         boolean deepOn = snap.hasRun ? snap.deepMode : AgentBrain.DEEP_MODE;
-        modeBadge.setText(deepOn ? "DEEP" : "STANDAR");
+        modeBadge.setText(deepOn ? "DEEP" : Lang.t(ctx, "STANDARD", "STANDAR"));
         modeBadge.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10f);
         modeBadge.setTypeface(null, Typeface.BOLD);
         modeBadge.setLetterSpacing(0.08f);
@@ -3796,7 +4042,7 @@ public class AgentFragment extends Fragment {
         metricsLine.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         metricsLine.setTextColor(ContextCompat.getColor(ctx, R.color.text_secondary));
         if (!snap.hasRun) {
-            metricsLine.setText("Siklus 4 tahap terukur (Study -> Build -> Check -> Ready) siap dijalankan.");
+            metricsLine.setText(Lang.t(ctx, "4-stage measured cycle (Study -> Build -> Check -> Ready) ready to run.", "Siklus 4 tahap terukur (Study -> Build -> Check -> Ready) siap dijalankan."));
         } else {
             String durStr = String.format(java.util.Locale.US, "%.1fs", snap.totalElapsedMs / 1000.0);
             metricsLine.setText(String.format(java.util.Locale.US,
@@ -3857,7 +4103,7 @@ public class AgentFragment extends Fragment {
             }
 
             TextView stateTv = new TextView(ctx);
-            stateTv.setText(failed ? "GAGAL" : (running ? "BERJALAN" : (done ? "SELESAI" : "MENUNGGU")));
+            stateTv.setText(failed ? Lang.t(ctx, "FAILED", "GAGAL") : (running ? Lang.t(ctx, "RUNNING", "BERJALAN") : (done ? Lang.t(ctx, "DONE", "SELESAI") : Lang.t(ctx, "WAITING", "MENUNGGU"))));
             stateTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
             stateTv.setTypeface(null, Typeface.BOLD);
             stateTv.setLetterSpacing(0.06f);

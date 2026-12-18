@@ -2,6 +2,7 @@ package com.ilmi.termon.ui;
 
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
 import android.os.Bundle;
 import android.util.TypedValue;
 import android.view.Gravity;
@@ -23,11 +24,12 @@ import com.ilmi.termon.core.ShizukuBridge;
 import com.ilmi.termon.core.TermonModuleManager;
 import com.ilmi.termon.ui.widget.TermonSwitch;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.util.ArrayList;
 import java.util.List;
 
 public class ModuleManagerActivity extends AppCompatActivity {
-    private final java.util.concurrent.ExecutorService bgExec = java.util.concurrent.Executors.newFixedThreadPool(2);
+    private final java.util.concurrent.ExecutorService bgExec = java.util.concurrent.Executors.newSingleThreadExecutor();
     private TextView tvStatusPill, tvBootLog;
     private MaterialButton btnPrimaryAction, btnUninstall, btnResetKernel, btnShizuku;
     private ProgressBar moduleActionProgress;
@@ -60,6 +62,13 @@ public class ModuleManagerActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_module_manager);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { getWindow().setHideOverlayWindows(true); } catch (Throwable ignored) {}
+        }
+        View decorContent = findViewById(android.R.id.content);
+        if (decorContent != null) {
+            decorContent.setFilterTouchesWhenObscured(true);
+        }
 
         View root = findViewById(R.id.moduleRootContainer);
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
@@ -102,10 +111,10 @@ public class ModuleManagerActivity extends AppCompatActivity {
                     setBusy(false);
                     if (ok) {
                         HapticFeedback.success(v);
-                        Toast.makeText(this, wasInstalled ? "Modul berhasil diperbarui" : "Modul berhasil dipasang", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, wasInstalled ? Lang.t(this, "Module updated", "Module berhasil diperbarui") : Lang.t(this, "Module installed", "Module berhasil dipasang"), Toast.LENGTH_SHORT).show();
                     } else {
                         HapticFeedback.error(v);
-                        Toast.makeText(this, wasInstalled ? "Gagal memperbarui modul" : "Gagal memasang modul", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, wasInstalled ? Lang.t(this, "Failed to update module", "Gagal memperbarui Module") : Lang.t(this, "Failed to install module", "Gagal memasang Module"), Toast.LENGTH_SHORT).show();
                     }
                 });
                 refreshStateAsync();
@@ -123,10 +132,10 @@ public class ModuleManagerActivity extends AppCompatActivity {
                     setBusy(false);
                     if (ok) {
                         HapticFeedback.success(v);
-                        Toast.makeText(this, "Modul berhasil dicopot", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, Lang.t(this, "Module uninstalled", "Module berhasil dicopot"), Toast.LENGTH_SHORT).show();
                     } else {
                         HapticFeedback.error(v);
-                        Toast.makeText(this, "Gagal mencopot modul", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, Lang.t(this, "Failed to uninstall module", "Gagal mencopot Module"), Toast.LENGTH_SHORT).show();
                     }
                 });
                 refreshStateAsync();
@@ -142,7 +151,7 @@ public class ModuleManagerActivity extends AppCompatActivity {
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     setBusy(false);
-                    Toast.makeText(this, ok ? "Kernel & refresh rate dikembalikan ke bawaan pabrik" : "Butuh Root atau Shizuku aktif", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, ok ? Lang.t(this, "Kernel & Refresh Rate restored to factory defaults", "Kernel & Refresh Rate dikembalikan ke bawaan pabrik") : Lang.t(this, "Requires active Root or Shizuku", "Butuh Root atau Shizuku aktif"), Toast.LENGTH_SHORT).show();
                 });
                 refreshStateAsync();
             });
@@ -163,31 +172,31 @@ public class ModuleManagerActivity extends AppCompatActivity {
                         String msg;
                         if (wlOk && accOk) {
                             HapticFeedback.success(v);
-                            msg = "Whitelist baterai & aksesibilitas disinkronkan";
+                            msg = Lang.t(this, "Battery whitelist & Accessibility synced", "Whitelist baterai & Accessibility disinkronkan");
                         } else if (wlOk) {
-                            msg = "Whitelist baterai aktif; sinkronisasi aksesibilitas gagal";
+                            msg = Lang.t(this, "Battery whitelist active; Accessibility sync failed", "Whitelist baterai aktif; sinkronisasi Accessibility gagal");
                         } else if (accOk) {
-                            msg = "Aksesibilitas disinkronkan; whitelist baterai gagal";
+                            msg = Lang.t(this, "Accessibility synced; battery whitelist failed", "Accessibility disinkronkan; whitelist baterai gagal");
                         } else {
                             HapticFeedback.error(v);
-                            msg = "Sinkronisasi Shizuku gagal dijalankan";
+                            msg = Lang.t(this, "Shizuku sync failed", "Sinkronisasi Shizuku gagal dijalankan");
                         }
                         Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
                     });
                 });
             } else if (ShizukuBridge.requestPermission()) {
-                Toast.makeText(this, "Setujui popup izin Shizuku di layar", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Approve the Shizuku permission popup on screen", "Setujui popup izin Shizuku di layar"), Toast.LENGTH_SHORT).show();
             } else {
-                Toast.makeText(this, "Buka & jalankan aplikasi Shizuku dulu (Wireless Debugging)", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Open and start the Shizuku app first (Wireless Debugging)", "Buka & jalankan aplikasi Shizuku dulu (Wireless Debugging)"), Toast.LENGTH_SHORT).show();
             }
         });
 
         LinearLayout pillarsList = findViewById(R.id.pillarsList);
         if (pillarsList != null) {
-            addPillarRow(pillarsList, R.drawable.ic_sec_perm, "Izin & Anti-OOM Otomatis", "Beri izin sistem & jaga Termon kebal kill (-900)", TermonModuleManager.KEY_PERM, true, true);
-            addPillarRow(pillarsList, R.drawable.ic_tel_cpu, "Jembatan Performa & Daya", "Sinkron mode Game, CPU & Limit Cas ke kernel", TermonModuleManager.KEY_PERF, true, true);
-            addPillarRow(pillarsList, R.drawable.ic_sec_dns, "Blokir Iklan Tanpa VPN", "Bind-mount hosts systemless tanpa ikon VPN", TermonModuleManager.KEY_HOSTS, false, true);
-            addPillarRow(pillarsList, R.drawable.ic_sec_port, "Penguat Jaringan (TCP BBR)", "Aktifkan BBR, fq_codel & fastopen di kernel", TermonModuleManager.KEY_NET, true, false);
+            addPillarRow(pillarsList, R.drawable.ic_sec_perm, Lang.t(this, "Auto Permissions & Anti-OOM", "Izin & Anti-OOM Otomatis"), Lang.t(this, "Grant system permissions & protect Termon from OOM kill (-900)", "Beri izin sistem & jaga Termon kebal kill (-900)"), TermonModuleManager.KEY_PERM, true, true);
+            addPillarRow(pillarsList, R.drawable.ic_tel_cpu, Lang.t(this, "Performance & Power Bridge", "Jembatan Performa & Daya"), Lang.t(this, "Sync Game Mode, CPU & Charge Limit to kernel", "Sinkron Game Mode, CPU & Limit Cas ke kernel"), TermonModuleManager.KEY_PERF, true, true);
+            addPillarRow(pillarsList, R.drawable.ic_sec_dns, Lang.t(this, "VPN-Free Ad Blocker", "Blokir Iklan Tanpa VPN"), Lang.t(this, "Systemless hosts bind-mount without VPN icon", "Bind-mount hosts systemless tanpa ikon VPN"), TermonModuleManager.KEY_HOSTS, false, true);
+            addPillarRow(pillarsList, R.drawable.ic_sec_port, Lang.t(this, "Network Booster (TCP BBR)", "Penguat Jaringan (TCP BBR)"), Lang.t(this, "Enable BBR, fq_codel & fastopen in kernel", "Aktifkan BBR, fq_codel & fastopen di kernel"), TermonModuleManager.KEY_NET, true, false);
         }
 
         ViewGroup content = findViewById(R.id.moduleContentContainer);
@@ -200,7 +209,7 @@ public class ModuleManagerActivity extends AppCompatActivity {
     private void updateShizukuButton() {
         if (btnShizuku == null) return;
         boolean shzReadyBtn = ShizukuBridge.isReady();
-        btnShizuku.setText(shzReadyBtn ? "Shizuku" : "Izin Shizuku");
+        btnShizuku.setText(shzReadyBtn ? "Shizuku" : Lang.t(this, "Shizuku Permission", "Izin Shizuku"));
         if (shzReadyBtn && !rooted) {
             btnShizuku.setIconResource(R.drawable.ic_badge_partial);
             btnShizuku.setIconGravity(MaterialButton.ICON_GRAVITY_TEXT_START);
@@ -295,7 +304,7 @@ public class ModuleManagerActivity extends AppCompatActivity {
             final boolean inst = r && TermonModuleManager.isModuleInstalled();
             final String log = inst
                 ? TermonModuleManager.readLastBootLog()
-                : (r ? "Siap dipasang tanpa menyentuh partisi /system." : "Butuh akses Root (Magisk / KernelSU / APatch) untuk memasang modul.");
+                : (r ? Lang.t(this, "Ready to install without touching the /system partition.", "Siap dipasang tanpa menyentuh partisi /system.") : Lang.t(this, "Requires Root access (Magisk / KernelSU / APatch) to install the module.", "Butuh akses Root (Magisk / KernelSU / APatch) untuk memasang Module."));
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 rooted = r;
@@ -308,27 +317,27 @@ public class ModuleManagerActivity extends AppCompatActivity {
                 pillBg.setCornerRadius(dp(10));
 
                 if (!r) {
-                    tvStatusPill.setText("Perlu Root");
+                    tvStatusPill.setText(Lang.t(this, "Root Required", "Perlu Root"));
                     tvStatusPill.setTextColor(mutedColor);
                     pillBg.setColor(ColorUtils.setAlphaComponent(mutedColor, 32));
-                    btnPrimaryAction.setText("Akses Root Belum Aktif");
+                    btnPrimaryAction.setText(Lang.t(this, "Root Access Inactive", "Akses Root Belum Aktif"));
                     btnPrimaryAction.setEnabled(false);
                     btnPrimaryAction.setAlpha(0.55f);
                     btnUninstall.setVisibility(View.GONE);
                 } else if (inst) {
-                    tvStatusPill.setText("Aktif v" + TermonModuleManager.MODULE_VERSION);
+                    tvStatusPill.setText(Lang.t(this, "Active v", "Aktif v") + TermonModuleManager.MODULE_VERSION);
                     tvStatusPill.setTextColor(okColor);
                     pillBg.setColor(ColorUtils.setAlphaComponent(okColor, 36));
-                    btnPrimaryAction.setText("Perbarui Modul");
+                    btnPrimaryAction.setText(Lang.t(this, "Update Module", "Perbarui Module"));
                     btnPrimaryAction.setEnabled(!busyAction);
                     btnPrimaryAction.setAlpha(1f);
                     btnUninstall.setVisibility(View.VISIBLE);
                     btnUninstall.setEnabled(!busyAction);
                 } else {
-                    tvStatusPill.setText("Belum Terpasang");
+                    tvStatusPill.setText(Lang.t(this, "Not Installed", "Belum Terpasang"));
                     tvStatusPill.setTextColor(mutedColor);
                     pillBg.setColor(ColorUtils.setAlphaComponent(mutedColor, 32));
-                    btnPrimaryAction.setText("Pasang Modul");
+                    btnPrimaryAction.setText(Lang.t(this, "Install Module", "Pasang Module"));
                     btnPrimaryAction.setEnabled(!busyAction);
                     btnPrimaryAction.setAlpha(1f);
                     btnUninstall.setVisibility(View.GONE);

@@ -57,6 +57,6 @@
         android:text="×"
         android:textColor="@color/text_tertiary"
         android:textSize="17sp"
-        android:contentDescription="Hapus obrolan"
+        android:contentDescription="@string/cd_delete_chat"
         android:background="?attr/selectableItemBackgroundBorderless"/>
 </LinearLayout>

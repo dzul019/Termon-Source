@@ -1,4 +1,4 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="termon_acc_desc_v101">Membantu Termon AI membaca layar, menavigasi aplikasi, dan menjalankan otomatisasi perangkat sesuai perintah pengguna.</string>
+    <string name="termon_acc_desc_v101">Helps Termon AI read the screen, navigate apps, and perform device automation based on user commands.</string>
 </resources>

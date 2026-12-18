@@ -3,6 +3,7 @@ package com.ilmi.termon.ui;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
@@ -22,6 +23,7 @@ import androidx.recyclerview.widget.RecyclerView;
 import com.google.android.material.switchmaterial.SwitchMaterial;
 import com.ilmi.termon.R;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import com.ilmi.termon.agent.AgentBrain;
 import com.ilmi.termon.agent.ChatSessionStore;
 import com.ilmi.termon.agent.CortexMemory;
@@ -31,6 +33,7 @@ import com.ilmi.termon.agent.UserPreferenceTracker;
 import com.ilmi.termon.ai.WorkerAI;
 import com.ilmi.termon.config.AIConfig;
 import com.ilmi.termon.ui.adapter.ModelListAdapter;
+import java.io.File;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -77,15 +80,23 @@ public class AISettingsActivity extends AppCompatActivity {
     private Runnable pendingGithubSave;
     private Runnable pendingScreenSave;
     private Runnable pendingApiKeySave;
+    private final java.util.concurrent.atomic.AtomicLong screenSaveGen = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.atomic.AtomicLong apiKeySaveGen = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.atomic.AtomicBoolean fetchingScreenModels = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicBoolean fetchingLiveModels = new java.util.concurrent.atomic.AtomicBoolean(false);
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE, android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { getWindow().setHideOverlayWindows(true); } catch (Throwable ignored) {}
+        }
         setContentView(R.layout.activity_ai_settings);
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         View decorContent = findViewById(android.R.id.content);
         if (decorContent != null) {
+            decorContent.setFilterTouchesWhenObscured(true);
             androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(decorContent, (v, insets) -> {
                 androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars() | androidx.core.view.WindowInsetsCompat.Type.ime());
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
@@ -276,11 +287,16 @@ public class AISettingsActivity extends AppCompatActivity {
             TextWatcher screenTw = new TextWatcher() {
                 @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
                 @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    if (loadingFields) return;
                     final String sk = screenKeyEt.getText().toString();
                     final String su = screenUrlEt.getText().toString();
                     final String sm = screenModelEt.getText().toString();
+                    final long gen = screenSaveGen.incrementAndGet();
                     if (pendingScreenSave != null) debounceHandler.removeCallbacks(pendingScreenSave);
-                    pendingScreenSave = () -> saveExecutor.execute(() -> com.ilmi.termon.config.ScreenApiConfig.save(getApplicationContext(), sk, su, sm));
+                    pendingScreenSave = () -> saveExecutor.execute(() -> {
+                        if (screenSaveGen.get() != gen) return;
+                        com.ilmi.termon.config.ScreenApiConfig.save(getApplicationContext(), sk, su, sm);
+                    });
                     debounceHandler.postDelayed(pendingScreenSave, 450L);
                 }
                 @Override public void afterTextChanged(Editable s) {}
@@ -292,7 +308,7 @@ public class AISettingsActivity extends AppCompatActivity {
             View btnPasteScreen = findViewById(R.id.btnPasteScreenKey);
             if (btnPasteScreen != null) {
                 AnimationHelper.attachPressScale(btnPasteScreen);
-                btnPasteScreen.setOnClickListener(v -> pasteInto(screenKeyEt, "API Key pendamping ditempel"));
+                btnPasteScreen.setOnClickListener(v -> pasteInto(screenKeyEt, Lang.t(this, "Companion API Key pasted", "API Key pendamping ditempel")));
             }
             final TextView btnToggleScreenVis = findViewById(R.id.btnToggleScreenKeyVis);
             if (btnToggleScreenVis != null) {
@@ -305,7 +321,7 @@ public class AISettingsActivity extends AppCompatActivity {
                         : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD));
                     screenKeyEt.setTypeface(Typeface.MONOSPACE);
                     screenKeyEt.setSelection(screenKeyEt.getText().length());
-                    btnToggleScreenVis.setText(screenVis[0] ? "Tutup" : "Lihat");
+                    btnToggleScreenVis.setText(screenVis[0] ? Lang.t(this, "Hide", "Tutup") : Lang.t(this, "Show", "Lihat"));
                 });
             }
             View btnTestScreen = findViewById(R.id.btnTestScreenApi);
@@ -318,12 +334,12 @@ public class AISettingsActivity extends AppCompatActivity {
                     String u = screenUrlEt.getText().toString().trim();
                     String m = screenModelEt.getText().toString().trim();
                     if (k.isEmpty() || u.isEmpty() || m.isEmpty()) {
-                        Toast.makeText(AISettingsActivity.this, "Isi API Key, URL Endpoint, dan Model dulu", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(AISettingsActivity.this, Lang.t(AISettingsActivity.this, "Enter API Key, Endpoint URL, and Model first", "Isi API Key, URL Endpoint, dan Model dulu"), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     if (tvScreenStatusTop != null) {
                         tvScreenStatusTop.setVisibility(View.VISIBLE);
-                        tvScreenStatusTop.setText("Mengetes koneksi Model Pendamping...");
+                        tvScreenStatusTop.setText(Lang.t(AISettingsActivity.this, "Testing companion Model connection...", "Mengetes koneksi Model Pendamping..."));
                     }
                     btnTestScreen.setEnabled(false);
                     new Thread(() -> {
@@ -343,18 +359,26 @@ public class AISettingsActivity extends AppCompatActivity {
                 btnClearScreen.setOnClickListener(v -> {
                     BottomSheetHelper.showConfirm(
                         AISettingsActivity.this,
-                        "Hapus Model Pendamping?",
-                        "API Key, URL Endpoint, dan Model Pendamping di tab Lanjutan akan dihapus. API Key utama tetap aman.",
-                        "Hapus Pendamping",
+                        Lang.t(AISettingsActivity.this, "Remove Companion Model?", "Hapus Model Pendamping?"),
+                        Lang.t(AISettingsActivity.this, "The companion API Key, Endpoint URL, and Model in the Advanced tab will be cleared. Your primary API Key remains safe.", "API Key, URL Endpoint, dan Model Pendamping di tab Lanjutan akan dihapus. API Key utama tetap aman."),
+                        Lang.t(AISettingsActivity.this, "Remove Companion", "Hapus Pendamping"),
                         true,
                         () -> {
-                            com.ilmi.termon.config.ScreenApiConfig.clear(AISettingsActivity.this);
+                            if (pendingScreenSave != null) {
+                                debounceHandler.removeCallbacks(pendingScreenSave);
+                                pendingScreenSave = null;
+                            }
+                            screenSaveGen.incrementAndGet();
+                            final android.content.Context appCtx = getApplicationContext();
+                            saveExecutor.execute(() -> com.ilmi.termon.config.ScreenApiConfig.clear(appCtx));
+                            loadingFields = true;
                             screenKeyEt.setText("");
                             screenUrlEt.setText("");
                             screenModelEt.setText("");
+                            loadingFields = false;
                             if (tvScreenStatusTop != null) tvScreenStatusTop.setVisibility(View.GONE);
                             if (hsvScreenTop != null) hsvScreenTop.setVisibility(View.GONE);
-                            Toast.makeText(AISettingsActivity.this, "Model Pendamping dihapus", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(AISettingsActivity.this, Lang.t(AISettingsActivity.this, "Companion Model removed", "Model Pendamping dihapus"), Toast.LENGTH_SHORT).show();
                         }
                     );
                 });
@@ -368,13 +392,17 @@ public class AISettingsActivity extends AppCompatActivity {
                     String key = screenKeyEt.getText().toString().trim();
                     String base = screenUrlEt.getText().toString().trim();
                     if (base.isEmpty()) {
-                        Toast.makeText(AISettingsActivity.this, "Isi URL Endpoint terlebih dulu", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(AISettingsActivity.this, Lang.t(AISettingsActivity.this, "Enter Endpoint URL first", "Isi URL Endpoint terlebih dulu"), Toast.LENGTH_SHORT).show();
                         return;
                     }
+                    if (!fetchingScreenModels.compareAndSet(false, true)) return;
+                    btnFetchScreen.setEnabled(false);
+                    btnFetchScreen.setAlpha(0.55f);
                     if (tvScreenStatus != null) {
                         tvScreenStatus.setVisibility(View.VISIBLE);
-                        tvScreenStatus.setText("Mengambil daftar model...");
+                        tvScreenStatus.setText(Lang.t(AISettingsActivity.this, "Fetching model list...", "Mengambil daftar Model..."));
                     }
+                    try {
                     new Thread(() -> {
                         java.util.List<String> models = new java.util.ArrayList<>();
                         String errMsg = null;
@@ -385,8 +413,24 @@ public class AISettingsActivity extends AppCompatActivity {
                                 cleanBase = cleanBase.substring(0, cleanBase.length() - "/chat/completions".length());
                             }
                             String modelsUrl = cleanBase.endsWith("/models") ? cleanBase : (cleanBase + "/models");
+                            java.net.URI modelsUri;
+                            try {
+                                modelsUri = new java.net.URI(modelsUrl);
+                            } catch (java.net.URISyntaxException uriEx) {
+                                throw new IllegalArgumentException(Lang.t(AISettingsActivity.this, "Endpoint must use HTTPS or localhost", "Endpoint harus menggunakan HTTPS atau localhost"));
+                            }
+                            String mScheme = modelsUri.getScheme() != null ? modelsUri.getScheme().toLowerCase(java.util.Locale.US) : "";
+                            String mHost = modelsUri.getHost() != null ? modelsUri.getHost().toLowerCase(java.util.Locale.US) : "";
+                            boolean modelsUrlAllowed = modelsUri.getUserInfo() == null
+                                    && !mHost.isEmpty()
+                                    && ("https".equals(mScheme)
+                                            || ("http".equals(mScheme) && ("127.0.0.1".equals(mHost) || "localhost".equals(mHost))));
+                            if (!modelsUrlAllowed) {
+                                throw new IllegalArgumentException(Lang.t(AISettingsActivity.this, "Endpoint must use HTTPS or localhost", "Endpoint harus menggunakan HTTPS atau localhost"));
+                            }
                             java.net.URL u = new java.net.URL(modelsUrl);
                             conn = (java.net.HttpURLConnection) u.openConnection();
+                            conn.setInstanceFollowRedirects(false);
                             conn.setRequestMethod("GET");
                             conn.setConnectTimeout(10000);
                             conn.setReadTimeout(12000);
@@ -396,10 +440,29 @@ public class AISettingsActivity extends AppCompatActivity {
                             conn.setRequestProperty("Accept", "application/json");
                             int code = conn.getResponseCode();
                             if (code >= 200 && code < 300) {
-                                java.io.InputStream is = conn.getInputStream();
-                                if (is != null) {
+                                java.io.InputStream rawIs = conn.getInputStream();
+                                if (rawIs != null) {
+                                    final int maxBytes = 2 * 1024 * 1024;
+                                    java.io.InputStream boundedIs = new java.io.FilterInputStream(rawIs) {
+                                        private long totalRead = 0L;
+                                        @Override
+                                        public int read() throws java.io.IOException {
+                                            if (totalRead >= maxBytes) return -1;
+                                            int b = super.read();
+                                            if (b != -1) totalRead++;
+                                            return b;
+                                        }
+                                        @Override
+                                        public int read(byte[] b, int off, int len) throws java.io.IOException {
+                                            if (totalRead >= maxBytes) return -1;
+                                            int allowed = (int) Math.min(len, maxBytes - totalRead);
+                                            int n = super.read(b, off, allowed);
+                                            if (n > 0) totalRead += n;
+                                            return n;
+                                        }
+                                    };
                                     try (android.util.JsonReader reader = new android.util.JsonReader(
-                                            new java.io.InputStreamReader(is, java.nio.charset.StandardCharsets.UTF_8))) {
+                                            new java.io.InputStreamReader(boundedIs, java.nio.charset.StandardCharsets.UTF_8))) {
                                         reader.setLenient(true);
                                         if (reader.peek() == android.util.JsonToken.BEGIN_OBJECT) {
                                             reader.beginObject();
@@ -430,7 +493,7 @@ public class AISettingsActivity extends AppCompatActivity {
                                                             reader.skipValue();
                                                         }
                                                     }
-                                                    while (reader.hasNext()) reader.skipValue();
+                                                    if (models.size() >= 60) break;
                                                     reader.endArray();
                                                 } else {
                                                     reader.skipValue();
@@ -446,21 +509,24 @@ public class AISettingsActivity extends AppCompatActivity {
                             errMsg = ex.getMessage();
                         } finally {
                             if (conn != null) conn.disconnect();
+                            fetchingScreenModels.set(false);
                         }
                         final String finalErr = errMsg;
                         runOnUiThread(() -> {
                             if (isFinishing() || isDestroyed()) return;
+                            btnFetchScreen.setEnabled(true);
+                            btnFetchScreen.setAlpha(1f);
                             if (models.isEmpty()) {
                                 if (tvScreenStatus != null) {
                                     tvScreenStatus.setVisibility(View.VISIBLE);
-                                    tvScreenStatus.setText("Gagal mengambil model" + (finalErr != null ? (" (" + finalErr + ")") : "") + ".");
+                                    tvScreenStatus.setText(Lang.t(AISettingsActivity.this, "Failed to fetch models", "Gagal mengambil Model") + (finalErr != null ? (" (" + finalErr + ")") : "") + ".");
                                 }
                                 if (hsvScreenModels != null) hsvScreenModels.setVisibility(View.GONE);
                                 return;
                             }
                             if (tvScreenStatus != null) {
                                 tvScreenStatus.setVisibility(View.VISIBLE);
-                                tvScreenStatus.setText("Ditemukan " + models.size() + " model. Ketuk untuk memilih:");
+                                tvScreenStatus.setText(Lang.t(AISettingsActivity.this, "Found " + models.size() + " models. Tap to select:", "Ditemukan " + models.size() + " Model. Ketuk untuk memilih:"));
                             }
                             if (hsvScreenModels != null) hsvScreenModels.setVisibility(View.VISIBLE);
                             if (llScreenChips != null) {
@@ -493,13 +559,18 @@ public class AISettingsActivity extends AppCompatActivity {
                                                 tvChip.setTextColor(androidx.core.content.ContextCompat.getColor(AISettingsActivity.this, isSelChip ? R.color.bg : R.color.text));
                                             }
                                         }
-                                        Toast.makeText(AISettingsActivity.this, "Model pendamping: " + mId, Toast.LENGTH_SHORT).show();
+                                        Toast.makeText(AISettingsActivity.this, Lang.t(AISettingsActivity.this, "Companion model: ", "Model pendamping: ") + mId, Toast.LENGTH_SHORT).show();
                                     });
                                     llScreenChips.addView(chip);
                                 }
                             }
                         });
                     }).start();
+                    } catch (Throwable t) {
+                        fetchingScreenModels.set(false);
+                        btnFetchScreen.setEnabled(true);
+                        btnFetchScreen.setAlpha(1f);
+                    }
                 });
             }
         }
@@ -510,10 +581,10 @@ public class AISettingsActivity extends AppCompatActivity {
             btnGetKey.setOnClickListener(v -> openProviderKeyPage());
         }
         if (btnPasteApiKey != null) {
-            btnPasteApiKey.setOnClickListener(v -> pasteInto(apiKeyInput, "API Key ditempel"));
+            btnPasteApiKey.setOnClickListener(v -> pasteInto(apiKeyInput, Lang.t(this, "API Key pasted", "API Key ditempel")));
         }
         if (btnPasteGhToken != null) {
-            btnPasteGhToken.setOnClickListener(v -> pasteInto(githubTokenInput, "GitHub Token ditempel"));
+            btnPasteGhToken.setOnClickListener(v -> pasteInto(githubTokenInput, Lang.t(this, "GitHub Token pasted", "GitHub Token ditempel")));
         }
         if (btnToggleApiVis != null) {
             btnToggleApiVis.setOnClickListener(v -> {
@@ -523,7 +594,7 @@ public class AISettingsActivity extends AppCompatActivity {
                     : (InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD));
                 apiKeyInput.setTypeface(Typeface.MONOSPACE);
                 apiKeyInput.setSelection(apiKeyInput.getText().length());
-                btnToggleApiVis.setText(apiKeyVisible ? "Tutup" : "Lihat");
+                btnToggleApiVis.setText(apiKeyVisible ? Lang.t(this, "Hide", "Tutup") : Lang.t(this, "Show", "Lihat"));
             });
         }
 
@@ -540,17 +611,32 @@ public class AISettingsActivity extends AppCompatActivity {
                 if (detected != null && !detected.equals(selectedProvider) && !AIConfig.PROVIDER_CUSTOM.equals(selectedProvider)) {
                     final String detectedProv = detected;
                     selectedProvider = detected;
-                    if (pendingApiKeySave != null) debounceHandler.removeCallbacks(pendingApiKeySave);
-                    pendingApiKeySave = () -> saveExecutor.execute(() -> AIConfig.setKeyForProvider(getApplicationContext(), detectedProv, k));
-                    debounceHandler.postDelayed(pendingApiKeySave, 450L);
+                    if (pendingApiKeySave != null) {
+                        debounceHandler.removeCallbacks(pendingApiKeySave);
+                        pendingApiKeySave = null;
+                    }
+                    apiKeySaveGen.incrementAndGet();
+                    final android.content.Context detectCtx = getApplicationContext();
+                    saveExecutor.execute(() -> AIConfig.setKeyForProvider(detectCtx, detectedProv, k));
+                    loadingFields = true;
+                    if (baseUrlInput != null) baseUrlInput.setText(AIConfig.getBaseUrlForProvider(AISettingsActivity.this, detectedProv));
+                    selectedModel = AIConfig.getModelForProvider(AISettingsActivity.this, detectedProv);
+                    if (customModelInput != null) customModelInput.setText("");
+                    loadingFields = false;
+                    liveModels = AIConfig.getCachedModels(AISettingsActivity.this, detectedProv);
                     renderProviders();
                     renderModels();
-                    Toast.makeText(AISettingsActivity.this, "Provider otomatis terdeteksi: " + detected.toUpperCase(), Toast.LENGTH_SHORT).show();
+                    fetchLiveModelsAsync();
+                    Toast.makeText(AISettingsActivity.this, Lang.t(AISettingsActivity.this, "Provider auto-detected: ", "Provider otomatis terdeteksi: ") + detected.toUpperCase(), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 final String provSnap = selectedProvider;
+                final long gen = apiKeySaveGen.incrementAndGet();
                 if (pendingApiKeySave != null) debounceHandler.removeCallbacks(pendingApiKeySave);
-                pendingApiKeySave = () -> saveExecutor.execute(() -> AIConfig.setKeyForProvider(getApplicationContext(), provSnap, k));
+                pendingApiKeySave = () -> saveExecutor.execute(() -> {
+                    if (apiKeySaveGen.get() != gen) return;
+                    AIConfig.setKeyForProvider(getApplicationContext(), provSnap, k);
+                });
                 debounceHandler.postDelayed(pendingApiKeySave, 450L);
             }
             @Override public void afterTextChanged(Editable s) {}
@@ -581,10 +667,11 @@ public class AISettingsActivity extends AppCompatActivity {
         fetchLiveModelsAsync();
 
         btnTestApi.setOnClickListener(v -> {
+            final String provSnap = selectedProvider;
             String key = apiKeyInput.getText().toString().trim();
             if (key.isEmpty()) {
                 txtTestResult.setVisibility(View.VISIBLE);
-                txtTestResult.setText("Tempel API Key untuk " + selectedProvider.toUpperCase() + " dulu ya.");
+                txtTestResult.setText(Lang.t(this, "Paste an API Key for " + provSnap.toUpperCase() + " first.", "Tempel API Key untuk " + provSnap.toUpperCase() + " dulu ya."));
                 return;
             }
             String customM = customModelInput.getText().toString().trim();
@@ -592,32 +679,34 @@ public class AISettingsActivity extends AppCompatActivity {
             String base = baseUrlInput.getText().toString().trim();
 
             txtTestResult.setVisibility(View.VISIBLE);
-            txtTestResult.setText("Mengetes koneksi ke " + selectedProvider.toUpperCase() + "...");
+            txtTestResult.setText(Lang.t(this, "Testing connection to " + provSnap.toUpperCase() + "...", "Mengetes koneksi ke " + provSnap.toUpperCase() + "..."));
             btnTestApi.setEnabled(false);
 
             new Thread(() -> {
                 WorkerAI w = new WorkerAI(this);
                 String testModel = model;
-                if (AIConfig.PROVIDER_CUSTOM.equals(selectedProvider)
+                if (AIConfig.PROVIDER_CUSTOM.equals(provSnap)
                         && (testModel == null || testModel.trim().isEmpty() || "openrouter/free".equals(testModel))) {
-                    List<String> autoModels = w.fetchAvailableModels(selectedProvider, key, base);
+                    List<String> autoModels = w.fetchAvailableModels(provSnap, key, base);
                     if (autoModels != null && !autoModels.isEmpty()) {
                         testModel = autoModels.get(0);
                         final String picked = testModel;
-                        AIConfig.saveCachedModels(this, selectedProvider, autoModels);
+                        AIConfig.saveCachedModels(this, provSnap, autoModels);
                         runOnUiThread(() -> {
                             if (isFinishing() || isDestroyed()) return;
-                            liveModels = autoModels;
-                            selectedModel = picked;
-                            if (customModelInput != null && customModelInput.getText().toString().trim().isEmpty()) {
-                                customModelInput.setText(picked);
+                            if (provSnap.equals(selectedProvider)) {
+                                liveModels = autoModels;
+                                selectedModel = picked;
+                                if (customModelInput != null && customModelInput.getText().toString().trim().isEmpty()) {
+                                    customModelInput.setText(picked);
+                                }
+                                renderModels();
                             }
-                            renderModels();
-                            txtTestResult.setText("Menemukan " + autoModels.size() + " model, mengetes " + picked + "...");
+                            txtTestResult.setText(Lang.t(this, "Found " + autoModels.size() + " models, testing " + picked + "...", "Menemukan " + autoModels.size() + " Model, mengetes " + picked + "..."));
                         });
                     }
                 }
-                String res = w.testConnection(selectedProvider, key, testModel, base);
+                String res = w.testConnection(provSnap, key, testModel, base);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
                     btnTestApi.setEnabled(true);
@@ -631,10 +720,18 @@ public class AISettingsActivity extends AppCompatActivity {
             AIConfig.CORTEX_ENABLED = cortexToggle.isChecked();
             String key = apiKeyInput.getText().toString().trim();
             if (key.isEmpty()) {
-                Toast.makeText(this, "Tempel API Key untuk " + selectedProvider.toUpperCase() + " dulu ya", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Paste an API Key for " + selectedProvider.toUpperCase() + " first", "Tempel API Key untuk " + selectedProvider.toUpperCase() + " dulu ya"), Toast.LENGTH_SHORT).show();
                 return;
             }
+            if (pendingScreenSave != null) {
+                Runnable r = pendingScreenSave;
+                pendingScreenSave = null;
+                r.run();
+            }
             debounceHandler.removeCallbacksAndMessages(null);
+            pendingPromptSave = null;
+            pendingGithubSave = null;
+            pendingApiKeySave = null;
             final String prov = selectedProvider;
             final String baseUrl = baseUrlInput.getText().toString().trim();
             String customM = customModelInput.getText().toString().trim();
@@ -658,7 +755,7 @@ public class AISettingsActivity extends AppCompatActivity {
                 }
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    Toast.makeText(AISettingsActivity.this, "Pengaturan AI tersimpan", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(AISettingsActivity.this, Lang.t(AISettingsActivity.this, "AI settings saved", "Pengaturan AI tersimpan"), Toast.LENGTH_SHORT).show();
                     finish();
                 });
             });
@@ -667,9 +764,9 @@ public class AISettingsActivity extends AppCompatActivity {
         clearMemBtn.setOnClickListener(v -> {
             BottomSheetHelper.showConfirm(
                 this,
-                "Hapus Semua Riwayat Chat?",
-                "Semua sesi obrolan dan memori percakapan akan dibersihkan.",
-                "Hapus",
+                Lang.t(this, "Delete All Chat History?", "Hapus Semua Riwayat Chat?"),
+                Lang.t(this, "All chat sessions and conversation memory will be cleared.", "Semua sesi obrolan dan memori percakapan akan dibersihkan."),
+                Lang.t(this, "Delete", "Hapus"),
                 true,
                 () -> {
                     new Thread(() -> {
@@ -678,9 +775,21 @@ public class AISettingsActivity extends AppCompatActivity {
                         com.ilmi.termon.agent.AISandboxTerminal.clearAllSessionSandboxes(this);
                         getSharedPreferences("smart_memory", MODE_PRIVATE).edit().clear().apply();
                         getSharedPreferences("cortex_memory", MODE_PRIVATE).edit().clear().apply();
+                        File shareDir = new File(getCacheDir(), "share");
+                        File[] exports = shareDir.listFiles();
+                        if (exports != null) {
+                            for (File f : exports) {
+                                if (f != null && f.isFile()) {
+                                    String name = f.getName();
+                                    if (name.startsWith("termon_chat_export_") && name.endsWith(".txt")) {
+                                        f.delete();
+                                    }
+                                }
+                            }
+                        }
                         runOnUiThread(() -> {
                             if (!isFinishing() && !isDestroyed()) {
-                                Toast.makeText(this, "Semua riwayat chat dihapus", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(this, Lang.t(this, "All chat history deleted", "Semua riwayat chat dihapus"), Toast.LENGTH_SHORT).show();
                             }
                         });
                     }).start();
@@ -690,18 +799,30 @@ public class AISettingsActivity extends AppCompatActivity {
 
         clearPrefBtn.setOnClickListener(v -> {
             String[] opts = {
-                "Hapus Kunci Utama (" + selectedProvider.toUpperCase() + ")",
-                "Hapus Model Pendamping (Lanjutan)",
-                "Hapus Token GitHub"
+                Lang.t(this, "Delete Primary Key (" + selectedProvider.toUpperCase() + ")", "Hapus Kunci Utama (" + selectedProvider.toUpperCase() + ")"),
+                Lang.t(this, "Delete Companion Model (Advanced)", "Hapus Model Pendamping (Lanjutan)"),
+                Lang.t(this, "Delete GitHub Token", "Hapus Token GitHub")
             };
-            BottomSheetHelper.showOptions(this, "Pilih Kunci yang Dihapus", "Hanya kunci yang kamu pilih yang akan dihapus.", opts, -1, idx -> {
+            BottomSheetHelper.showOptions(this, Lang.t(this, "Choose Key to Delete", "Pilih Kunci yang Dihapus"), Lang.t(this, "Only the selected key will be removed.", "Hanya kunci yang kamu pilih yang akan dihapus."), opts, -1, idx -> {
                 if (idx == 0) {
-                    AIConfig.setKeyForProvider(this, selectedProvider, "");
-                    if (selectedProvider.equals(AIConfig.USER_PROVIDER)) {
+                    if (pendingApiKeySave != null) {
+                        debounceHandler.removeCallbacks(pendingApiKeySave);
+                        pendingApiKeySave = null;
+                    }
+                    apiKeySaveGen.incrementAndGet();
+                    final String clearProv = selectedProvider;
+                    final boolean clearActive = clearProv.equals(AIConfig.USER_PROVIDER);
+                    if (clearActive) {
                         AIConfig.USER_API_KEY = "";
                         AIConfig.USER_PROVIDER = "";
-                        AIConfig.save(this);
                     }
+                    final android.content.Context appCtx = getApplicationContext();
+                    saveExecutor.execute(() -> {
+                        AIConfig.setKeyForProvider(appCtx, clearProv, "");
+                        if (clearActive) {
+                            AIConfig.save(appCtx);
+                        }
+                    });
                     loadingFields = true;
                     apiKeyInput.setText("");
                     baseUrlInput.setText("");
@@ -710,24 +831,32 @@ public class AISettingsActivity extends AppCompatActivity {
                     txtTestResult.setVisibility(View.GONE);
                     renderProviders();
                     renderModels();
-                    Toast.makeText(this, "API Key " + selectedProvider.toUpperCase() + " dihapus", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.t(this, selectedProvider.toUpperCase() + " API Key deleted", "API Key " + selectedProvider.toUpperCase() + " dihapus"), Toast.LENGTH_SHORT).show();
                 } else if (idx == 1) {
-                    com.ilmi.termon.config.ScreenApiConfig.clear(this);
+                    if (pendingScreenSave != null) {
+                        debounceHandler.removeCallbacks(pendingScreenSave);
+                        pendingScreenSave = null;
+                    }
+                    screenSaveGen.incrementAndGet();
+                    final android.content.Context appCtx = getApplicationContext();
+                    saveExecutor.execute(() -> com.ilmi.termon.config.ScreenApiConfig.clear(appCtx));
                     EditText sk = findViewById(R.id.screenApiKeyInput);
                     EditText su = findViewById(R.id.screenBaseUrlInput);
                     EditText sm = findViewById(R.id.screenModelInput);
+                    loadingFields = true;
                     if (sk != null) sk.setText("");
                     if (su != null) su.setText("");
                     if (sm != null) sm.setText("");
+                    loadingFields = false;
                     View hsv = findViewById(R.id.hsvScreenModels);
                     View stv = findViewById(R.id.tvScreenModelStatus);
                     if (hsv != null) hsv.setVisibility(View.GONE);
                     if (stv != null) stv.setVisibility(View.GONE);
-                    Toast.makeText(this, "API Key Model Pendamping dihapus", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.t(this, "Companion Model API Key deleted", "API Key Model Pendamping dihapus"), Toast.LENGTH_SHORT).show();
                 } else if (idx == 2) {
                     AIConfig.setGithubToken(this, "");
                     if (githubTokenInput != null) githubTokenInput.setText("");
-                    Toast.makeText(this, "Token GitHub dihapus", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.t(this, "GitHub Token deleted", "Token GitHub dihapus"), Toast.LENGTH_SHORT).show();
                 }
             });
         });
@@ -746,7 +875,7 @@ public class AISettingsActivity extends AppCompatActivity {
                 return;
             }
         }
-        Toast.makeText(this, "Clipboard kosong", Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, Lang.t(this, "Clipboard is empty", "Clipboard kosong"), Toast.LENGTH_SHORT).show();
     }
 
     private void renderProviders() {
@@ -772,10 +901,22 @@ public class AISettingsActivity extends AppCompatActivity {
             lp.setMarginEnd(gap);
             tv.setLayoutParams(lp);
             tv.setOnClickListener(v -> {
-                AIConfig.setKeyForProvider(this, selectedProvider, apiKeyInput.getText().toString().trim());
-                AIConfig.setBaseUrlForProvider(this, selectedProvider, baseUrlInput.getText().toString().trim());
-                String cm = customModelInput.getText().toString().trim();
-                AIConfig.setModelForProvider(this, selectedProvider, !cm.isEmpty() ? cm : selectedModel);
+                if (pendingApiKeySave != null) {
+                    debounceHandler.removeCallbacks(pendingApiKeySave);
+                    pendingApiKeySave = null;
+                }
+                apiKeySaveGen.incrementAndGet();
+                final String prevProv = selectedProvider;
+                final String prevKey = apiKeyInput.getText().toString().trim();
+                final String prevBase = baseUrlInput.getText().toString().trim();
+                final String cm = customModelInput.getText().toString().trim();
+                final String prevModel = !cm.isEmpty() ? cm : selectedModel;
+                final android.content.Context appCtx = getApplicationContext();
+                saveExecutor.execute(() -> {
+                    AIConfig.setKeyForProvider(appCtx, prevProv, prevKey);
+                    AIConfig.setBaseUrlForProvider(appCtx, prevProv, prevBase);
+                    AIConfig.setModelForProvider(appCtx, prevProv, prevModel);
+                });
                 selectedProvider = pid;
                 loadingFields = true;
                 apiKeyInput.setText(AIConfig.getKeyForProvider(this, pid));
@@ -799,24 +940,48 @@ public class AISettingsActivity extends AppCompatActivity {
         final String key = apiKeyInput != null ? apiKeyInput.getText().toString().trim() : "";
         final String base = baseUrlInput != null ? baseUrlInput.getText().toString().trim() : "";
         if (key.isEmpty() && !AIConfig.PROVIDER_OPENROUTER.equals(prov)) return;
-        if (btnFetchLiveModels != null) btnFetchLiveModels.setText("Memuat...");
-        if (tvModelCount != null) tvModelCount.setText("Mengambil daftar model...");
-        new Thread(() -> {
-            List<String> fetched = new WorkerAI(this).fetchAvailableModels(prov, key, base);
-            runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
-                if (btnFetchLiveModels != null) btnFetchLiveModels.setText("Muat");
-                if (!prov.equals(selectedProvider)) return;
-                if (fetched != null && !fetched.isEmpty()) {
-                    liveModels = fetched;
-                    AIConfig.saveCachedModels(this, prov, fetched);
-                    renderModels();
-                    Toast.makeText(this, "Semua " + fetched.size() + " model berhasil dimuat", Toast.LENGTH_SHORT).show();
-                } else {
-                    renderModels();
+        if (!fetchingLiveModels.compareAndSet(false, true)) return;
+        if (btnFetchLiveModels != null) {
+            btnFetchLiveModels.setEnabled(false);
+            btnFetchLiveModels.setAlpha(0.55f);
+            btnFetchLiveModels.setText(Lang.t(this, "Loading...", "Memuat..."));
+        }
+        if (tvModelCount != null) tvModelCount.setText(Lang.t(this, "Fetching model list...", "Mengambil daftar Model..."));
+        try {
+            new Thread(() -> {
+                List<String> fetched = null;
+                try {
+                    fetched = new WorkerAI(this).fetchAvailableModels(prov, key, base);
+                } finally {
+                    fetchingLiveModels.set(false);
                 }
-            });
-        }).start();
+                final List<String> finalFetched = fetched;
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    if (btnFetchLiveModels != null) {
+                        btnFetchLiveModels.setEnabled(true);
+                        btnFetchLiveModels.setAlpha(1f);
+                        btnFetchLiveModels.setText(Lang.t(this, "Load", "Muat"));
+                    }
+                    if (!prov.equals(selectedProvider)) return;
+                    if (finalFetched != null && !finalFetched.isEmpty()) {
+                        liveModels = finalFetched;
+                        AIConfig.saveCachedModels(this, prov, finalFetched);
+                        renderModels();
+                        Toast.makeText(this, Lang.t(this, "Loaded all " + finalFetched.size() + " models", "Semua " + finalFetched.size() + " Model berhasil dimuat"), Toast.LENGTH_SHORT).show();
+                    } else {
+                        renderModels();
+                    }
+                });
+            }).start();
+        } catch (Throwable t) {
+            fetchingLiveModels.set(false);
+            if (btnFetchLiveModels != null) {
+                btnFetchLiveModels.setEnabled(true);
+                btnFetchLiveModels.setAlpha(1f);
+                btnFetchLiveModels.setText(Lang.t(this, "Load", "Muat"));
+            }
+        }
     }
 
     private void renderModels() {
@@ -825,11 +990,11 @@ public class AISettingsActivity extends AppCompatActivity {
         if (btnFetchLiveModels != null) btnFetchLiveModels.setVisibility(View.VISIBLE);
 
         boolean hasKey = !AIConfig.getKeyForProvider(this, selectedProvider).trim().isEmpty();
-        tvDetectedProvider.setText(selectedProvider.toUpperCase() + (hasKey ? " · Kunci tersimpan" : " · Belum ada kunci"));
+        tvDetectedProvider.setText(selectedProvider.toUpperCase() + (hasKey ? Lang.t(this, " · Key saved", " · Kunci tersimpan") : Lang.t(this, " · No key yet", " · Belum ada kunci")));
         if (tvVaultHeroModel != null) tvVaultHeroModel.setText(AIConfig.getActiveModelLabel());
         if (tvVaultHeroSub != null) {
             String eff = AIConfig.getEffectiveProvider();
-            tvVaultHeroSub.setText(eff.isEmpty() ? "Masukkan API key pribadi di bawah" : ("Provider aktif: " + eff.toUpperCase() + " · Terenkripsi lokal"));
+            tvVaultHeroSub.setText(eff.isEmpty() ? Lang.t(this, "Enter your personal API Key below", "Masukkan API Key pribadi di bawah") : (Lang.t(this, "Active provider: ", "Provider aktif: ") + eff.toUpperCase() + Lang.t(this, " · Encrypted locally", " · Terenkripsi lokal")));
         }
         if (tvVaultUsageChip != null) tvVaultUsageChip.setText(TokenUsageTracker.getCompactSummary(this));
         customBaseContainer.setVisibility(AIConfig.PROVIDER_CUSTOM.equals(selectedProvider) ? View.VISIBLE : View.GONE);
@@ -862,15 +1027,15 @@ public class AISettingsActivity extends AppCompatActivity {
             modelAdapter.submitList(filtered, selectedModel, AIConfig.PROVIDER_GROQ.equals(selectedProvider));
         }
         if (tvModelCount != null) {
-            String suffix = filterFreeOnly ? " model gratis" : " model";
-            tvModelCount.setText("Menampilkan " + filtered.size() + " dari " + source.size() + suffix);
+            String suffix = filterFreeOnly ? Lang.t(this, " free models", " Model gratis") : Lang.t(this, " models", " Model");
+            tvModelCount.setText(Lang.t(this, "Showing " + filtered.size() + " of " + source.size() + suffix, "Menampilkan " + filtered.size() + " dari " + source.size() + suffix));
         }
         if (tvModelEmpty != null && modelRecyclerView != null) {
             boolean isEmpty = filtered.isEmpty();
             if (isEmpty && AIConfig.PROVIDER_CUSTOM.equals(selectedProvider)) {
-                tvModelEmpty.setText("Belum ada model Custom. Isi Base URL & API Key di tab Koneksi lalu ketuk Muat, atau ketik ID model manual di bawah.");
+                tvModelEmpty.setText(Lang.t(this, "No Custom models yet. Fill in Base URL & API Key in the Connection tab and tap Load, or type a model ID manually below.", "Belum ada Model Custom. Isi Base URL & API Key di tab Koneksi lalu ketuk Muat, atau ketik ID Model manual di bawah."));
             } else if (isEmpty) {
-                tvModelEmpty.setText("Tidak ada model yang cocok.");
+                tvModelEmpty.setText(Lang.t(this, "No matching models found.", "Tidak ada Model yang cocok."));
             }
             tvModelEmpty.setVisibility(isEmpty ? View.VISIBLE : View.GONE);
             modelRecyclerView.setVisibility(isEmpty ? View.GONE : View.VISIBLE);
@@ -880,12 +1045,17 @@ public class AISettingsActivity extends AppCompatActivity {
     private void renderPromptPresets() {
         if (promptPresetRow == null) return;
         promptPresetRow.removeAllViews();
-        String[] labels = {"Standar", "Ringkas", "Koding", "Santai"};
+        String[] labels = {
+            Lang.t(this, "Standard", "Standar"),
+            Lang.t(this, "Concise", "Ringkas"),
+            Lang.t(this, "Coding", "Koding"),
+            Lang.t(this, "Casual", "Santai")
+        };
         String[] prompts = {
             "",
-            "Jawab singkat, langsung ke intinya, gunakan poin bila perlu, tanpa basa-basi.",
-            "Fokus pada jawaban teknis yang presisi, kode bersih siap pakai, dan langkah debugging konkret.",
-            "Gunakan gaya obrolan akrab, santai, tetap jujur dan jelas seperti teman ngoding."
+            Lang.t(this, "Answer briefly, get straight to the point, use bullet points when helpful, no fluff.", "Jawab singkat, langsung ke intinya, gunakan poin bila perlu, tanpa basa-basi."),
+            Lang.t(this, "Focus on precise technical answers, clean ready-to-use code, and concrete debugging steps.", "Fokus pada jawaban teknis yang presisi, kode bersih siap pakai, dan langkah debugging konkret."),
+            Lang.t(this, "Use a friendly, relaxed conversational tone while staying honest and clear like a coding buddy.", "Gunakan gaya obrolan akrab, santai, tetap jujur dan jelas seperti teman ngoding.")
         };
         float d = getResources().getDisplayMetrics().density;
         String current = systemPromptInput != null ? systemPromptInput.getText().toString().trim() : "";
@@ -923,13 +1093,37 @@ public class AISettingsActivity extends AppCompatActivity {
         try {
             startActivity(new android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
         } catch (Exception e) {
-            Toast.makeText(this, "Buka di browser: " + url, Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Lang.t(this, "Open in browser: ", "Buka di browser: ") + url, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void flushPendingSaves() {
+        debounceHandler.removeCallbacksAndMessages(null);
+        if (pendingPromptSave != null) {
+            Runnable r = pendingPromptSave;
+            pendingPromptSave = null;
+            r.run();
+        }
+        if (pendingGithubSave != null) {
+            Runnable r = pendingGithubSave;
+            pendingGithubSave = null;
+            r.run();
+        }
+        if (pendingScreenSave != null) {
+            Runnable r = pendingScreenSave;
+            pendingScreenSave = null;
+            r.run();
+        }
+        if (pendingApiKeySave != null) {
+            Runnable r = pendingApiKeySave;
+            pendingApiKeySave = null;
+            r.run();
         }
     }
 
     @Override
     protected void onDestroy() {
-        debounceHandler.removeCallbacksAndMessages(null);
+        flushPendingSaves();
         saveExecutor.shutdown();
         super.onDestroy();
     }

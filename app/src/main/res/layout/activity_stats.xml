@@ -26,7 +26,7 @@
             android:src="@drawable/ic_nav_back"
             android:padding="9dp"
             android:scaleType="fitCenter"
-            android:contentDescription="Kembali"/>
+            android:contentDescription="@string/cd_back"/>
 
         <LinearLayout
             android:layout_width="0dp"
@@ -37,7 +37,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Diagnostik &amp; Info"
+                android:text="@string/stats_title"
                 android:textColor="@color/text"
                 android:textSize="20sp"
                 android:textStyle="bold"/>
@@ -46,7 +46,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Info perangkat, sensor, suhu &amp; status root"
+                android:text="@string/stats_subtitle"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"/>
         </LinearLayout>
@@ -69,7 +69,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Perangkat"
+                android:text="@string/stats_section_device"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"
                 android:textStyle="bold"
@@ -91,7 +91,7 @@
                         android:id="@+id/tvDeviceModelTitle"
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Memuat info perangkat..."
+                        android:text="@string/stats_loading_device"
                         android:textColor="@color/text"
                         android:textSize="16sp"
                         android:textStyle="bold"/>
@@ -126,7 +126,7 @@
                             android:layout_marginEnd="6dp"
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
-                            android:text="Cek Sensor"
+                            android:text="@string/stats_btn_check_sensors"
                             app:icon="@drawable/ic_tel_cpu"
                             app:iconSize="16dp"
                             app:iconGravity="textStart"
@@ -141,7 +141,7 @@
                             android:layout_marginStart="6dp"
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
-                            android:text="Modul"
+                            android:text="@string/stats_btn_module"
                             app:icon="@drawable/ic_sec_firewall"
                             app:iconSize="16dp"
                             app:iconGravity="textStart"
@@ -153,7 +153,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Kondisi saat ini"
+                android:text="@string/stats_section_current"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"
                 android:textStyle="bold"

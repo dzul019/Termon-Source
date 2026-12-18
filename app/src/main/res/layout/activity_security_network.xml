@@ -4,7 +4,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@color/bg">
+    android:background="@color/bg"
+    android:filterTouchesWhenObscured="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -26,7 +27,7 @@
             android:src="@drawable/ic_nav_back"
             android:padding="9dp"
             android:scaleType="fitCenter"
-            android:contentDescription="Kembali"/>
+            android:contentDescription="@string/cd_back"/>
 
         <LinearLayout
             android:layout_width="0dp"
@@ -37,7 +38,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Keamanan"
+                android:text="@string/security"
                 android:textColor="@color/text"
                 android:textSize="20sp"
                 android:textStyle="bold"/>
@@ -51,7 +52,7 @@
             android:background="@drawable/bg_termon_tel_tile"
             android:paddingHorizontal="10dp"
             android:paddingVertical="4dp"
-            android:text="STANDAR"
+            android:text="@string/sec_mode_standard"
             android:textColor="@color/text_secondary"
             android:textSize="11sp"
             android:textStyle="bold"
@@ -75,7 +76,7 @@
             android:layout_weight="1"
             android:gravity="center"
             android:background="@drawable/active_pill_bg"
-            android:text="Semua"
+            android:text="@string/sec_tab_all"
             android:textColor="@color/on_accent"
             android:textSize="12sp"
             android:textStyle="bold"/>
@@ -87,7 +88,7 @@
             android:minHeight="48dp"
             android:layout_weight="1"
             android:gravity="center"
-            android:text="Privasi"
+            android:text="@string/sec_tab_privacy"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"/>
 
@@ -98,7 +99,7 @@
             android:minHeight="48dp"
             android:layout_weight="1"
             android:gravity="center"
-            android:text="Jaringan"
+            android:text="@string/sec_tab_network"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"/>
 
@@ -109,7 +110,7 @@
             android:minHeight="48dp"
             android:layout_weight="1"
             android:gravity="center"
-            android:text="Root"
+            android:text="@string/sec_tab_root"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"/>
     </LinearLayout>
@@ -197,7 +198,7 @@
                                 android:id="@+id/tvSecNetSummary"
                                 android:layout_width="match_parent"
                                 android:layout_height="wrap_content"
-                                android:text="Memeriksa jaringan..."
+                                android:text="@string/sec_checking_network"
                                 android:textColor="@color/text"
                                 android:textSize="14sp"
                                 android:textStyle="bold"/>
@@ -208,7 +209,7 @@
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
                                 android:fontFeatureSettings="tnum"
-                                android:text="IP Lokal: -- · VPN: --"
+                                android:text="@string/sec_net_detail_default"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="12sp"/>
                         </LinearLayout>
@@ -221,7 +222,7 @@
                             android:background="@drawable/bg_status_pill"
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="4dp"
-                            android:text="SIAP"
+                            android:text="@string/sec_scan_badge_ready"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp"
                             android:textStyle="bold"/>
@@ -259,7 +260,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
                         android:layout_marginTop="12dp"
-                        android:text="Pindai"
+                        android:text="@string/sec_btn_scan"
                         android:textSize="13sp"/>
 
                     <LinearLayout
@@ -290,7 +291,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
                         android:layout_marginTop="10dp"
-                        android:text="Bersihkan (Root)"
+                        android:text="@string/sec_btn_clean_root"
                         android:textSize="12sp"
                         android:visibility="gone"/>
                 </LinearLayout>
@@ -305,7 +306,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="PRIVASI"
+                    android:text="@string/sec_section_privacy"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:textStyle="bold"
@@ -358,7 +359,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Izin Sensitif"
+                                    android:text="@string/sec_sensitive_perms"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -367,7 +368,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Kamera, mikrofon, lokasi &amp; SMS"
+                                    android:text="@string/sec_sensitive_perms_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -377,7 +378,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Buka"/>
+                                android:contentDescription="@string/cd_open"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -416,7 +417,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Aplikasi Sideload"
+                                    android:text="@string/sec_sideload_apps"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -425,7 +426,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Sumber luar Play Store &amp; sertifikat CA"
+                                    android:text="@string/sec_sideload_apps_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -435,7 +436,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Buka"/>
+                                android:contentDescription="@string/cd_open"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -474,7 +475,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Hapus Metadata Foto"
+                                    android:text="@string/sec_strip_exif"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -483,7 +484,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Bersihkan data GPS &amp; EXIF"
+                                    android:text="@string/sec_strip_exif_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -493,7 +494,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Buka"/>
+                                android:contentDescription="@string/cd_open"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -532,7 +533,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Cek Tautan &amp; Hash"
+                                    android:text="@string/sec_check_link_hash"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -541,7 +542,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Validasi URL dan SHA-256 berkas"
+                                    android:text="@string/sec_check_link_hash_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -551,7 +552,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Buka"/>
+                                android:contentDescription="@string/cd_open"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -590,7 +591,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Bersihkan Clipboard"
+                                    android:text="@string/sec_clear_clipboard"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -599,7 +600,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Hapus teks tersalin saat ini"
+                                    android:text="@string/sec_clear_clipboard_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -609,7 +610,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Bersihkan"/>
+                                android:contentDescription="@string/cd_clean"/>
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -624,7 +625,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="JARINGAN"
+                    android:text="@string/sec_section_network"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:textStyle="bold"
@@ -677,7 +678,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Uji Ping &amp; DNS"
+                                    android:text="@string/sec_ping_dns"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -688,7 +689,7 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
                                     android:fontFeatureSettings="tnum"
-                                    android:text="Latensi jaringan dan enkripsi DNS"
+                                    android:text="@string/sec_ping_dns_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -698,7 +699,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Uji"/>
+                                android:contentDescription="@string/cd_test"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -737,7 +738,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Port Lokal Aktif"
+                                    android:text="@string/sec_open_ports_title"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -746,7 +747,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Periksa port yang sedang terbuka"
+                                    android:text="@string/sec_open_ports_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -756,7 +757,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Cek"/>
+                                android:contentDescription="@string/cd_check"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -795,7 +796,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Private DNS"
+                                    android:text="@string/sec_private_dns"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -804,7 +805,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Atur DNS pemblokir iklan &amp; pelacak"
+                                    android:text="@string/sec_private_dns_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -814,7 +815,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Buka"/>
+                                android:contentDescription="@string/cd_open"/>
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>
@@ -829,7 +830,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="KONTROL ROOT"
+                    android:text="@string/sec_section_root"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:textStyle="bold"
@@ -863,7 +864,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Hosts AdBlock (Root)"
+                                    android:text="@string/sec_hosts_adblock"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -874,7 +875,7 @@
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
                                     android:fontFeatureSettings="tnum"
-                                    android:text="Blokir domain iklan di file hosts sistem"
+                                    android:text="@string/sec_hosts_adblock_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -927,7 +928,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Whitelist Domain"
+                                    android:text="@string/sec_whitelist_domain"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -936,7 +937,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Kecualikan domain dari blokir hosts"
+                                    android:text="@string/sec_whitelist_domain_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -946,7 +947,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Tambah"/>
+                                android:contentDescription="@string/cd_add"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -985,7 +986,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Firewall Per-Aplikasi"
+                                    android:text="@string/sec_per_app_firewall"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -994,7 +995,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Blokir akses internet per aplikasi"
+                                    android:text="@string/sec_per_app_firewall_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -1004,7 +1005,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Buka"/>
+                                android:contentDescription="@string/cd_open"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -1043,7 +1044,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Koneksi Aktif"
+                                    android:text="@string/sec_active_connections"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -1052,7 +1053,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Daftar koneksi jaringan berjalan"
+                                    android:text="@string/sec_active_connections_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -1062,7 +1063,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Buka"/>
+                                android:contentDescription="@string/cd_open"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -1101,7 +1102,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Status Magisk"
+                                    android:text="@string/sec_magisk_status"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -1110,7 +1111,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Proteksi sistem &amp; modul terpasang"
+                                    android:text="@string/sec_magisk_status_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -1120,7 +1121,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Buka"/>
+                                android:contentDescription="@string/cd_open"/>
                         </LinearLayout>
 
                         <View android:layout_width="match_parent" android:layout_height="0.5dp" android:layout_marginStart="15dp" android:background="@color/stroke"/>
@@ -1160,7 +1161,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Audit Kernel"
+                                    android:text="@string/sec_kernel_audit"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -1169,7 +1170,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Partisi sistem, modul &amp; skrip boot"
+                                    android:text="@string/sec_kernel_audit_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -1222,7 +1223,7 @@
                                 <TextView
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
-                                    android:text="Bekukan Aplikasi"
+                                    android:text="@string/sec_freeze_apps"
                                     android:textColor="@color/text"
                                     android:textSize="14sp"
                                     android:textStyle="bold"/>
@@ -1231,7 +1232,7 @@
                                     android:layout_width="wrap_content"
                                     android:layout_height="wrap_content"
                                     android:layout_marginTop="2dp"
-                                    android:text="Nonaktifkan sementara tanpa hapus data"
+                                    android:text="@string/sec_freeze_apps_desc"
                                     android:textColor="@color/text_secondary"
                                     android:textSize="12sp"/>
                             </LinearLayout>
@@ -1241,7 +1242,7 @@
                                 android:layout_height="18dp"
                                 android:src="@drawable/ic_chevron_right"
                                 app:tint="@color/text_tertiary"
-                                android:contentDescription="Buka"/>
+                                android:contentDescription="@string/cd_open"/>
                         </LinearLayout>
                     </LinearLayout>
                 </com.google.android.material.card.MaterialCardView>

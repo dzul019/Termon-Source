@@ -14,6 +14,7 @@ import com.ilmi.termon.R;
 import com.ilmi.termon.ui.adapter.LogAdapter;
 import com.ilmi.termon.utils.BackupManager;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.io.File;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -77,7 +78,7 @@ public class LogsActivity extends AppCompatActivity {
                         BackupManager.shareFile(LogsActivity.this, file);
                     } else {
                         HapticFeedback.error(v);
-                        Toast.makeText(LogsActivity.this, "Gagal mengekspor log", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(LogsActivity.this, Lang.t(LogsActivity.this, "Failed to export logs", "Gagal mengekspor log"), Toast.LENGTH_SHORT).show();
                     }
                 });
             }).start();

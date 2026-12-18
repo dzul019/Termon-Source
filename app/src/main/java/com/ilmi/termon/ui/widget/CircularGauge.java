@@ -17,6 +17,7 @@ import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
 import com.ilmi.termon.R;
 import com.ilmi.termon.ui.AnimationHelper;
+import com.ilmi.termon.utils.Lang;
 
 public class CircularGauge extends View {
     private static final int COL_WARM = 0xFFF59E0B;
@@ -146,9 +147,9 @@ public class CircularGauge extends View {
 
     private String resolveStateTag(float t) {
         if (t <= 0.5f) return "--";
-        if (t >= 65f) return "PANAS";
-        if (t >= 48f) return "HANGAT";
-        return "AMAN";
+        if (t >= 65f) return Lang.t(getContext(), "HOT", "PANAS");
+        if (t >= 48f) return Lang.t(getContext(), "WARM", "HANGAT");
+        return Lang.t(getContext(), "SAFE", "AMAN");
     }
 
     @Override

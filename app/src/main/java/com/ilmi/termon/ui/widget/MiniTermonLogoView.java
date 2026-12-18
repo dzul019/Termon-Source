@@ -22,6 +22,7 @@ import android.view.animation.LinearInterpolator;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import com.ilmi.termon.ui.AnimationHelper;
+import java.lang.ref.WeakReference;
 
 public class MiniTermonLogoView extends View {
     private Bitmap unifiedLogo;
@@ -60,9 +61,33 @@ public class MiniTermonLogoView extends View {
         int uiMode = context.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK;
         lightSurface = (uiMode != Configuration.UI_MODE_NIGHT_YES);
         depthPaint.setColorFilter(new PorterDuffColorFilter(lightSurface ? 0xFF334155 : 0xFF141B24, PorterDuff.Mode.SRC_ATOP));
-        unifiedLogo = AnimatedTermonLogoView.getUnifiedLogo(context);
-        darkPieces = AnimatedTermonLogoView.getDarkPieces(context);
-        rimPieces = AnimatedTermonLogoView.getRimPieces(context);
+        loadLogoBitmapsAsync(context);
+    }
+
+    private void loadLogoBitmapsAsync(Context context) {
+        if (context == null) return;
+        if (AnimatedTermonLogoView.isCacheReady()) {
+            applyCachedBitmaps();
+            return;
+        }
+        final WeakReference<MiniTermonLogoView> ref = new WeakReference<>(this);
+        AnimatedTermonLogoView.loadCacheAsync(context, () -> {
+            MiniTermonLogoView v = ref.get();
+            if (v == null) return;
+            v.applyCachedBitmaps();
+        });
+    }
+
+    private void applyCachedBitmaps() {
+        Bitmap logo = AnimatedTermonLogoView.getCachedUnifiedLogo();
+        if (logo == null || logo.isRecycled()) return;
+        unifiedLogo = logo;
+        darkPieces = AnimatedTermonLogoView.getCachedDarkPieces();
+        rimPieces = AnimatedTermonLogoView.getCachedRimPieces();
+        if (getWidth() > 0 && getHeight() > 0) {
+            rebuildSheenShader(getWidth(), getHeight());
+        }
+        invalidate();
     }
 
     private void rebuildSheenShader(int w, int h) {
@@ -126,12 +151,7 @@ public class MiniTermonLogoView extends View {
     protected void onAttachedToWindow() {
         super.onAttachedToWindow();
         if (unifiedLogo == null || unifiedLogo.isRecycled() || darkPieces.length == 0) {
-            unifiedLogo = AnimatedTermonLogoView.getUnifiedLogo(getContext());
-            darkPieces = AnimatedTermonLogoView.getDarkPieces(getContext());
-            rimPieces = AnimatedTermonLogoView.getRimPieces(getContext());
-            if (getWidth() > 0 && getHeight() > 0) {
-                rebuildSheenShader(getWidth(), getHeight());
-            }
+            loadLogoBitmapsAsync(getContext());
         }
         if (isShown()) startLoop();
     }

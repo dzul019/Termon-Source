@@ -38,7 +38,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:includeFontPadding="false"
-                    android:text="Selesai"
+                    android:text="@string/action_done"
                     android:textColor="@color/text_secondary"
                     android:textSize="13.5sp"
                     android:fontFamily="sans-serif-medium"
@@ -54,7 +54,7 @@
                     android:scaleType="fitCenter"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Detail langkah"/>
+                    android:contentDescription="@string/cd_step_details"/>
             </LinearLayout>
 
             <LinearLayout
@@ -155,7 +155,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Siap disimpan atau dibagikan"
+                            android:text="@string/chat_file_ready"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp"/>
                     </LinearLayout>
@@ -174,7 +174,7 @@
                         android:layout_weight="1"
                         android:gravity="center"
                         android:layout_marginEnd="8dp"
-                        android:text="Simpan"
+                        android:text="@string/save"
                         android:textColor="@color/bg"
                         android:textSize="12.5sp"
                         android:fontFamily="sans-serif-medium"
@@ -186,7 +186,7 @@
                         android:layout_height="48dp"
                         android:layout_weight="1"
                         android:gravity="center"
-                        android:text="Bagikan"
+                        android:text="@string/action_share"
                         android:textColor="@color/text"
                         android:textSize="12.5sp"
                         android:fontFamily="sans-serif-medium"
@@ -222,50 +222,47 @@
 
             <ImageButton
                 android:id="@+id/btnCopyAi"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_ai_copy"
                 app:tint="@color/text_secondary"
-                android:padding="10dp"
+                android:padding="14dp"
                 android:scaleType="fitCenter"
-                android:contentDescription="Salin"/>
+                android:contentDescription="@string/action_copy"/>
 
             <ImageButton
                 android:id="@+id/btnShareAi"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="2dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_ai_share"
                 app:tint="@color/text_secondary"
-                android:padding="10dp"
+                android:padding="14dp"
                 android:scaleType="fitCenter"
-                android:contentDescription="Bagikan"/>
+                android:contentDescription="@string/action_share"/>
 
             <ImageButton
                 android:id="@+id/btnRegenAi"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="2dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_ai_regen"
                 app:tint="@color/text_secondary"
-                android:padding="10dp"
+                android:padding="14dp"
                 android:scaleType="fitCenter"
-                android:contentDescription="Ulangi"/>
+                android:contentDescription="@string/cd_regenerate"/>
 
             <ImageButton
                 android:id="@+id/btnDeleteAi"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
-                android:layout_marginStart="2dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_close_small"
                 app:tint="@color/text_tertiary"
-                android:padding="10dp"
+                android:padding="14dp"
                 android:scaleType="fitCenter"
-                android:contentDescription="Hapus pesan"/>
+                android:contentDescription="@string/cd_delete_message"/>
 
             <TextView
                 android:id="@+id/aiMetricsBadge"
@@ -284,14 +281,14 @@
 
             <ImageButton
                 android:id="@+id/btnSpeakAi"
-                android:layout_width="40dp"
-                android:layout_height="40dp"
+                android:layout_width="48dp"
+                android:layout_height="48dp"
                 android:background="?attr/selectableItemBackgroundBorderless"
                 android:src="@drawable/ic_ai_speak"
                 app:tint="@color/text_secondary"
-                android:padding="10dp"
+                android:padding="14dp"
                 android:scaleType="fitCenter"
-                android:contentDescription="Dengar suara AI"/>
+                android:contentDescription="@string/cd_speak_ai"/>
         </LinearLayout>
     </LinearLayout>
 
@@ -343,7 +340,7 @@
                 android:layout_height="36dp"
                 android:gravity="center"
                 android:paddingHorizontal="10dp"
-                android:text="Salin"
+                android:text="@string/action_copy"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:background="?attr/selectableItemBackgroundBorderless"
@@ -357,7 +354,7 @@
                 android:layout_height="36dp"
                 android:gravity="center"
                 android:paddingHorizontal="10dp"
-                android:text="Edit"
+                android:text="@string/action_edit"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:background="?attr/selectableItemBackgroundBorderless"
@@ -371,7 +368,7 @@
                 android:layout_height="36dp"
                 android:gravity="center"
                 android:paddingHorizontal="10dp"
-                android:text="Hapus"
+                android:text="@string/action_delete"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:background="?attr/selectableItemBackgroundBorderless"
@@ -405,7 +402,7 @@
                 android:layout_height="wrap_content"
                 android:includeFontPadding="false"
                 android:fontFamily="sans-serif-medium"
-                android:text="Memproses"
+                android:text="@string/chat_processing"
                 android:textColor="@color/text_secondary"
                 android:textSize="13.5sp"
                 android:maxLines="1"
@@ -420,7 +417,7 @@
                 android:scaleType="fitCenter"
                 android:src="@drawable/ic_chevron_right"
                 app:tint="@color/text_tertiary"
-                android:contentDescription="Detail proses"/>
+                android:contentDescription="@string/cd_process_details"/>
         </LinearLayout>
 
         <LinearLayout
@@ -450,7 +447,7 @@
                 android:id="@+id/typingSubLabel"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Sedang dalam proses"
+                android:text="@string/chat_in_progress"
                 android:textColor="@color/text"
                 android:textSize="13.5sp"
                 android:fontFamily="sans-serif-medium"/>

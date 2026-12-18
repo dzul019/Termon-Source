@@ -20,6 +20,7 @@ import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.core.AppProfileManager;
 import com.ilmi.termon.ui.adapter.ProfileAdapter;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -111,13 +112,19 @@ public class ProfilesActivity extends AppCompatActivity {
         boolean smartOn = ProfileState.isSmartModeEnabled(this);
         boolean usageOk = hasUsageAccess();
         if (!smartOn && !usageOk) {
-            tvNotice.setText("Mode Pintar dan Izin Akses Penggunaan nonaktif. Aktifkan keduanya agar profil Gaming otomatis berjalan.");
+            tvNotice.setText(Lang.t(this,
+                "Smart Mode and Usage Access permission are off. Enable both for automatic Gaming profiles to work.",
+                "Smart Mode dan izin Akses Penggunaan nonaktif. Aktifkan keduanya agar profil Gaming otomatis berjalan."));
             tvNotice.setVisibility(View.VISIBLE);
         } else if (!smartOn) {
-            tvNotice.setText("Mode Pintar sedang nonaktif. Profil otomatis hanya aktif saat Mode Pintar dinyalakan di Pengaturan.");
+            tvNotice.setText(Lang.t(this,
+                "Smart Mode is off. Automatic profiles only run when Smart Mode is enabled in Settings.",
+                "Smart Mode sedang nonaktif. Profil otomatis hanya aktif saat Smart Mode dinyalakan di Pengaturan."));
             tvNotice.setVisibility(View.VISIBLE);
         } else if (!usageOk) {
-            tvNotice.setText("Izin Akses Penggunaan belum aktif. Profil otomatis membutuhkan izin ini untuk mendeteksi aplikasi aktif.");
+            tvNotice.setText(Lang.t(this,
+                "Usage Access permission is not granted. Automatic profiles need this permission to detect the active app.",
+                "Izin Akses Penggunaan belum aktif. Profil otomatis membutuhkan izin ini untuk mendeteksi aplikasi aktif."));
             tvNotice.setVisibility(View.VISIBLE);
         } else {
             tvNotice.setVisibility(View.GONE);
@@ -160,7 +167,9 @@ public class ProfilesActivity extends AppCompatActivity {
                 allItems.addAll(found);
                 applyFilter(etSearch != null ? etSearch.getText().toString() : "");
                 if (tvSubtitle != null) {
-                    tvSubtitle.setText(found.size() + " aplikasi terpasang · Aktifkan untuk profil Gaming otomatis");
+                    tvSubtitle.setText(found.size() + Lang.t(this,
+                        " installed apps · Enable for automatic Gaming profile",
+                        " aplikasi terpasang · Aktifkan untuk profil Gaming otomatis"));
                 }
                 AnimationHelper.crossFade(skeletonProfiles, profileList);
             });

@@ -1,5 +1,6 @@
 package com.ilmi.termon.ui;
 
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.net.Uri;
@@ -17,6 +18,7 @@ import com.ilmi.termon.agent.AgentBrain;
 import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.utils.BackupManager;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.io.File;
 
 public class SettingsActivity extends AppCompatActivity {
@@ -24,7 +26,14 @@ public class SettingsActivity extends AppCompatActivity {
     private static final String PREFS_BEHAVIOR = "behavior_prefs";
     private static final String KEY_BG_OPTIMIZER = "bg_optimizer";
     private static final int[] LIMIT_VALS = {42, 45, 48, 52};
-    private static final String[] LIMIT_LABELS = {"42°C (Ketat)", "45°C (Standar)", "48°C (Gaming)", "52°C (Tinggi)"};
+    private String[] getLimitLabels() {
+        return new String[]{
+            Lang.t(this, "42°C (Strict)", "42°C (Ketat)"),
+            Lang.t(this, "45°C (Standard)", "45°C (Standar)"),
+            "48°C (Gaming)",
+            Lang.t(this, "52°C (High)", "52°C (Tinggi)")
+        };
+    }
 
     private ActivityResultLauncher<String> importLauncher;
     private ActivityResultLauncher<String> bootPhotoLauncher;
@@ -34,6 +43,15 @@ public class SettingsActivity extends AppCompatActivity {
     private TextView tvLimitVal;
     private Runnable refreshBootAnimStatusRef;
     private SwitchCompat switchSmartBehavior;
+    private final SharedPreferences.OnSharedPreferenceChangeListener profilePrefsListener = (sp, key) -> {
+        if ("smart_mode".equals(key) || "theme_mode".equals(key) || "thermal_alert_c".equals(key)) {
+            runOnUiThread(() -> {
+                if (!isFinishing() && !isDestroyed()) {
+                    loadPrefs();
+                }
+            });
+        }
+    };
     private SwitchCompat switchBgOptimizer;
     private boolean bindingPrefs = false;
 
@@ -65,11 +83,11 @@ public class SettingsActivity extends AppCompatActivity {
         if (themeCard != null) {
             themeCard.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
-                String[] opts = {"Ikuti Sistem", "Terang", "Gelap"};
+                String[] opts = {Lang.t(this, "Follow System", "Ikuti Sistem"), Lang.t(this, "Light", "Terang"), Lang.t(this, "Dark", "Gelap")};
                 BottomSheetHelper.showOptions(
                     this,
-                    "Tema Aplikasi",
-                    "Pilih tampilan warna antarmuka Termon.",
+                    Lang.t(this, "App Theme", "Tema Aplikasi"),
+                    Lang.t(this, "Choose Termon's interface color appearance.", "Pilih tampilan warna antarmuka Termon."),
                     opts,
                     ProfileState.getThemeMode(this),
                     idx -> {
@@ -93,7 +111,7 @@ public class SettingsActivity extends AppCompatActivity {
                         com.ilmi.termon.core.ShizukuBridge.whitelistBatteryAndBackground(SettingsActivity.this);
                         runOnUiThread(() -> {
                             if (!isFinishing() && !isDestroyed()) {
-                                Toast.makeText(SettingsActivity.this, "Whitelist baterai latar belakang diterapkan", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(SettingsActivity.this, Lang.t(SettingsActivity.this, "Background battery whitelist applied", "Whitelist baterai latar belakang diterapkan"), Toast.LENGTH_SHORT).show();
                             }
                         });
                     }
@@ -133,17 +151,17 @@ public class SettingsActivity extends AppCompatActivity {
             int fps = com.ilmi.termon.utils.BootAnimationManager.resolveTargetFps(SettingsActivity.this);
             String st;
             if (!rooted) {
-                st = "Khusus Root · Foto / ZIP kustom (Magisk / KernelSU)";
+                st = Lang.t(SettingsActivity.this, "Root only · Custom photo / ZIP (Magisk / KernelSU)", "Khusus Root · Foto / ZIP kustom (Magisk / KernelSU)");
             } else if (com.ilmi.termon.utils.BootAnimationManager.isSamsungQmgDevice()) {
-                st = "Tidak didukung di Samsung (.qmg)";
+                st = Lang.t(SettingsActivity.this, "Not supported on Samsung (.qmg)", "Tidak didukung di Samsung (.qmg)");
             } else if (com.ilmi.termon.utils.BootAnimationManager.isInstalled()) {
                 String srcLabel = com.ilmi.termon.utils.BootAnimationManager.getInstalledSource(SettingsActivity.this);
                 int instFps = com.ilmi.termon.utils.BootAnimationManager.getInstalledFps(SettingsActivity.this);
-                st = "ZIP kustom".equals(srcLabel)
-                    ? ("Aktif · " + srcLabel + " (Systemless)")
-                    : ("Aktif · " + srcLabel + " (" + instFps + "fps)");
+                st = ("ZIP kustom".equals(srcLabel) || "Custom ZIP".equals(srcLabel))
+                    ? (Lang.t(SettingsActivity.this, "Active · ", "Aktif · ") + srcLabel + " (Systemless)")
+                    : (Lang.t(SettingsActivity.this, "Active · ", "Aktif · ") + srcLabel + " (" + instFps + "fps)");
             } else {
-                st = "Nonaktif · Bawaan, foto, atau ZIP (" + fps + "fps)";
+                st = Lang.t(SettingsActivity.this, "Off · Default, photo, or ZIP (", "Nonaktif · Bawaan, foto, atau ZIP (") + fps + "fps)";
             }
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
@@ -154,7 +172,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         bootPhotoLauncher = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
             if (uri == null) return;
-            if (tvBootAnimRef != null) tvBootAnimRef.setText("Merender animasi dari foto...");
+            if (tvBootAnimRef != null) tvBootAnimRef.setText(Lang.t(this, "Rendering animation from photo...", "Merender animasi dari foto..."));
             new Thread(() -> {
                 String res = com.ilmi.termon.utils.BootAnimationManager.installFromPhoto(SettingsActivity.this, uri);
                 runOnUiThread(() -> {
@@ -167,7 +185,7 @@ public class SettingsActivity extends AppCompatActivity {
 
         bootZipLauncher = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
             if (uri == null) return;
-            if (tvBootAnimRef != null) tvBootAnimRef.setText("Memvalidasi & memasang ZIP...");
+            if (tvBootAnimRef != null) tvBootAnimRef.setText(Lang.t(this, "Validating & installing ZIP...", "Memvalidasi & memasang ZIP..."));
             new Thread(() -> {
                 String res = com.ilmi.termon.utils.BootAnimationManager.installFromZip(SettingsActivity.this, uri);
                 runOnUiThread(() -> {
@@ -190,34 +208,34 @@ public class SettingsActivity extends AppCompatActivity {
                     runOnUiThread(() -> {
                         if (isFinishing() || isDestroyed()) return;
                         if (!rooted) {
-                            Toast.makeText(SettingsActivity.this, "Animasi Boot butuh akses Root (Magisk / KernelSU / APatch)", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(SettingsActivity.this, Lang.t(SettingsActivity.this, "Boot Animation requires Root access (Magisk / KernelSU / APatch)", "Boot Animation butuh akses Root (Magisk / KernelSU / APatch)"), Toast.LENGTH_SHORT).show();
                             return;
                         }
                         if (isQmg) {
-                            Toast.makeText(SettingsActivity.this, "Perangkat Samsung memakai format .qmg (tidak didukung)", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(SettingsActivity.this, Lang.t(SettingsActivity.this, "Samsung devices use .qmg format (not supported)", "Perangkat Samsung memakai format .qmg (tidak didukung)"), Toast.LENGTH_SHORT).show();
                             return;
                         }
                         String[] opts = installed
                             ? new String[]{
-                                "Bawaan Termon (by ilmi · " + fps + "fps)",
-                                "Pilih Foto / Gambar Sendiri",
-                                "Pilih File bootanimation.zip Sendiri",
-                                "Kembalikan Animasi Bawaan HP"
+                                Lang.t(SettingsActivity.this, "Termon Default (by ilmi · ", "Bawaan Termon (by ilmi · ") + fps + "fps)",
+                                Lang.t(SettingsActivity.this, "Choose Custom Photo / Image", "Pilih Foto / Gambar Sendiri"),
+                                Lang.t(SettingsActivity.this, "Choose Custom bootanimation.zip", "Pilih File bootanimation.zip Sendiri"),
+                                Lang.t(SettingsActivity.this, "Restore Stock Boot Animation", "Kembalikan Boot Animation Bawaan HP")
                             }
                             : new String[]{
-                                "Bawaan Termon (by ilmi · " + fps + "fps)",
-                                "Pilih Foto / Gambar Sendiri",
-                                "Pilih File bootanimation.zip Sendiri"
+                                Lang.t(SettingsActivity.this, "Termon Default (by ilmi · ", "Bawaan Termon (by ilmi · ") + fps + "fps)",
+                                Lang.t(SettingsActivity.this, "Choose Custom Photo / Image", "Pilih Foto / Gambar Sendiri"),
+                                Lang.t(SettingsActivity.this, "Choose Custom bootanimation.zip", "Pilih File bootanimation.zip Sendiri")
                             };
                         BottomSheetHelper.showOptions(
                             SettingsActivity.this,
-                            "Animasi Boot Systemless",
-                            "Pasang animasi bawaan Termon, ubah foto sendiri jadi animasi boot, atau pilih file bootanimation.zip.",
+                            Lang.t(SettingsActivity.this, "Systemless Boot Animation", "Boot Animation Systemless"),
+                            Lang.t(SettingsActivity.this, "Install Termon's default animation, turn your own photo into a Boot Animation, or pick a bootanimation.zip file.", "Pasang animasi bawaan Termon, ubah foto sendiri jadi Boot Animation, atau pilih file bootanimation.zip."),
                             opts,
                             -1,
                             idx -> {
                                 if (idx == 0) {
-                                    if (tvBootAnim != null) tvBootAnim.setText("Merender frame " + fps + "fps...");
+                                    if (tvBootAnim != null) tvBootAnim.setText(Lang.t(SettingsActivity.this, "Rendering ", "Merender frame ") + fps + "fps...");
                                     new Thread(() -> {
                                         String res = com.ilmi.termon.utils.BootAnimationManager.install(SettingsActivity.this);
                                         runOnUiThread(() -> {
@@ -227,11 +245,19 @@ public class SettingsActivity extends AppCompatActivity {
                                         });
                                     }).start();
                                 } else if (idx == 1) {
-                                    bootPhotoLauncher.launch("image/*");
+                                    try {
+                                        bootPhotoLauncher.launch("image/*");
+                                    } catch (ActivityNotFoundException e) {
+                                        Toast.makeText(this, Lang.t(this, "File picker unavailable", "Pemilih berkas tidak tersedia"), Toast.LENGTH_SHORT).show();
+                                    }
                                 } else if (idx == 2) {
-                                    bootZipLauncher.launch("application/zip");
+                                    try {
+                                        bootZipLauncher.launch("application/zip");
+                                    } catch (ActivityNotFoundException e) {
+                                        Toast.makeText(this, Lang.t(this, "File picker unavailable", "Pemilih berkas tidak tersedia"), Toast.LENGTH_SHORT).show();
+                                    }
                                 } else if (idx == 3 && installed) {
-                                    if (tvBootAnim != null) tvBootAnim.setText("Menghapus modul...");
+                                    if (tvBootAnim != null) tvBootAnim.setText(Lang.t(SettingsActivity.this, "Removing module...", "Menghapus Module..."));
                                     new Thread(() -> {
                                         String res = com.ilmi.termon.utils.BootAnimationManager.uninstall(SettingsActivity.this);
                                         runOnUiThread(() -> {
@@ -257,15 +283,16 @@ public class SettingsActivity extends AppCompatActivity {
                 for (int i = 0; i < LIMIT_VALS.length; i++) {
                     if (LIMIT_VALS[i] == cur) { sel = i; break; }
                 }
+                String[] limitLabels = getLimitLabels();
                 BottomSheetHelper.showOptions(
                     this,
-                    "Batas Peringatan Suhu",
-                    "Notifikasi peringatan muncul saat suhu CPU melewati batas ini selama layanan pemantau aktif.",
-                    LIMIT_LABELS,
+                    Lang.t(this, "Thermal Alert Limit", "Batas Peringatan Suhu"),
+                    Lang.t(this, "A warning notification appears when CPU temperature exceeds this limit while monitoring is active.", "Notifikasi peringatan muncul saat suhu CPU melewati batas ini selama layanan pemantau aktif."),
+                    limitLabels,
                     sel,
                     idx -> {
                         ProfileState.setThermalAlertLimit(this, LIMIT_VALS[idx]);
-                        if (tvLimitVal != null) tvLimitVal.setText(LIMIT_LABELS[idx]);
+                        if (tvLimitVal != null) tvLimitVal.setText(limitLabels[idx]);
                     }
                 );
             });
@@ -317,7 +344,7 @@ public class SettingsActivity extends AppCompatActivity {
                 bindingPrefs = true;
                 switchBgOptimizer.setChecked(false);
                 bindingPrefs = false;
-                Toast.makeText(this, "Aktifkan Shizuku atau Root untuk Optimasi Latar Belakang", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root for Background Optimization", "Aktifkan Shizuku atau Root untuk Optimasi Latar Belakang"), Toast.LENGTH_SHORT).show();
                 return;
             }
             com.ilmi.termon.core.DailyPerfEngine.setAntiFcEnabled(this, checked);
@@ -329,7 +356,7 @@ public class SettingsActivity extends AppCompatActivity {
         cardBg.setOnClickListener(v -> {
             HapticFeedback.tap(v);
             if (!com.ilmi.termon.core.RootHandler.isRooted() && !com.ilmi.termon.core.ShizukuBridge.isReady()) {
-                Toast.makeText(this, "Aktifkan Shizuku atau Root untuk Optimasi Latar Belakang", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root for Background Optimization", "Aktifkan Shizuku atau Root untuk Optimasi Latar Belakang"), Toast.LENGTH_SHORT).show();
                 return;
             }
             switchBgOptimizer.setChecked(!switchBgOptimizer.isChecked());
@@ -361,14 +388,22 @@ public class SettingsActivity extends AppCompatActivity {
         cardExport.setOnClickListener(v -> {
             HapticFeedback.tap(v);
             new Thread(() -> {
-                File file = BackupManager.exportLogs(SettingsActivity.this);
+                File file = null;
+                try {
+                    file = BackupManager.exportLogs(SettingsActivity.this);
+                } catch (Throwable ignored) {}
+                final File exported = file;
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;
-                    if (file != null) {
+                    if (exported != null) {
                         HapticFeedback.success(v);
-                        BackupManager.shareFile(SettingsActivity.this, file);
+                        try {
+                            BackupManager.shareFile(SettingsActivity.this, exported);
+                        } catch (Throwable e) {
+                            Toast.makeText(SettingsActivity.this, Lang.t(SettingsActivity.this, "Failed to share backup file", "Gagal membagikan file Backup"), Toast.LENGTH_SHORT).show();
+                        }
                     } else {
-                        Toast.makeText(SettingsActivity.this, "Gagal mengekspor log", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(SettingsActivity.this, Lang.t(SettingsActivity.this, "Failed to export logs", "Gagal mengekspor Log"), Toast.LENGTH_SHORT).show();
                     }
                 });
             }).start();
@@ -378,29 +413,41 @@ public class SettingsActivity extends AppCompatActivity {
         AnimationHelper.attachPressScale(cardBackup);
         cardBackup.setOnClickListener(v -> {
             HapticFeedback.tap(v);
-            String[] opts = {"Ekspor Pengaturan", "Impor Pengaturan"};
+            String[] opts = {Lang.t(this, "Export Settings", "Ekspor Pengaturan"), Lang.t(this, "Import Settings", "Impor Pengaturan")};
             BottomSheetHelper.showOptions(
                 this,
-                "Cadangan Pengaturan",
-                "Simpan atau pulihkan konfigurasi Termon.",
+                Lang.t(this, "Settings Backup", "Backup Pengaturan"),
+                Lang.t(this, "Save or restore your Termon configuration.", "Simpan atau pulihkan konfigurasi Termon."),
                 opts,
                 -1,
                 which -> {
                     if (which == 0) {
                         new Thread(() -> {
-                            File file = BackupManager.exportSettings(SettingsActivity.this);
+                            File file = null;
+                            try {
+                                file = BackupManager.exportSettings(SettingsActivity.this);
+                            } catch (Throwable ignored) {}
+                            final File exported = file;
                             runOnUiThread(() -> {
                                 if (isFinishing() || isDestroyed()) return;
-                                if (file != null) {
+                                if (exported != null) {
                                     HapticFeedback.success(cardBackup);
-                                    BackupManager.shareFile(SettingsActivity.this, file);
+                                    try {
+                                        BackupManager.shareFile(SettingsActivity.this, exported);
+                                    } catch (Throwable e) {
+                                        Toast.makeText(SettingsActivity.this, Lang.t(SettingsActivity.this, "Failed to share backup file", "Gagal membagikan file Backup"), Toast.LENGTH_SHORT).show();
+                                    }
                                 } else {
-                                    Toast.makeText(SettingsActivity.this, "Gagal mengekspor pengaturan", Toast.LENGTH_SHORT).show();
+                                    Toast.makeText(SettingsActivity.this, Lang.t(SettingsActivity.this, "Failed to export settings", "Gagal mengekspor pengaturan"), Toast.LENGTH_SHORT).show();
                                 }
                             });
                         }).start();
                     } else {
-                        importLauncher.launch("*/*");
+                        try {
+                            importLauncher.launch("*/*");
+                        } catch (ActivityNotFoundException e) {
+                            Toast.makeText(this, Lang.t(this, "File picker unavailable", "Pemilih berkas tidak tersedia"), Toast.LENGTH_SHORT).show();
+                        }
                     }
                 }
             );
@@ -408,8 +455,9 @@ public class SettingsActivity extends AppCompatActivity {
     }
 
     private String limitLabelFor(int val) {
+        String[] labels = getLimitLabels();
         for (int i = 0; i < LIMIT_VALS.length; i++) {
-            if (LIMIT_VALS[i] == val) return LIMIT_LABELS[i];
+            if (LIMIT_VALS[i] == val) return labels[i];
         }
         return val + "°C";
     }
@@ -427,6 +475,18 @@ public class SettingsActivity extends AppCompatActivity {
         AgentBrain.setEnabled(smartEnabled);
         if (tvThemeVal != null) tvThemeVal.setText(ProfileState.getThemeLabel(ProfileState.getThemeMode(this)));
         if (tvLimitVal != null) tvLimitVal.setText(limitLabelFor(ProfileState.getThermalAlertLimit(this)));
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        ProfileState.registerListener(this, profilePrefsListener);
+    }
+
+    @Override
+    protected void onStop() {
+        ProfileState.unregisterListener(this, profilePrefsListener);
+        super.onStop();
     }
 
     @Override

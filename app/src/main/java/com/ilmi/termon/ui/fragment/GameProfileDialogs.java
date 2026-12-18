@@ -38,6 +38,7 @@ import com.ilmi.termon.service.TermonAccessibilityService;
 import com.ilmi.termon.ui.AnimationHelper;
 import com.ilmi.termon.ui.BottomSheetHelper;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -80,19 +81,19 @@ public class GameProfileDialogs {
             || (nm != null && nm.isNotificationPolicyAccessGranted());
         boolean writeSettings = Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(ctx);
         boolean a11y = TermonAccessibilityService.isReady();
-        String msg = "• Akses Sistem: " + (rooted ? "Root Aktif (Penuh)" : (shz ? "Shizuku Aktif (Parsial)" : "Non-Root (Dasar)"))
-            + "\n• Overlay Sidebar: " + (ovl ? "Diizinkan" : "Belum Diizinkan")
-            + "\n• Usage Access (Deteksi Game): " + (usage ? "Diizinkan" : "Belum Diizinkan")
-            + "\n• Jangan Ganggu (DND): " + (dnd ? "Diizinkan" : "Belum Diizinkan")
-            + "\n• Ubah Pengaturan Sistem: " + (writeSettings ? "Diizinkan" : "Belum Diizinkan")
-            + "\n• Aksesibilitas (Anti-Kill): " + (a11y ? "Aktif" : "Mati")
-            + "\n• Maks Refresh Rate Layar: " + panelMaxHz + " Hz";
+        String msg = Lang.t(ctx, "• System Access: ", "• Akses Sistem: ") + (rooted ? Lang.t(ctx, "Root Active (Full)", "Root Aktif (Penuh)") : (shz ? Lang.t(ctx, "Shizuku Active (Partial)", "Shizuku Aktif (Parsial)") : Lang.t(ctx, "Non-Root (Basic)", "Non-Root (Dasar)")))
+            + Lang.t(ctx, "\n• Sidebar Overlay: ", "\n• Overlay Sidebar: ") + (ovl ? Lang.t(ctx, "Allowed", "Diizinkan") : Lang.t(ctx, "Not Allowed", "Belum Diizinkan"))
+            + Lang.t(ctx, "\n• Usage Access (Game Detection): ", "\n• Usage Access (Deteksi Game): ") + (usage ? Lang.t(ctx, "Allowed", "Diizinkan") : Lang.t(ctx, "Not Allowed", "Belum Diizinkan"))
+            + Lang.t(ctx, "\n• Do Not Disturb (DND): ", "\n• Jangan Ganggu (DND): ") + (dnd ? Lang.t(ctx, "Allowed", "Diizinkan") : Lang.t(ctx, "Not Allowed", "Belum Diizinkan"))
+            + Lang.t(ctx, "\n• Modify System Settings: ", "\n• Ubah Pengaturan Sistem: ") + (writeSettings ? Lang.t(ctx, "Allowed", "Diizinkan") : Lang.t(ctx, "Not Allowed", "Belum Diizinkan"))
+            + Lang.t(ctx, "\n• Accessibility (Anti-Kill): ", "\n• Accessibility (Anti-Kill): ") + (a11y ? Lang.t(ctx, "Active", "Aktif") : Lang.t(ctx, "Off", "Mati"))
+            + Lang.t(ctx, "\n• Max Screen Refresh Rate: ", "\n• Maks Refresh Rate Layar: ") + panelMaxHz + " Hz";
         boolean needFix = !ovl || !usage || !dnd || !writeSettings;
         BottomSheetHelper.showConfirm(
             ctx,
-            "Status Izin & Kemampuan HP",
+            Lang.t(ctx, "Permissions & Device Capabilities", "Status Izin & Kemampuan HP"),
             msg,
-            needFix ? "Perbaiki Izin" : "Tutup",
+            needFix ? Lang.t(ctx, "Fix Permissions", "Perbaiki Izin") : Lang.t(ctx, "Close", "Tutup"),
             false,
             needFix ? () -> {
                 if (rooted || shz) {
@@ -281,11 +282,11 @@ public class GameProfileDialogs {
                 listBox.setOrientation(LinearLayout.VERTICAL);
                 boolean hasUsage = hasUsageStatsPerm(ctx);
                 String sheetSub = hasUsage
-                    ? "Target Hz otomatis diterapkan saat game dibuka."
-                    : "Aktifkan Usage Access agar target Hz otomatis aktif saat game dibuka.";
+                    ? Lang.t(ctx, "Target Hz is applied automatically when the game launches.", "Target Hz otomatis diterapkan saat game dibuka.")
+                    : Lang.t(ctx, "Enable Usage Access so target Hz applies automatically when a game launches.", "Aktifkan Usage Access agar target Hz otomatis aktif saat game dibuka.");
                 BottomSheetDialog dlg = createThemedSheet(
                     ctx,
-                    "Game Deck · Profil Otomatis",
+                    Lang.t(ctx, "Game Deck · Auto Profiles", "Game Deck · Profil Otomatis"),
                     sheetSub,
                     listBox
                 );
@@ -293,8 +294,8 @@ public class GameProfileDialogs {
                 if (games.isEmpty()) {
                     listBox.addView(buildEmptyGamesState(
                         ctx,
-                        "Belum ada game terdeteksi",
-                        "Pasang game terlebih dahulu untuk mengatur target refresh rate otomatis per game.",
+                        Lang.t(ctx, "No games detected yet", "Belum ada game terdeteksi"),
+                        Lang.t(ctx, "Install a game first to configure automatic per-game Refresh Rate targets.", "Pasang game terlebih dahulu untuk mengatur target Refresh Rate otomatis per game."),
                         d
                     ));
                     if (isContextAlive(ctx)) { try { dlg.show(); } catch (Throwable ignored) {} }
@@ -387,14 +388,14 @@ public class GameProfileDialogs {
                         pv.setOnClickListener(v -> {
                             HapticFeedback.tap(v);
                             if (hzVal > 0 && !RootHandler.isRooted() && !ShizukuBridge.isReady()) {
-                                Toast.makeText(ctx, "Aktifkan Shizuku atau Root untuk kunci Refresh Rate", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(ctx, Lang.t(ctx, "Enable Shizuku or Root to lock Refresh Rate", "Aktifkan Shizuku atau Root untuk kunci Refresh Rate"), Toast.LENGTH_SHORT).show();
                                 return;
                             }
                             ShizukuBridge.setSavedGameTargetHz(ctx, pkg, hzVal);
                             com.ilmi.termon.config.ProfileState.syncAllSurfaces(ctx);
                             refreshPills[0].run();
                             if (hzVal > 0 && !hasUsageStatsPerm(ctx)) {
-                                Toast.makeText(ctx, "Target " + hzVal + " Hz disimpan. Aktifkan Usage Access agar otomatis jalan saat game dibuka", Toast.LENGTH_LONG).show();
+                                Toast.makeText(ctx, Lang.t(ctx, "Target " + hzVal + " Hz saved. Enable Usage Access to apply automatically on launch", "Target " + hzVal + " Hz disimpan. Aktifkan Usage Access agar otomatis jalan saat game dibuka"), Toast.LENGTH_LONG).show();
                             }
                             if (onUpdated != null) onUpdated.run();
                         });
@@ -413,8 +414,8 @@ public class GameProfileDialogs {
     private static void openGameDeckHzChoice(Context ctx, String pkg, String label, int panelMaxHz, Runnable onUpdated) {
         List<String> opts = new ArrayList<>();
         List<Integer> vals = new ArrayList<>();
-        opts.add("Ikuti Sistem (Auto)"); vals.add(0);
-        opts.add("Kunci 60 Hz (Stabil · Adem)"); vals.add(60);
+        opts.add(Lang.t(ctx, "Follow System (Auto)", "Ikuti Sistem (Auto)")); vals.add(0);
+        opts.add(Lang.t(ctx, "Lock 60 Hz (Stable · Cool)", "Kunci 60 Hz (Stabil · Adem)")); vals.add(60);
         if (panelMaxHz >= 85) { opts.add("Target 90 Hz"); vals.add(90); }
         if (panelMaxHz >= 115) { opts.add("Target 120 Hz"); vals.add(120); }
         int curHz = ShizukuBridge.getSavedGameTargetHz(ctx, pkg);
@@ -422,7 +423,7 @@ public class GameProfileDialogs {
         BottomSheetHelper.showOptions(
             ctx,
             "Target Hz · " + label,
-            "Otomatis diterapkan saat game ini dibuka.",
+            Lang.t(ctx, "Automatically applied when this game launches.", "Otomatis diterapkan saat game ini dibuka."),
             opts.toArray(new String[0]),
             selIdx,
             which -> {
@@ -455,16 +456,16 @@ public class GameProfileDialogs {
                 listBox.setOrientation(LinearLayout.VERTICAL);
                 BottomSheetDialog dlg = createThemedSheet(
                     ctx,
-                    "Resolusi Game",
-                    "Pilih game lalu tentukan skala render. Perubahan langsung diterapkan tanpa restart game.",
+                    Lang.t(ctx, "Game Resolution", "Resolusi Game"),
+                    Lang.t(ctx, "Select a game and set its render scale. Changes apply immediately without restarting the game.", "Pilih game lalu tentukan skala render. Perubahan langsung diterapkan tanpa restart game."),
                     listBox
                 );
 
                 if (games.isEmpty()) {
                     listBox.addView(buildEmptyGamesState(
                         ctx,
-                        "Belum ada game terdeteksi",
-                        "Pasang game di perangkat ini untuk mengatur skala resolusi per game.",
+                        Lang.t(ctx, "No games detected yet", "Belum ada game terdeteksi"),
+                        Lang.t(ctx, "Install games on this device to configure per-game resolution scaling.", "Pasang game di perangkat ini untuk mengatur skala resolusi per game."),
                         d
                     ));
                     if (isContextAlive(ctx)) { try { dlg.show(); } catch (Throwable ignored) {} }
@@ -477,7 +478,7 @@ public class GameProfileDialogs {
                     String label = labels.get(gi);
                     android.graphics.drawable.Drawable icon = icons.get(gi);
                     float curScale = ShizukuBridge.getSavedGameResolution(ctx, pkg);
-                    String curTxt = curScale < 0.99f ? String.format(Locale.US, "%.2fx", curScale) : "Bawaan";
+                    String curTxt = curScale < 0.99f ? String.format(Locale.US, "%.2fx", curScale) : Lang.t(ctx, "Default", "Bawaan");
 
                     LinearLayout row = buildGameRow(ctx, icon, label, curTxt, curScale < 0.99f, d);
                     row.setOnClickListener(rv -> {
@@ -493,7 +494,7 @@ public class GameProfileDialogs {
     }
 
     private static void openScaleChoiceForGame(Context ctx, String pkg, String label, Handler handler, Runnable onUpdated) {
-        String[] labels = {"Bawaan (100%)", "0.75x (Tajam · Ringan)", "0.65x (Seimbang · Anti Lag)", "0.50x (Maksimal Ringan)"};
+        String[] labels = {Lang.t(ctx, "Default (100%)", "Bawaan (100%)"), Lang.t(ctx, "0.75x (Sharp · Light)", "0.75x (Tajam · Ringan)"), Lang.t(ctx, "0.65x (Balanced · Anti Lag)", "0.65x (Balanced · Anti Lag)"), Lang.t(ctx, "0.50x (Maximum Light)", "0.50x (Maksimal Ringan)")};
         float[] vals = {1.0f, 0.75f, 0.65f, 0.50f};
         float cur = ShizukuBridge.getSavedGameResolution(ctx, pkg);
         int selIdx = 0;
@@ -502,8 +503,8 @@ public class GameProfileDialogs {
         }
         BottomSheetHelper.showOptions(
             ctx,
-            "Resolusi · " + label,
-            "Skala lebih rendah meringankan beban GPU di area berat.",
+            Lang.t(ctx, "Resolution · ", "Resolusi · ") + label,
+            Lang.t(ctx, "Lower scale reduces GPU load in heavy scenes.", "Skala lebih rendah meringankan beban GPU di area berat."),
             labels,
             selIdx,
             which -> {
@@ -521,8 +522,8 @@ public class GameProfileDialogs {
                             }
                             if (isContextAlive(ctx)) {
                                 String msg = chosen < 0.99f
-                                    ? ("Resolusi " + String.format(Locale.US, "%.2fx", chosen) + " siap untuk " + label)
-                                    : ("Resolusi " + label + " dikembalikan ke 100%");
+                                    ? Lang.t(ctx, "Resolution " + String.format(Locale.US, "%.2fx", chosen) + " ready for " + label, "Resolusi " + String.format(Locale.US, "%.2fx", chosen) + " siap untuk " + label)
+                                    : Lang.t(ctx, "Resolution for " + label + " reset to 100%", "Resolusi " + label + " dikembalikan ke 100%");
                                 Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show();
                             }
                         });

@@ -22,6 +22,7 @@ import android.view.animation.PathInterpolator;
 import androidx.annotation.Nullable;
 import com.ilmi.termon.R;
 import com.ilmi.termon.ui.AnimationHelper;
+import com.ilmi.termon.utils.Lang;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
@@ -37,7 +38,6 @@ public class TemperatureGraph extends View {
     private static final int CPU_COLOR_DARK = 0xFFF59E0B;
     private static final int GPU_COLOR_LIGHT = 0xFF0284C7;
     private static final int GPU_COLOR_DARK = 0xFF38BDF8;
-    private static final String EMPTY_MESSAGE = "Sensor CPU & GPU tidak tersedia";
 
     private final Paint cpuLinePaint;
     private final Paint gpuLinePaint;
@@ -103,6 +103,17 @@ public class TemperatureGraph extends View {
     private float pulsePhase = 0f;
     private ValueAnimator entryAnim;
     private ValueAnimator pulseAnim;
+    private int cachedPathWidth = -1;
+    private int cachedPathHeight = -1;
+    private int cachedPathCount = -1;
+    private float cachedPathEntry = -1f;
+    private float cachedPathMinT = -1f;
+    private float cachedPathMaxT = -1f;
+    private long cachedPathLastTs = -1L;
+    private float cachedPathLastCpu = -1f;
+    private float cachedPathLastGpu = -1f;
+    private int cachedLastValidCpuIdx = -1;
+    private int cachedLastValidGpuIdx = -1;
 
     public TemperatureGraph(Context context) {
         this(context, null);
@@ -266,15 +277,15 @@ public class TemperatureGraph extends View {
             } else {
                 midAxisLabel = "-" + Math.max(1L, halfMin) + "m";
             }
-            rightAxisLabel = "Kini";
+            rightAxisLabel = Lang.t(getContext(), "Now", "Kini");
         } else if (spanMin >= 2L) {
             leftAxisLabel = "-" + spanMin + "m";
             midAxisLabel = "-" + Math.max(1L, spanMin / 2L) + "m";
-            rightAxisLabel = "Kini";
+            rightAxisLabel = Lang.t(getContext(), "Now", "Kini");
         } else {
             leftAxisLabel = "";
             midAxisLabel = "";
-            rightAxisLabel = "Kini";
+            rightAxisLabel = Lang.t(getContext(), "Now", "Kini");
         }
     }
 
@@ -396,13 +407,17 @@ public class TemperatureGraph extends View {
     }
 
     private void ensurePulseRunning() {
-        if (!AnimationHelper.animationsEnabled() || !isAttachedToWindow() || (!hasValidCpuData && !hasValidGpuData)) return;
+        if (!AnimationHelper.animationsEnabled() || !isAttachedToWindow() || !isShown() || (!hasValidCpuData && !hasValidGpuData)) return;
         if (pulseAnim != null && pulseAnim.isRunning()) return;
         pulseAnim = ValueAnimator.ofFloat(0f, 1f);
         pulseAnim.setDuration(1800L);
         pulseAnim.setRepeatCount(ValueAnimator.INFINITE);
         pulseAnim.setInterpolator(new LinearInterpolator());
         pulseAnim.addUpdateListener(a -> {
+            if (!isShown()) {
+                stopPulse();
+                return;
+            }
             pulsePhase = (float) a.getAnimatedValue();
             invalidate();
         });
@@ -829,6 +844,7 @@ public class TemperatureGraph extends View {
         float bottomPad = dp(20f);
 
         chartRect.set(leftPad, topPad, width - rightPad, height - bottomPad);
+        if (chartRect.width() <= 0f || chartRect.height() <= 0f) return;
 
         if (fillPaint.getShader() == null) {
             updateGradient();
@@ -844,77 +860,104 @@ public class TemperatureGraph extends View {
         if (count <= 0 || (!hasValidCpuData && !hasValidGpuData)) {
             float cx = (chartRect.left + chartRect.right) * 0.5f;
             float cy = (chartRect.top + chartRect.bottom) * 0.5f + dp(4f);
-            canvas.drawText(EMPTY_MESSAGE, cx, cy, emptyPaint);
+            canvas.drawText(Lang.t(getContext(), "CPU & GPU sensors unavailable", "Sensor CPU & GPU tidak tersedia"), cx, cy, emptyPaint);
             return;
         }
 
         drawTimeAxis(canvas, height);
 
-        float stepX = count > 1 ? (chartRect.width() / (float) (count - 1)) : 0f;
-        int lastValidCpuIdx = -1;
-        int lastValidGpuIdx = -1;
-        for (int i = 0; i < count; i++) {
-            ptX[i] = count > 1 ? (chartRect.left + (i * stepX)) : (chartRect.right - dp(6f));
-            float c = cpuPoints.get(i);
-            float g = gpuPoints.get(i);
-            cpuValid[i] = c > 0f;
-            gpuValid[i] = g > 0f;
-            if (cpuValid[i]) {
-                cpuPtY[i] = mapTempToY(c, displayMinTemp, displayMaxTemp);
-                lastValidCpuIdx = i;
+        long tailTs = dataTimestamps.get(count - 1);
+        float tailCpu = cpuPoints.get(count - 1);
+        float tailGpu = gpuPoints.get(count - 1);
+        boolean needRebuild = (width != cachedPathWidth || height != cachedPathHeight
+            || count != cachedPathCount || entryProgress != cachedPathEntry
+            || displayMinTemp != cachedPathMinT || displayMaxTemp != cachedPathMaxT
+            || tailTs != cachedPathLastTs || tailCpu != cachedPathLastCpu || tailGpu != cachedPathLastGpu);
+        if (needRebuild) {
+            float stepX = count > 1 ? (chartRect.width() / (float) (count - 1)) : 0f;
+            int lastCpu = -1;
+            int lastGpu = -1;
+            for (int i = 0; i < count; i++) {
+                ptX[i] = count > 1 ? (chartRect.left + (i * stepX)) : (chartRect.right - dp(6f));
+                float c = cpuPoints.get(i);
+                float g = gpuPoints.get(i);
+                cpuValid[i] = c > 0f;
+                gpuValid[i] = g > 0f;
+                if (cpuValid[i]) {
+                    cpuPtY[i] = mapTempToY(c, displayMinTemp, displayMaxTemp);
+                    lastCpu = i;
+                }
+                if (gpuValid[i]) {
+                    gpuPtY[i] = mapTempToY(g, displayMinTemp, displayMaxTemp);
+                    lastGpu = i;
+                }
             }
-            if (gpuValid[i]) {
-                gpuPtY[i] = mapTempToY(g, displayMinTemp, displayMaxTemp);
-                lastValidGpuIdx = i;
+
+            if (entryProgress < 1f && count >= 2) {
+                int lastIdx = count - 1;
+                int prevIdx = count - 2;
+                ptX[lastIdx] = ptX[prevIdx] + (ptX[lastIdx] - ptX[prevIdx]) * entryProgress;
+                if (cpuValid[lastIdx] && cpuValid[prevIdx]) {
+                    cpuPtY[lastIdx] = cpuPtY[prevIdx] + (cpuPtY[lastIdx] - cpuPtY[prevIdx]) * entryProgress;
+                }
+                if (gpuValid[lastIdx] && gpuValid[prevIdx]) {
+                    gpuPtY[lastIdx] = gpuPtY[prevIdx] + (gpuPtY[lastIdx] - gpuPtY[prevIdx]) * entryProgress;
+                }
             }
+
+            if (hasValidCpuData) {
+                if (count >= 2) {
+                    buildSeriesPath(cpuLinePath, cpuFillPath, cpuPtY, cpuValid, count);
+                } else if (lastCpu >= 0) {
+                    float y0 = cpuPtY[lastCpu];
+                    float xEnd = ptX[lastCpu];
+                    cpuLinePath.reset();
+                    cpuLinePath.moveTo(chartRect.left, y0);
+                    cpuLinePath.lineTo(xEnd, y0);
+                    cpuFillPath.reset();
+                    cpuFillPath.moveTo(chartRect.left, chartRect.bottom);
+                    cpuFillPath.lineTo(chartRect.left, y0);
+                    cpuFillPath.lineTo(xEnd, y0);
+                    cpuFillPath.lineTo(xEnd, chartRect.bottom);
+                    cpuFillPath.close();
+                }
+            }
+
+            if (hasValidGpuData) {
+                if (count >= 2) {
+                    buildSeriesPath(gpuLinePath, null, gpuPtY, gpuValid, count);
+                } else if (lastGpu >= 0) {
+                    float y0 = gpuPtY[lastGpu];
+                    float xEnd = ptX[lastGpu];
+                    gpuLinePath.reset();
+                    gpuLinePath.moveTo(chartRect.left, y0);
+                    gpuLinePath.lineTo(xEnd, y0);
+                }
+            }
+
+            cachedPathWidth = width;
+            cachedPathHeight = height;
+            cachedPathCount = count;
+            cachedPathEntry = entryProgress;
+            cachedPathMinT = displayMinTemp;
+            cachedPathMaxT = displayMaxTemp;
+            cachedPathLastTs = tailTs;
+            cachedPathLastCpu = tailCpu;
+            cachedPathLastGpu = tailGpu;
+            cachedLastValidCpuIdx = lastCpu;
+            cachedLastValidGpuIdx = lastGpu;
         }
 
-        if (entryProgress < 1f && count >= 2) {
-            int lastIdx = count - 1;
-            int prevIdx = count - 2;
-            ptX[lastIdx] = ptX[prevIdx] + (ptX[lastIdx] - ptX[prevIdx]) * entryProgress;
-            if (cpuValid[lastIdx] && cpuValid[prevIdx]) {
-                cpuPtY[lastIdx] = cpuPtY[prevIdx] + (cpuPtY[lastIdx] - cpuPtY[prevIdx]) * entryProgress;
-            }
-            if (gpuValid[lastIdx] && gpuValid[prevIdx]) {
-                gpuPtY[lastIdx] = gpuPtY[prevIdx] + (gpuPtY[lastIdx] - gpuPtY[prevIdx]) * entryProgress;
-            }
+        int lastValidCpuIdx = cachedLastValidCpuIdx;
+        int lastValidGpuIdx = cachedLastValidGpuIdx;
+
+        if (hasValidCpuData && (count >= 2 || lastValidCpuIdx >= 0)) {
+            canvas.drawPath(cpuFillPath, fillPaint);
+            canvas.drawPath(cpuLinePath, cpuLinePaint);
         }
 
-        if (hasValidCpuData) {
-            if (count >= 2) {
-                buildSeriesPath(cpuLinePath, cpuFillPath, cpuPtY, cpuValid, count);
-                canvas.drawPath(cpuFillPath, fillPaint);
-                canvas.drawPath(cpuLinePath, cpuLinePaint);
-            } else if (lastValidCpuIdx >= 0) {
-                float y0 = cpuPtY[lastValidCpuIdx];
-                float xEnd = ptX[lastValidCpuIdx];
-                cpuLinePath.reset();
-                cpuLinePath.moveTo(chartRect.left, y0);
-                cpuLinePath.lineTo(xEnd, y0);
-                cpuFillPath.reset();
-                cpuFillPath.moveTo(chartRect.left, chartRect.bottom);
-                cpuFillPath.lineTo(chartRect.left, y0);
-                cpuFillPath.lineTo(xEnd, y0);
-                cpuFillPath.lineTo(xEnd, chartRect.bottom);
-                cpuFillPath.close();
-                canvas.drawPath(cpuFillPath, fillPaint);
-                canvas.drawPath(cpuLinePath, cpuLinePaint);
-            }
-        }
-
-        if (hasValidGpuData) {
-            if (count >= 2) {
-                buildSeriesPath(gpuLinePath, null, gpuPtY, gpuValid, count);
-                canvas.drawPath(gpuLinePath, gpuLinePaint);
-            } else if (lastValidGpuIdx >= 0) {
-                float y0 = gpuPtY[lastValidGpuIdx];
-                float xEnd = ptX[lastValidGpuIdx];
-                gpuLinePath.reset();
-                gpuLinePath.moveTo(chartRect.left, y0);
-                gpuLinePath.lineTo(xEnd, y0);
-                canvas.drawPath(gpuLinePath, gpuLinePaint);
-            }
+        if (hasValidGpuData && (count >= 2 || lastValidGpuIdx >= 0)) {
+            canvas.drawPath(gpuLinePath, gpuLinePaint);
         }
 
         if (scrubIndex >= 0 && scrubIndex < count) {
@@ -935,6 +978,26 @@ public class TemperatureGraph extends View {
             if (lastValidCpuIdx >= 0) {
                 drawLiveEndpoint(canvas, ptX[lastValidCpuIdx], cpuPtY[lastValidCpuIdx], cpuColor);
             }
+        }
+    }
+
+    @Override
+    protected void onVisibilityChanged(View changedView, int visibility) {
+        super.onVisibilityChanged(changedView, visibility);
+        if (visibility == VISIBLE && isShown()) {
+            ensurePulseRunning();
+        } else {
+            stopPulse();
+        }
+    }
+
+    @Override
+    protected void onWindowVisibilityChanged(int visibility) {
+        super.onWindowVisibilityChanged(visibility);
+        if (visibility == VISIBLE && isShown()) {
+            ensurePulseRunning();
+        } else {
+            stopPulse();
         }
     }
 

@@ -43,6 +43,7 @@ import com.ilmi.termon.tile.GamingTile;
 import com.ilmi.termon.ui.AnimationHelper;
 import com.ilmi.termon.ui.widget.TelemetryArcView;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 
 public class GamingFragment extends Fragment {
     private static final PathInterpolator MODE_PILL_EASE = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
@@ -253,7 +254,7 @@ public class GamingFragment extends Fragment {
             Context c = getContext();
             if (c == null) return;
             if (!RootHandler.isRooted()) {
-                Toast.makeText(c, "Batas Cas memerlukan akses Root", Toast.LENGTH_SHORT).show();
+                Toast.makeText(c, Lang.t(c, "Charge Limit requires Root access", "Batas Cas memerlukan akses Root"), Toast.LENGTH_SHORT).show();
                 return;
             }
             int pct = v.getId() == R.id.btnLimit85 ? 85 : (v.getId() == R.id.btnLimit90 ? 90 : 80);
@@ -274,12 +275,12 @@ public class GamingFragment extends Fragment {
                     bindingSwitches = true;
                     switchChargeLimit.setChecked(false);
                     bindingSwitches = false;
-                    Toast.makeText(c, "Batas Cas memerlukan akses Root", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(c, Lang.t(c, "Charge Limit requires Root access", "Batas Cas memerlukan akses Root"), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 if (checked) {
                     new Thread(() -> {
-                        boolean supported = ChargingManager.isBypassSupported();
+                        boolean supported = ChargingManager.isBypassSupported(true);
                         if (supported) {
                             ChargingManager.setChargeLimitEnabled(c, true);
                         }
@@ -289,7 +290,10 @@ public class GamingFragment extends Fragment {
                                 bindingSwitches = true;
                                 switchChargeLimit.setChecked(false);
                                 bindingSwitches = false;
-                                Toast.makeText(c, "Kernel tidak mendukung bypass charging", Toast.LENGTH_SHORT).show();
+                                switchChargeLimit.setAlpha(0.50f);
+                                Toast.makeText(c, Lang.t(c, "Kernel does not support Bypass Charging", "Kernel tidak mendukung Bypass Charging"), Toast.LENGTH_SHORT).show();
+                            } else {
+                                switchChargeLimit.setAlpha(1f);
                             }
                             updateLimitPillsUi(ChargingManager.getChargeLimitPercent(c));
                         });
@@ -313,7 +317,7 @@ public class GamingFragment extends Fragment {
                 bindingSwitches = true;
                 switchGaming.setChecked(false);
                 bindingSwitches = false;
-                Toast.makeText(ctx, "Izinkan akses Jangan Ganggu (DND) terlebih dahulu", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, Lang.t(ctx, "Grant Do Not Disturb (DND) access first", "Izinkan akses Jangan Ganggu (DND) terlebih dahulu"), Toast.LENGTH_SHORT).show();
                 try {
                     startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS));
                 } catch (Throwable ignored) {}
@@ -339,7 +343,11 @@ public class GamingFragment extends Fragment {
                 bindingSwitches = true;
                 switchGpuBoost.setChecked(false);
                 bindingSwitches = false;
-                startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.getPackageName())));
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.getPackageName())));
+                } catch (Throwable ignored) {
+                    Toast.makeText(ctx, Lang.t(ctx, "Open Overlay permission settings manually", "Buka Setelan izin Overlay secara manual"), Toast.LENGTH_SHORT).show();
+                }
                 return;
             }
             ctx.getSharedPreferences("termon_sidebar_prefs", Context.MODE_PRIVATE).edit().putBoolean("sidebar_enabled", checked).apply();
@@ -365,7 +373,7 @@ public class GamingFragment extends Fragment {
                 bindingSwitches = true;
                 switchAllCores.setChecked(false);
                 bindingSwitches = false;
-                Toast.makeText(ctx, "Aktifkan Shizuku atau Root untuk Stabilitas FPS", Toast.LENGTH_SHORT).show();
+                Toast.makeText(ctx, Lang.t(ctx, "Enable Shizuku or Root for FPS Stability", "Aktifkan Shizuku atau Root untuk Stabilitas FPS"), Toast.LENGTH_SHORT).show();
                 return;
             }
             ProfileState.setAllCoresEnabled(ctx, checked);
@@ -382,7 +390,11 @@ public class GamingFragment extends Fragment {
                         bindingSwitches = true;
                         switchAllCores.setChecked(false);
                         bindingSwitches = false;
-                        Toast.makeText(ctx, "Gagal menerapkan Stabilitas FPS (cek Shizuku/Root)", Toast.LENGTH_SHORT).show();
+                        boolean privStillReady = RootHandler.isRooted() || ShizukuBridge.isReady();
+                        String errMsg = privStillReady
+                            ? Lang.t(ctx, "This device/ROM does not support Fixed Performance Mode", "Perangkat/ROM ini tidak mendukung Fixed Performance Mode")
+                            : Lang.t(ctx, "Failed to apply FPS Stability (check Shizuku/Root)", "Gagal menerapkan Stabilitas FPS (cek Shizuku/Root)");
+                        Toast.makeText(ctx, errMsg, Toast.LENGTH_SHORT).show();
                     });
                 }
             }).start();
@@ -397,8 +409,8 @@ public class GamingFragment extends Fragment {
             btnRunOptimizer.setEnabled(false);
             if (optProgressBar != null) optProgressBar.setProgress(0);
             String workingText = rooted
-                ? "Mengoptimasi kernel, I/O & RAM..."
-                : (shz ? "Membersihkan cache & proses latar..." : "Menyegarkan RAM aplikasi...");
+                ? Lang.t(c, "Optimizing kernel, I/O & RAM...", "Mengoptimasi kernel, I/O & RAM...")
+                : (shz ? Lang.t(c, "Clearing cache & background processes...", "Membersihkan Cache & proses latar...") : Lang.t(c, "Refreshing app RAM...", "Menyegarkan RAM aplikasi..."));
             tvOptimizerStatus.setText(workingText);
             AnimationHelper.animateProgress(optProgressBar, 40);
             new Thread(() -> {
@@ -437,7 +449,7 @@ public class GamingFragment extends Fragment {
         Context c = getContext();
         if (c == null) return;
         if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
-            Toast.makeText(c, "Butuh Shizuku atau Root untuk ubah Refresh Rate", Toast.LENGTH_SHORT).show();
+            Toast.makeText(c, Lang.t(c, "Requires Shizuku or Root to change Refresh Rate", "Butuh Shizuku atau Root untuk ubah Refresh Rate"), Toast.LENGTH_SHORT).show();
             return;
         }
         if (btnHz60 != null) btnHz60.setEnabled(false);
@@ -460,7 +472,7 @@ public class GamingFragment extends Fragment {
                     AnimationHelper.pulse(targetHz == 60 ? btnHz60 : btnHz120);
                 } else {
                     updateHzPillsUi(privOk);
-                    Toast.makeText(c, "ROM memblokir perubahan Refresh Rate via shell", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(c, Lang.t(c, "ROM blocks Refresh Rate changes via shell", "ROM memblokir perubahan Refresh Rate via shell"), Toast.LENGTH_SHORT).show();
                 }
             });
         }).start();
@@ -517,7 +529,14 @@ public class GamingFragment extends Fragment {
             dndOn = nm.getCurrentInterruptionFilter() != NotificationManager.INTERRUPTION_FILTER_ALL;
         }
         switchGaming.setChecked(dndOn);
-        if (switchChargeLimit != null) switchChargeLimit.setChecked(rootedNow && ChargingManager.isChargeLimitEnabled(ctx));
+        boolean bypassUnsupported = ChargingManager.isKnownUnsupported();
+        if (bypassUnsupported && ChargingManager.isChargeLimitEnabled(ctx)) {
+            ChargingManager.setChargeLimitEnabled(ctx, false);
+        }
+        if (switchChargeLimit != null) {
+            switchChargeLimit.setChecked(rootedNow && !bypassUnsupported && ChargingManager.isChargeLimitEnabled(ctx));
+            switchChargeLimit.setAlpha((rootedNow && !bypassUnsupported) ? 1f : 0.50f);
+        }
         if (switchChargeAlarm != null) switchChargeAlarm.setChecked(DailyPerfEngine.isChargeAlarmEnabled(ctx));
         updateLimitPillsUi(ChargingManager.getChargeLimitPercent(ctx));
         updateAlarmPillsUi(DailyPerfEngine.getChargeAlarmPct(ctx));
@@ -536,12 +555,12 @@ public class GamingFragment extends Fragment {
         int bucket = currentModeSlot == 0 ? 3 : (currentModeSlot == 1 ? 0 : (currentModeSlot == 3 ? 2 : 1));
         if (lastCpuTempC > 0) {
             float prog = Math.max(0.08f, Math.min(1f, (lastCpuTempC - 20f) / 45f));
-            gamingGauge.setTelemetryMode(bucket, prog, lastCpuTempC + "°C", "SUHU CPU");
+            gamingGauge.setTelemetryMode(bucket, prog, lastCpuTempC + "°C", Lang.t(getContext(), "CPU TEMP", "SUHU CPU"));
         } else if (lastRamPct > 0) {
             float prog = Math.max(0.08f, Math.min(1f, lastRamPct / 100f));
             gamingGauge.setTelemetryMode(bucket, prog, lastRamPct + "%", "RAM");
         } else {
-            gamingGauge.setTelemetryMode(bucket, 0.12f, "--", "TELEMETRI");
+            gamingGauge.setTelemetryMode(bucket, 0.12f, "--", Lang.t(getContext(), "TELEMETRY", "TELEMETRI"));
         }
     }
 
@@ -564,13 +583,13 @@ public class GamingFragment extends Fragment {
 
         String headline;
         if (slot == 0) {
-            headline = "Mode Smart";
+            headline = "Smart Mode";
         } else if (slot == 1) {
-            headline = "Mode Hemat";
+            headline = Lang.t(ctx, "Cooling Mode", "Cooling Mode");
         } else if (slot == 2) {
-            headline = "Mode Seimbang";
+            headline = Lang.t(ctx, "Balanced Mode", "Mode Balanced");
         } else {
-            headline = "Mode Turbo";
+            headline = Lang.t(ctx, "Turbo Mode", "Mode Turbo");
         }
         if (executeKernel) {
             AnimationHelper.animateTextSwap(tvGamingHeadline, headline);
@@ -597,15 +616,13 @@ public class GamingFragment extends Fragment {
                             GPUManager.cool();
                             NetworkManager.idle();
                             com.ilmi.termon.RootShell.cmd("settings put global low_power 1 2>/dev/null; for p in /sys/devices/system/cpu/cpufreq/policy*; do [ -d \"$p\" ] || continue; m=$(cat \"$p/cpuinfo_max_freq\" 2>/dev/null); [ -n \"$m\" ] || continue; tgt=$((m * 65 / 100)); best=\"\"; for f in $(cat \"$p/scaling_available_frequencies\" 2>/dev/null); do [ \"$f\" -le \"$tgt\" ] && best=\"$f\"; done; [ -n \"$best\" ] || best=\"$tgt\"; echo \"$best\" > \"$p/scaling_max_freq\" 2>/dev/null; done; settings put system min_refresh_rate 60.0 2>/dev/null; settings put system peak_refresh_rate 60.0 2>/dev/null; true");
-                            feedbackMsg = "Hemat aktif: CPU dibatasi 65%, GPU rendah & 60Hz";
                         } else {
                             try {
                                 if (ctx.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == android.content.pm.PackageManager.PERMISSION_GRANTED) {
                                     Settings.Global.putInt(ctx.getContentResolver(), "low_power", 1);
                                 }
                             } catch (Throwable ignored) {}
-                            String trimRes = AntiFpsDropEngine.runQuickMemoryAndTrim(ctx, ShizukuBridge.isReady());
-                            boolean dimmed = false;
+                            AntiFpsDropEngine.runQuickMemoryAndTrim(ctx, ShizukuBridge.isReady());
                             if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M || Settings.System.canWrite(ctx)) {
                                 try {
                                     int curB = Settings.System.getInt(ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128);
@@ -614,10 +631,8 @@ public class GamingFragment extends Fragment {
                                     }
                                     int nextB = Math.max(18, Math.round(curB * 0.78f));
                                     Settings.System.putInt(ctx.getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, nextB);
-                                    dimmed = true;
                                 } catch (Throwable ignored) {}
                             }
-                            feedbackMsg = dimmed ? ("Hemat aktif: Layar -22% · " + trimRes) : ("Hemat aktif: " + trimRes);
                         }
                     } else {
                         if (spEco.contains("saved_bri")) {
@@ -650,10 +665,9 @@ public class GamingFragment extends Fragment {
                             } else if (ShizukuBridge.isReady()) {
                                 String fgG = GameDetector.getForegroundPackage(ctx);
                                 String gPkg = (fgG != null && GameDetector.isGamePackage(ctx, fgG)) ? fgG : "";
-                                ShizukuBridge.applyTurboShizuku(true, gPkg);
-                                feedbackMsg = gPkg.isEmpty()
-                                    ? "Turbo Shizuku siap: cmd game mode performance aktif saat game dibuka"
-                                    : "Turbo Shizuku aktif untuk game di layar";
+                                if (!ShizukuBridge.applyTurboShizuku(true, gPkg)) {
+                                    feedbackMsg = Lang.t(ctx, "Failed to apply Shizuku Turbo", "Gagal menerapkan Turbo Shizuku");
+                                }
                             }
                         } else {
                             if (rooted) {
@@ -686,7 +700,7 @@ public class GamingFragment extends Fragment {
             int cpuC = ThermalMap.cpuTemp();
             if (cpuC <= 0) {
                 try {
-                    int raw = NativeBridge.sysmanGetCPUTemp();
+                    int raw = NativeBridge.readCPUTemp();
                     cpuC = raw > 1000 ? raw / 1000 : raw;
                 } catch (Throwable ignored) {}
             }
@@ -763,7 +777,7 @@ public class GamingFragment extends Fragment {
                     bindingSwitches = true;
                     switchAutoExitSmart.setChecked(false);
                     bindingSwitches = false;
-                    Toast.makeText(ctx, "Aktifkan Shizuku atau Root untuk Auto-Exit Smart", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(ctx, Lang.t(ctx, "Enable Shizuku or Root for Auto-Exit Smart", "Aktifkan Shizuku atau Root untuk Auto-Exit Smart"), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 gsp.edit().putBoolean("auto_exit_smart", checked).apply();
@@ -797,16 +811,16 @@ public class GamingFragment extends Fragment {
         if (tvGameDeckStatus != null) {
             if (cfgCount > 0) {
                 tvGameDeckStatus.setText(hasUsage
-                    ? (cfgCount + " game terkonfigurasi · Aktif otomatis saat game dibuka")
-                    : (cfgCount + " game terkonfigurasi · Aktifkan Usage Access untuk otomatis"));
+                    ? (cfgCount + Lang.t(ctx, " games configured · Auto-applies on launch", " game terkonfigurasi · Aktif otomatis saat game dibuka"))
+                    : (cfgCount + Lang.t(ctx, " games configured · Enable Usage Access for auto", " game terkonfigurasi · Aktifkan Usage Access untuk otomatis")));
             } else {
                 tvGameDeckStatus.setText(hasUsage
-                    ? "Atur target Hz otomatis per game"
-                    : "Atur target Hz otomatis per game (butuh Usage Access)");
+                    ? Lang.t(ctx, "Set automatic target Hz per game", "Atur target Hz otomatis per game")
+                    : Lang.t(ctx, "Set automatic target Hz per game (requires Usage Access)", "Atur target Hz otomatis per game (butuh Usage Access)"));
             }
         }
         if (badgeGameDeckCount != null) {
-            badgeGameDeckCount.setText(cfgCount > 0 ? (cfgCount + " Game") : "Atur");
+            badgeGameDeckCount.setText(cfgCount > 0 ? (cfgCount + " Game") : Lang.t(ctx, "Setup", "Atur"));
         }
     }
 
@@ -820,10 +834,10 @@ public class GamingFragment extends Fragment {
         int ok = (rooted || shz ? 1 : 0) + (ovl ? 1 : 0) + (usage ? 1 : 0);
         if (tvPermCheckStatus != null) {
             String privStr = rooted ? "Root" : (shz ? "Shizuku" : "Non-Root");
-            tvPermCheckStatus.setText(privStr + " · Overlay " + (ovl ? "OK" : "Mati") + " · Usage " + (usage ? "OK" : "Mati"));
+            tvPermCheckStatus.setText(privStr + " · Overlay " + (ovl ? "OK" : Lang.t(ctx, "Off", "Mati")) + " · Usage " + (usage ? "OK" : Lang.t(ctx, "Off", "Mati")));
         }
         if (badgePermCheck != null) {
-            badgePermCheck.setText(ok == 3 ? "Lengkap" : (ok + "/3"));
+            badgePermCheck.setText(ok == 3 ? Lang.t(ctx, "Ready", "Lengkap") : (ok + "/3"));
         }
     }
 
@@ -868,44 +882,50 @@ public class GamingFragment extends Fragment {
         if (!isAdded() || getView() == null) return;
         boolean rootedNow = RootHandler.isRooted();
         boolean shzNow = !rootedNow && ShizukuBridge.isReady();
+        Context pCtx = getContext();
         if (tvPrivilegePill != null) {
-            tvPrivilegePill.setText(rootedNow ? "Root · Penuh" : (shzNow ? "Shizuku · Parsial" : "Non-Root · Dasar"));
+            tvPrivilegePill.setText(rootedNow ? Lang.t(pCtx, "Root · Full", "Root · Penuh") : (shzNow ? Lang.t(pCtx, "Shizuku · Partial", "Shizuku · Parsial") : Lang.t(pCtx, "Non-Root · Basic", "Non-Root · Dasar")));
         }
         TextView tvFpsTitle = getView().findViewById(R.id.tvFpsTitle);
         TextView tvRefreshTitle = getView().findViewById(R.id.tvRefreshTitle);
         if (tvFpsTitle != null) {
-            tvFpsTitle.setText("Stabilitas FPS");
+            tvFpsTitle.setText(Lang.t(pCtx, "FPS Stability", "Stabilitas FPS"));
             tvFpsTitle.setCompoundDrawables(null, null, null, null);
         }
         if (tvFpsSubtitle != null) {
             tvFpsSubtitle.setText(rootedNow
-                ? "Fixed performance OS, uclamp & min-freq CPU"
-                : (shzNow ? "Fixed performance mode OS (tanpa uclamp/kernel)" : "Memerlukan Shizuku atau Root"));
+                ? Lang.t(pCtx, "OS fixed performance, uclamp & CPU min-freq", "Fixed performance OS, uclamp & min-freq CPU")
+                : (shzNow ? Lang.t(pCtx, "OS fixed performance mode (no uclamp/kernel)", "Fixed performance mode OS (tanpa uclamp/kernel)") : Lang.t(pCtx, "Requires Shizuku or Root", "Memerlukan Shizuku atau Root")));
         }
         if (tvRefreshTitle != null) {
-            tvRefreshTitle.setText("Refresh Rate Layar");
+            tvRefreshTitle.setText(Lang.t(pCtx, "Screen Refresh Rate", "Refresh Rate Layar"));
             tvRefreshTitle.setCompoundDrawables(null, null, null, null);
         }
         if (btnRunOptimizer != null) {
             btnRunOptimizer.setText(rootedNow
-                ? "Optimasi Kernel, I/O & RAM"
-                : (shzNow ? "Bersihkan Cache & Proses Latar" : "Segarkan RAM Aplikasi"));
+                ? Lang.t(pCtx, "Optimize Kernel, I/O & RAM", "Optimasi Kernel, I/O & RAM")
+                : (shzNow ? Lang.t(pCtx, "Clear Cache & Background", "Bersihkan Cache & Proses Latar") : Lang.t(pCtx, "Refresh App RAM", "Segarkan RAM Aplikasi")));
         }
         if (tvOptimizerStatus != null && btnRunOptimizer != null && btnRunOptimizer.isEnabled()) {
             tvOptimizerStatus.setText(rootedNow
-                ? "Setel I/O storage, jaringan game, dan bersihkan RAM."
-                : (shzNow ? "Trim cache aplikasi dan bersihkan proses latar belakang." : "Segarkan proses latar belakang aplikasi yang aman."));
+                ? Lang.t(pCtx, "Tune storage I/O, game network, and free RAM.", "Setel I/O storage, jaringan game, dan bersihkan RAM.")
+                : (shzNow ? Lang.t(pCtx, "Trim app cache and clear background processes.", "Trim Cache aplikasi dan bersihkan proses latar belakang.") : Lang.t(pCtx, "Safely refresh background app processes.", "Segarkan proses latar belakang aplikasi yang aman.")));
+        }
+        boolean bypassUnsupported = ChargingManager.isKnownUnsupported();
+        if (bypassUnsupported && ChargingManager.isChargeLimitEnabled(pCtx)) {
+            ChargingManager.setChargeLimitEnabled(pCtx, false);
         }
         if (switchChargeLimit != null) {
-            switchChargeLimit.setAlpha(rootedNow ? 1f : 0.50f);
-            if (!rootedNow && switchChargeLimit.isChecked()) {
+            boolean limitAvail = rootedNow && !bypassUnsupported;
+            switchChargeLimit.setAlpha(limitAvail ? 1f : 0.50f);
+            if (!limitAvail && switchChargeLimit.isChecked()) {
                 bindingSwitches = true;
                 switchChargeLimit.setChecked(false);
                 bindingSwitches = false;
             }
         }
         if (rowChargeLimitPills != null) {
-            boolean limitOn = rootedNow && ChargingManager.isChargeLimitEnabled(requireContext());
+            boolean limitOn = rootedNow && !bypassUnsupported && ChargingManager.isChargeLimitEnabled(pCtx);
             rowChargeLimitPills.setAlpha(limitOn ? 1f : 0.50f);
         }
         boolean privOk = rootedNow || shzNow;
@@ -949,6 +969,9 @@ public class GamingFragment extends Fragment {
     @Override
     public void onResume() {
         super.onResume();
+        if (ShizukuBridge.isReady()) {
+            new Thread(ShizukuBridge::pingAndRecover, "termon-shz-warm").start();
+        }
         syncPrivilegeUi();
         syncSidebarSwitch();
         Context ctx = getContext();
@@ -997,7 +1020,11 @@ public class GamingFragment extends Fragment {
     private void updateLimitPillsUi(int selectedPct) {
         Context ctx = getContext();
         if (ctx == null) return;
-        boolean limitOn = RootHandler.isRooted() && ChargingManager.isChargeLimitEnabled(ctx);
+        boolean bypassUnsupported = ChargingManager.isKnownUnsupported();
+        if (bypassUnsupported && ChargingManager.isChargeLimitEnabled(ctx)) {
+            ChargingManager.setChargeLimitEnabled(ctx, false);
+        }
+        boolean limitOn = RootHandler.isRooted() && !bypassUnsupported && ChargingManager.isChargeLimitEnabled(ctx);
         if (rowChargeLimitPills != null) rowChargeLimitPills.setAlpha(limitOn ? 1f : 0.50f);
         TextView[] pills = {btnLimit80, btnLimit85, btnLimit90};
         int[] vals = {80, 85, 90};

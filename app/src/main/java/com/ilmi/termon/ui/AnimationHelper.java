@@ -27,6 +27,7 @@ public class AnimationHelper {
     private static final float SPRING_STIFFNESS_RELEASE = 480f;
     private static final float SPRING_STIFFNESS_PRESS = 950f;
     private static final java.util.WeakHashMap<View, java.util.HashMap<String, SpringAnimation>> ACTIVE_SPRINGS = new java.util.WeakHashMap<>();
+    private static final java.util.WeakHashMap<View, View.OnAttachStateChangeListener> SPRING_DETACH_LISTENERS = new java.util.WeakHashMap<>();
     private static final java.util.WeakHashMap<TextView, ValueAnimator> NUMBER_ANIMATORS = new java.util.WeakHashMap<>();
 
     public static boolean animationsEnabled() {
@@ -446,7 +447,9 @@ public class AnimationHelper {
         if (map == null) {
             map = new java.util.HashMap<>();
             ACTIVE_SPRINGS.put(v, map);
-            v.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+        }
+        if (!SPRING_DETACH_LISTENERS.containsKey(v)) {
+            View.OnAttachStateChangeListener detachListener = new View.OnAttachStateChangeListener() {
                 @Override
                 public void onViewAttachedToWindow(View view) {}
                 @Override
@@ -458,9 +461,12 @@ public class AnimationHelper {
                         }
                         attached.clear();
                     }
+                    SPRING_DETACH_LISTENERS.remove(view);
                     view.removeOnAttachStateChangeListener(this);
                 }
-            });
+            };
+            SPRING_DETACH_LISTENERS.put(v, detachListener);
+            v.addOnAttachStateChangeListener(detachListener);
         }
         SpringAnimation prev = map.get(key);
         if (prev != null && prev.isRunning()) {

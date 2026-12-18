@@ -35,7 +35,7 @@
                 android:src="@drawable/ic_nav_back"
                 android:padding="9dp"
                 android:scaleType="fitCenter"
-                android:contentDescription="Kembali"/>
+                android:contentDescription="@string/cd_back"/>
 
             <TextView
                 android:layout_width="0dp"
@@ -50,7 +50,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Bot lokal &amp; termal"
+            android:text="@string/settings_section_bot_thermal"
             android:textColor="@color/text_tertiary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -209,7 +209,7 @@
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_perm_shield"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="Izin latar belakang"/>
+                    android:contentDescription="@string/cd_bg_permission"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -221,7 +221,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Izin Berjalan di Latar Belakang"
+                        android:text="@string/settings_bg_perm_title"
                         android:textColor="@color/text"
                         android:textSize="14sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -230,7 +230,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Whitelist baterai &amp; buka pengaturan Mulai Otomatis perangkat"
+                        android:text="@string/settings_bg_perm_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
@@ -240,7 +240,7 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Buka"/>
+                    android:contentDescription="@string/cd_open"/>
             </LinearLayout>
 
             <View
@@ -268,7 +268,7 @@
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_nav_thermal"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="Batas suhu"/>
+                    android:contentDescription="@string/cd_temp_limit"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -279,7 +279,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Batas Peringatan Suhu"
+                        android:text="@string/settings_temp_limit_title"
                         android:textColor="@color/text"
                         android:textSize="14sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -289,7 +289,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="45°C (Standar)"
+                        android:text="@string/settings_temp_limit_default"
                         android:textColor="@color/accent"
                         android:textSize="12sp"
                         android:fontFamily="sans-serif-medium"
@@ -301,7 +301,7 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Pilih batas suhu"/>
+                    android:contentDescription="@string/cd_select_temp_limit"/>
             </LinearLayout>
 
             <View
@@ -329,7 +329,7 @@
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_skill_spark"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="Animasi Boot"/>
+                    android:contentDescription="@string/cd_boot_animation"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -341,7 +341,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Animasi Boot"
+                        android:text="@string/settings_boot_anim_title"
                         android:textColor="@color/text"
                         android:textSize="14sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -351,7 +351,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Memeriksa status..."
+                        android:text="@string/settings_checking_status"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
@@ -361,14 +361,14 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Kelola animasi boot"/>
+                    android:contentDescription="@string/cd_manage_boot_anim"/>
             </LinearLayout>
         </LinearLayout>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Tampilan &amp; asisten AI"
+            android:text="@string/settings_section_appearance_ai"
             android:textColor="@color/text_tertiary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -401,7 +401,7 @@
                     android:layout_marginEnd="14dp"
                     android:src="@drawable/ic_nav_settings"
                     app:tint="@color/text_secondary"
-                    android:contentDescription="Tema aplikasi"/>
+                    android:contentDescription="@string/cd_app_theme"/>
 
                 <LinearLayout
                     android:layout_width="0dp"
@@ -412,7 +412,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Tema Aplikasi"
+                        android:text="@string/settings_theme_title"
                         android:textColor="@color/text"
                         android:textSize="14sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -422,7 +422,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Ikuti Sistem"
+                        android:text="@string/settings_theme_system"
                         android:textColor="@color/accent"
                         android:textSize="12sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -433,7 +433,7 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Pilih tema"/>
+                    android:contentDescription="@string/cd_select_theme"/>
             </LinearLayout>
 
             <View
@@ -472,7 +472,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Kunci API &amp; Model AI"
+                        android:text="@string/settings_api_key_models"
                         android:textColor="@color/text"
                         android:textSize="14sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -481,7 +481,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Kunci API, penyedia &amp; pilihan model"
+                        android:text="@string/settings_api_key_models_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
@@ -491,14 +491,14 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Buka pengaturan AI"/>
+                    android:contentDescription="@string/cd_open_ai_settings"/>
             </LinearLayout>
         </LinearLayout>
 
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Keamanan, profil &amp; diagnostik"
+            android:text="@string/settings_section_sec_diag"
             android:textColor="@color/text_tertiary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -551,7 +551,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Atur profil performa khusus per aplikasi"
+                        android:text="@string/settings_app_profiles_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
@@ -561,7 +561,7 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Buka profil aplikasi"/>
+                    android:contentDescription="@string/cd_open_app_profiles"/>
             </LinearLayout>
 
             <View
@@ -600,7 +600,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Keamanan &amp; Jaringan"
+                        android:text="@string/settings_sec_net_title"
                         android:textColor="@color/text"
                         android:textSize="14sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -609,7 +609,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Audit sistem, izin privasi, AdBlocker &amp; DNS"
+                        android:text="@string/settings_sec_net_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
@@ -619,7 +619,7 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Buka keamanan"/>
+                    android:contentDescription="@string/cd_open_security"/>
             </LinearLayout>
 
             <View
@@ -658,7 +658,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Diagnostik &amp; Info Perangkat"
+                        android:text="@string/settings_diag_title"
                         android:textColor="@color/text"
                         android:textSize="14sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -668,7 +668,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Statistik langsung, sensor, kernel &amp; root"
+                        android:text="@string/settings_diag_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
@@ -678,7 +678,7 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Buka diagnostik"/>
+                    android:contentDescription="@string/cd_open_diagnostics"/>
             </LinearLayout>
 
             <View
@@ -726,7 +726,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Catatan aktivitas mesin termal &amp; sistem"
+                        android:text="@string/settings_logs_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
@@ -736,7 +736,7 @@
                     android:layout_height="16dp"
                     android:src="@drawable/ic_chevron_right"
                     app:tint="@color/text_tertiary"
-                    android:contentDescription="Buka log"/>
+                    android:contentDescription="@string/cd_open_logs"/>
             </LinearLayout>
         </LinearLayout>
 
@@ -772,7 +772,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Simpan arsip log"
+                    android:text="@string/settings_save_log_archive"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"/>
             </LinearLayout>
@@ -795,7 +795,7 @@
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:text="Cadangkan"
+                    android:text="@string/settings_backup_title"
                     android:textColor="@color/text"
                     android:textSize="13sp"
                     android:fontFamily="sans-serif-medium"/>
@@ -804,7 +804,7 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="2dp"
-                    android:text="Ekspor / impor setelan"
+                    android:text="@string/settings_backup_desc"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"/>
             </LinearLayout>

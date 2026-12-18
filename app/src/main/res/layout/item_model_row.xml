@@ -29,7 +29,7 @@
             android:layout_gravity="center"
             android:src="@drawable/ic_nav_ai"
             app:tint="@color/text_secondary"
-            android:contentDescription="Model AI"/>
+            android:contentDescription="@string/cd_ai_model"/>
     </FrameLayout>
 
     <LinearLayout
@@ -68,7 +68,7 @@
         android:paddingHorizontal="8dp"
         android:paddingVertical="3dp"
         android:background="@drawable/badge_bg"
-        android:text="Gratis"
+        android:text="@string/action_free"
         android:textColor="@color/text_secondary"
         android:textSize="11sp"
         android:fontFamily="sans-serif-medium"
@@ -82,5 +82,5 @@
         android:src="@drawable/ic_ai_check"
         app:tint="@color/bg"
         android:visibility="gone"
-        android:contentDescription="Dipilih"/>
+        android:contentDescription="@string/cd_selected"/>
 </LinearLayout>

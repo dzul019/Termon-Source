@@ -25,6 +25,7 @@ import com.google.android.material.button.MaterialButton;
 import com.ilmi.termon.R;
 import com.ilmi.termon.ui.widget.AnimatedTermonLogoView;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 
 public class OnboardingActivity extends AppCompatActivity {
     private ViewPager2 viewPager;
@@ -32,6 +33,7 @@ public class OnboardingActivity extends AppCompatActivity {
     private TextView pageIndicator, btnSkip;
     private PillIndicatorView pillIndicator;
     private int currentPage = 0;
+    private boolean finishing = false;
 
     private final int[] icons = {
         R.drawable.ic_nav_thermal,
@@ -39,27 +41,41 @@ public class OnboardingActivity extends AppCompatActivity {
         R.drawable.ic_security
     };
 
-    private final String[] titles = {
-        "Pantau HP Langsung dari Sensornya",
-        "Game Space & Jendela Melayang",
-        "Asisten AI & Privasi di Tangan Sendiri"
-    };
-
-    private final String[] descriptions = {
-        "Cek suhu CPU, baterai, pemakaian RAM, dan kecepatan prosesor secara langsung. Semua angka dibaca apa adanya dari sistem, bukan angka perkiraan.",
-        "Atur profil per game, tampilkan HUD FPS di pojok layar, buka aplikasi lain di jendela pop-up, sampai efek suara mic saat rekam layar.",
-        "Pakai API key pribadi untuk coding di sandbox atau kontrol layar, plus cek izin aplikasi dan hapus metadata lokasi foto sebelum dikirim."
-    };
-
-    private final String[] notes = {
-        "Langsung jalan tanpa root. Jika ada sensor yang dikunci pabrikan, tampil apa adanya.",
-        "Fitur tambahan berjalan lewat Shizuku. Opsi kernel dan bypass charging baru aktif kalau HP sudah root.",
-        "Tanpa akun dan tanpa server pelacak. Kunci API, obrolan, dan pengaturan hanya tersimpan di HP kamu."
-    };
+    private String[] titles;
+    private String[] descriptions;
+    private String[] notes;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        titles = new String[] {
+            Lang.t(this, "Monitor Your Phone Straight from Its Sensors", "Pantau HP Langsung dari Sensornya"),
+            Lang.t(this, "Game Space & Floating Windows", "Game Space & Jendela Melayang"),
+            Lang.t(this, "AI Agent & Privacy in Your Own Hands", "AI Agent & Privasi di Tangan Sendiri")
+        };
+        descriptions = new String[] {
+            Lang.t(this,
+                "Check CPU temperature, battery, RAM usage, and processor speed live. Every number is read directly from the system, not estimated.",
+                "Cek suhu CPU, baterai, pemakaian RAM, dan kecepatan prosesor secara langsung. Semua angka dibaca apa adanya dari sistem, bukan angka perkiraan."),
+            Lang.t(this,
+                "Configure per-game profiles, display an FPS HUD on screen, open other apps in pop-up windows, and add mic voice effects while screen recording.",
+                "Atur profil per game, tampilkan HUD FPS di pojok layar, buka aplikasi lain di jendela pop-up, sampai efek suara mic saat rekam layar."),
+            Lang.t(this,
+                "Use your own API Key for coding in a Sandbox or screen control, plus inspect app permissions and strip photo location metadata before sharing.",
+                "Pakai API Key pribadi untuk coding di Sandbox atau kontrol layar, plus cek izin aplikasi dan hapus metadata lokasi foto sebelum dikirim.")
+        };
+        notes = new String[] {
+            Lang.t(this,
+                "Works out of the box without Root. If a sensor is locked by the manufacturer, it is shown as-is.",
+                "Langsung jalan tanpa Root. Jika ada sensor yang dikunci pabrikan, tampil apa adanya."),
+            Lang.t(this,
+                "Extra features run via Shizuku. Kernel options and Bypass Charging activate when your device is rooted.",
+                "Fitur tambahan berjalan lewat Shizuku. Opsi kernel dan Bypass Charging baru aktif kalau HP sudah Root."),
+            Lang.t(this,
+                "No account and no tracking servers. Your API Key, chats, and settings stay only on your device.",
+                "Tanpa akun dan tanpa server pelacak. API Key, obrolan, dan pengaturan hanya tersimpan di HP kamu.")
+        };
+
         Window window = getWindow();
         WindowCompat.setDecorFitsSystemWindows(window, false);
         window.setStatusBarColor(Color.TRANSPARENT);
@@ -141,6 +157,7 @@ public class OnboardingActivity extends AppCompatActivity {
             }
         });
 
+        btnSkip.setText(Lang.t(this, "Skip", "Lewati"));
         btnSkip.setOnClickListener(v -> {
             HapticFeedback.tap(v);
             finishOnboarding();
@@ -160,7 +177,7 @@ public class OnboardingActivity extends AppCompatActivity {
 
     private void updateUI(boolean animate) {
         boolean last = (currentPage == titles.length - 1);
-        btnNext.setText(last ? "Mulai Pakai Termon" : "Lanjut");
+        btnNext.setText(last ? Lang.t(this, "Start Using Termon", "Mulai Pakai Termon") : Lang.t(this, "Next", "Lanjut"));
         btnSkip.setEnabled(!last);
         btnSkip.setClickable(!last);
         float targetSkipAlpha = last ? 0f : 1f;
@@ -189,6 +206,8 @@ public class OnboardingActivity extends AppCompatActivity {
     }
 
     private void finishOnboarding() {
+        if (finishing) return;
+        finishing = true;
         getSharedPreferences("onboarding", MODE_PRIVATE)
             .edit()
             .putBoolean("completed", true)

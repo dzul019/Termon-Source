@@ -27,7 +27,7 @@
             android:src="@drawable/ic_nav_back"
             android:padding="9dp"
             android:scaleType="fitCenter"
-            android:contentDescription="Kembali"/>
+            android:contentDescription="@string/cd_back"/>
 
         <LinearLayout
             android:layout_width="0dp"
@@ -38,7 +38,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Profil Aplikasi"
+                android:text="@string/app_profiles"
                 android:textColor="@color/text"
                 android:textSize="21sp"
                 android:textStyle="bold"/>
@@ -48,7 +48,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Memindai aplikasi terpasang..."
+                android:text="@string/profiles_scanning"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"/>
         </LinearLayout>
@@ -60,7 +60,7 @@
         android:layout_height="48dp"
         android:layout_marginBottom="10dp"
         android:background="@drawable/input_field_bg"
-        android:hint="Cari aplikasi terpasang..."
+        android:hint="@string/profiles_search_hint"
         android:textColor="@color/text"
         android:textColorHint="@color/text_tertiary"
         android:textSize="13sp"

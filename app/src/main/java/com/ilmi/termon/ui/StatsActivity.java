@@ -17,12 +17,14 @@ import com.google.android.material.button.MaterialButton;
 import com.ilmi.termon.NativeBridge;
 import com.ilmi.termon.R;
 import com.ilmi.termon.config.ProfileState;
+import com.ilmi.termon.core.ChargingManager;
 import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.core.ShizukuBridge;
 import com.ilmi.termon.core.TermonModuleManager;
 import com.ilmi.termon.core.ThermalMap;
 import com.ilmi.termon.ui.adapter.StatsAdapter;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.io.BufferedReader;
 import java.io.FileReader;
 import java.util.ArrayList;
@@ -35,8 +37,10 @@ public class StatsActivity extends AppCompatActivity {
     private TextView tvDeviceModelTitle, tvDeviceKernelDetail;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final java.util.concurrent.ExecutorService statsExec = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicLong pollGeneration = new java.util.concurrent.atomic.AtomicLong(0L);
     private volatile boolean statsStopped = false;
     private volatile boolean deviceRooted = false;
+    private com.google.android.material.bottomsheet.BottomSheetDialog activeSensorDialog;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -80,16 +84,24 @@ public class StatsActivity extends AppCompatActivity {
                         android.hardware.Sensor.TYPE_PROXIMITY,
                         android.hardware.Sensor.TYPE_MAGNETIC_FIELD
                     };
-                    String[] names = {"Akselerometer", "Giroskop", "Sensor Cahaya", "Sensor Jarak", "Kompas Magnetik"};
+                    String[] names = {Lang.t(this, "Accelerometer", "Akselerometer"), Lang.t(this, "Gyroscope", "Giroskop"), Lang.t(this, "Light Sensor", "Sensor Cahaya"), Lang.t(this, "Proximity Sensor", "Sensor Jarak"), Lang.t(this, "Magnetic Compass", "Kompas Magnetik")};
                     for (int idx = 0; idx < types.length; idx++) {
                         android.hardware.Sensor s = sm.getDefaultSensor(types[idx]);
-                        sb.append(names[idx]).append(": ").append(s != null ? "Tersedia" : "Tidak ada").append("\n");
+                        sb.append(names[idx]).append(": ").append(s != null ? Lang.t(this, "Available", "Tersedia") : Lang.t(this, "Not available", "Tidak ada")).append("\n");
                     }
-                    sb.append("\nTotal sensor terdeteksi: ").append(sm.getSensorList(android.hardware.Sensor.TYPE_ALL).size());
+                    sb.append(Lang.t(this, "\nTotal sensors detected: ", "\nTotal sensor terdeteksi: ")).append(sm.getSensorList(android.hardware.Sensor.TYPE_ALL).size());
                 } else {
-                    sb.append("Layanan sensor tidak tersedia.");
+                    sb.append(Lang.t(this, "Sensor service unavailable.", "Layanan sensor tidak tersedia."));
+                }
+                if (activeSensorDialog != null) {
+                    try { if (activeSensorDialog.isShowing()) activeSensorDialog.dismiss(); } catch (Throwable ignored) {}
+                    activeSensorDialog = null;
                 }
                 com.google.android.material.bottomsheet.BottomSheetDialog bsd = new com.google.android.material.bottomsheet.BottomSheetDialog(this);
+                activeSensorDialog = bsd;
+                bsd.setOnDismissListener(dialog -> {
+                    if (activeSensorDialog == bsd) activeSensorDialog = null;
+                });
                 android.widget.LinearLayout box = new android.widget.LinearLayout(this);
                 box.setOrientation(android.widget.LinearLayout.VERTICAL);
                 float d = getResources().getDisplayMetrics().density;
@@ -98,7 +110,7 @@ public class StatsActivity extends AppCompatActivity {
                 box.setBackgroundColor(androidx.core.content.ContextCompat.getColor(this, R.color.card));
 
                 android.widget.TextView titleTv = new android.widget.TextView(this);
-                titleTv.setText("Hasil Cek Sensor");
+                titleTv.setText(Lang.t(this, "Sensor Check Result", "Hasil Cek Sensor"));
                 titleTv.setTextColor(androidx.core.content.ContextCompat.getColor(this, R.color.text));
                 titleTv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 17f);
                 titleTv.setTypeface(null, android.graphics.Typeface.BOLD);
@@ -116,7 +128,7 @@ public class StatsActivity extends AppCompatActivity {
                 box.addView(bodyTv);
 
                 com.google.android.material.button.MaterialButton closeBtn = new com.google.android.material.button.MaterialButton(this);
-                closeBtn.setText("Tutup");
+                closeBtn.setText(Lang.t(this, "Close", "Tutup"));
                 closeBtn.setAllCaps(false);
                 closeBtn.setCornerRadius(Math.round(12 * d));
                 closeBtn.setOnClickListener(v2 -> bsd.dismiss());
@@ -148,6 +160,7 @@ public class StatsActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         statsStopped = false;
+        pollGeneration.incrementAndGet();
         loadDeviceAndRootInfo();
         handler.removeCallbacks(updateLoop);
         handler.post(updateLoop);
@@ -155,6 +168,8 @@ public class StatsActivity extends AppCompatActivity {
 
     @Override
     protected void onPause() {
+        statsStopped = true;
+        pollGeneration.incrementAndGet();
         handler.removeCallbacks(updateLoop);
         super.onPause();
     }
@@ -180,8 +195,8 @@ public class StatsActivity extends AppCompatActivity {
             final String detail = "Android " + Build.VERSION.RELEASE + " (SDK " + Build.VERSION.SDK_INT + ") · " + abi
                 + "\nHardware: " + Build.HARDWARE + " / " + Build.BOARD
                 + "\nKernel: " + System.getProperty("os.version", "-")
-                + "\nAkses Root: " + (rooted ? "Aktif" : "Standar")
-                + (rooted ? (" · Modul: " + (modReady ? "Aktif" : "Belum Terpasang")) : "");
+                + "\n" + Lang.t(this, "Root Access: ", "Akses Root: ") + (rooted ? Lang.t(this, "Active", "Aktif") : Lang.t(this, "Standard", "Standar"))
+                + (rooted ? (" · " + Lang.t(this, "Module: ", "Module: ") + (modReady ? Lang.t(this, "Active", "Aktif") : Lang.t(this, "Not Installed", "Belum Terpasang"))) : "");
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
                 if (tvDeviceKernelDetail != null) tvDeviceKernelDetail.setText(detail);
@@ -191,17 +206,17 @@ public class StatsActivity extends AppCompatActivity {
 
     private void loadInitialStats() {
         List<StatsAdapter.StatItem> items = new ArrayList<>();
-        items.add(new StatsAdapter.StatItem("Suhu CPU", "--°C", R.drawable.ic_tel_cpu));
-        items.add(new StatsAdapter.StatItem("Suhu GPU", "--°C", R.drawable.ic_tel_gpu));
-        items.add(new StatsAdapter.StatItem("Suhu Baterai", "--°C", R.drawable.ic_tel_battery));
-        items.add(new StatsAdapter.StatItem("Frekuensi CPU", "--", R.drawable.ic_hud_cpu));
-        items.add(new StatsAdapter.StatItem("Baterai", "--%", R.drawable.ic_tel_battery));
-        items.add(new StatsAdapter.StatItem("Penggunaan RAM", "--", R.drawable.ic_gs_ram));
-        items.add(new StatsAdapter.StatItem("Profil Aktif", ProfileState.getModeLabel(ProfileState.getMode(this)), R.drawable.ic_gs_hz));
-        items.add(new StatsAdapter.StatItem("Optimasi Jaringan", "--", R.drawable.ic_sec_port));
+        items.add(new StatsAdapter.StatItem(Lang.t(this, "CPU Temperature", "Suhu CPU"), "--°C", R.drawable.ic_tel_cpu));
+        items.add(new StatsAdapter.StatItem(Lang.t(this, "GPU Temperature", "Suhu GPU"), "--°C", R.drawable.ic_tel_gpu));
+        items.add(new StatsAdapter.StatItem(Lang.t(this, "Battery Temperature", "Suhu Baterai"), "--°C", R.drawable.ic_tel_battery));
+        items.add(new StatsAdapter.StatItem(Lang.t(this, "CPU Frequency", "Frekuensi CPU"), "--", R.drawable.ic_hud_cpu));
+        items.add(new StatsAdapter.StatItem(Lang.t(this, "Battery", "Baterai"), "--%", R.drawable.ic_tel_battery));
+        items.add(new StatsAdapter.StatItem(Lang.t(this, "RAM Usage", "Penggunaan RAM"), "--", R.drawable.ic_gs_ram));
+        items.add(new StatsAdapter.StatItem(Lang.t(this, "Active Profile", "Profil Aktif"), ProfileState.getModeLabel(ProfileState.getMode(this)), R.drawable.ic_gs_hz));
+        items.add(new StatsAdapter.StatItem(Lang.t(this, "Network Optimization", "Optimasi Jaringan"), "--", R.drawable.ic_sec_port));
         items.add(new StatsAdapter.StatItem("Bypass Charging", "--", R.drawable.ic_gs_bypass));
-        items.add(new StatsAdapter.StatItem("Mode Smart", ProfileState.isSmartModeEnabled(this) ? "Aktif" : "Manual", R.drawable.ic_tile_smart));
-        items.add(new StatsAdapter.StatItem("Batas Suhu Termal", ProfileState.getThermalAlertLimit(this) + "°C", R.drawable.ic_nav_thermal));
+        items.add(new StatsAdapter.StatItem("Smart Mode", ProfileState.isSmartModeEnabled(this) ? Lang.t(this, "Active", "Aktif") : "Manual", R.drawable.ic_tile_smart));
+        items.add(new StatsAdapter.StatItem(Lang.t(this, "Thermal Alert Limit", "Batas Suhu Thermal"), ProfileState.getThermalAlertLimit(this) + "°C", R.drawable.ic_nav_thermal));
         statsAdapter.setStats(items);
     }
 
@@ -230,7 +245,7 @@ public class StatsActivity extends AppCompatActivity {
             String parsed = parseFreqKhz(out);
             if (parsed != null) return parsed;
         }
-        return "Tidak terbaca";
+        return Lang.t(this, "Unavailable", "Tidak terbaca");
     }
 
     private String readTcpCc() {
@@ -263,9 +278,10 @@ public class StatsActivity extends AppCompatActivity {
         @Override
         public void run() {
             if (statsStopped || isFinishing() || isDestroyed()) return;
+            final long gen = pollGeneration.get();
             try {
                 statsExec.execute(() -> {
-                    if (statsStopped) return;
+                    if (statsStopped || pollGeneration.get() != gen) return;
                     final int cpuTemp = ThermalMap.cpuTemp();
                     int gTemp = ThermalMap.gpuTemp();
                     if (gTemp <= 0) {
@@ -294,21 +310,29 @@ public class StatsActivity extends AppCompatActivity {
                     final String tcpCc = readTcpCc();
                     final String netStatus;
                     if (!bbrPref) {
-                        netStatus = tcpCc != null ? ("Standar (" + tcpCc + ")") : "Nonaktif";
+                        netStatus = tcpCc != null ? (Lang.t(StatsActivity.this, "Default (", "Standar (") + tcpCc + ")") : Lang.t(StatsActivity.this, "Off", "Nonaktif");
                     } else if ("bbr".equalsIgnoreCase(tcpCc)) {
-                        netStatus = "Aktif (BBR)";
+                        netStatus = Lang.t(StatsActivity.this, "Active (BBR)", "Aktif (BBR)");
                     } else if (rootedNow) {
-                        netStatus = tcpCc != null ? ("Preferensi (" + tcpCc + ")") : "Preferensi aktif";
+                        netStatus = tcpCc != null ? (Lang.t(StatsActivity.this, "Preference (", "Preferensi (") + tcpCc + ")") : Lang.t(StatsActivity.this, "Preference active", "Preferensi aktif");
                     } else {
-                        netStatus = "Preferensi (butuh root)";
+                        netStatus = Lang.t(StatsActivity.this, "Preference (requires Root)", "Preferensi (butuh Root)");
                     }
                     final boolean bypassPref = ProfileState.isBypassEnabled(StatsActivity.this);
-                    final String bypassStatus = !bypassPref
-                        ? "Nonaktif"
-                        : (rootedNow ? "Preferensi aktif" : "Preferensi (butuh root)");
+                    final boolean bypassSupported = rootedNow && ChargingManager.isBypassSupported();
+                    final String bypassStatus;
+                    if (rootedNow && !bypassSupported) {
+                        bypassStatus = Lang.t(StatsActivity.this, "Not supported by kernel", "Tidak didukung kernel");
+                    } else if (!bypassPref) {
+                        bypassStatus = Lang.t(StatsActivity.this, "Off", "Nonaktif");
+                    } else if (rootedNow) {
+                        bypassStatus = Lang.t(StatsActivity.this, "Active", "Aktif");
+                    } else {
+                        bypassStatus = Lang.t(StatsActivity.this, "Preference (requires Root)", "Preferensi (butuh Root)");
+                    }
 
                     runOnUiThread(() -> {
-                        if (statsStopped || isFinishing() || isDestroyed()) return;
+                        if (statsStopped || pollGeneration.get() != gen || isFinishing() || isDestroyed()) return;
                         statsAdapter.updateStat(0, cpuTemp > 0 ? (cpuTemp + "°C") : "N/A");
                         statsAdapter.updateStat(1, gpuTemp > 0 ? (gpuTemp + "°C") : "N/A");
                         statsAdapter.updateStat(2, batTemp > 0 ? (batTemp + "°C") : "N/A");
@@ -318,8 +342,9 @@ public class StatsActivity extends AppCompatActivity {
                         statsAdapter.updateStat(6, ProfileState.getModeLabel(ProfileState.getMode(StatsActivity.this)));
                         statsAdapter.updateStat(7, netStatus);
                         statsAdapter.updateStat(8, bypassStatus);
-                        statsAdapter.updateStat(9, ProfileState.isSmartModeEnabled(StatsActivity.this) ? "Aktif" : "Manual");
+                        statsAdapter.updateStat(9, ProfileState.isSmartModeEnabled(StatsActivity.this) ? Lang.t(StatsActivity.this, "Active", "Aktif") : "Manual");
                         statsAdapter.updateStat(10, ProfileState.getThermalAlertLimit(StatsActivity.this) + "°C");
+                        handler.removeCallbacks(updateLoop);
                         handler.postDelayed(updateLoop, 2000);
                     });
                 });
@@ -330,7 +355,12 @@ public class StatsActivity extends AppCompatActivity {
     @Override
     protected void onDestroy() {
         statsStopped = true;
+        pollGeneration.incrementAndGet();
         handler.removeCallbacks(updateLoop);
+        if (activeSensorDialog != null) {
+            try { if (activeSensorDialog.isShowing()) activeSensorDialog.dismiss(); } catch (Throwable ignored) {}
+            activeSensorDialog = null;
+        }
         statsExec.shutdownNow();
         super.onDestroy();
     }

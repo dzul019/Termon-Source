@@ -1,11 +1,13 @@
 package com.ilmi.termon.ui;
 
 import android.animation.AnimatorSet;
+import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.util.TypedValue;
@@ -31,6 +33,7 @@ import com.ilmi.termon.security.KernelSecurityAuditor;
 import com.ilmi.termon.security.SecurityScanner;
 import com.ilmi.termon.security.SecurityToolkit;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -74,9 +77,13 @@ public class SecurityNetworkActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_security_network);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            try { getWindow().setHideOverlayWindows(true); } catch (Throwable ignored) {}
+        }
         androidx.core.view.WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         View decorContent = findViewById(android.R.id.content);
         if (decorContent != null) {
+            decorContent.setFilterTouchesWhenObscured(true);
             androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(decorContent, (v, insets) -> {
                 androidx.core.graphics.Insets bars = insets.getInsets(androidx.core.view.WindowInsetsCompat.Type.systemBars());
                 v.setPadding(bars.left, bars.top, bars.right, bars.bottom);
@@ -86,24 +93,24 @@ public class SecurityNetworkActivity extends AppCompatActivity {
 
         exifPhotoPicker = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
             if (uri == null) return;
-            Toast.makeText(this, "Membersihkan metadata EXIF...", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Lang.t(this, "Stripping EXIF metadata...", "Membersihkan metadata EXIF..."), Toast.LENGTH_SHORT).show();
             runBg(() -> {
                 String res = SecurityToolkit.stripPhotoExif(this, uri);
-                runUi(() -> BottomSheetHelper.showConfirm(this, "Hapus Info Foto", res, "Tutup", false, null));
+                runUi(() -> BottomSheetHelper.showConfirm(this, Lang.t(this, "Strip Photo Metadata", "Hapus Info Foto"), res, Lang.t(this, "Close", "Tutup"), false, null));
             });
         });
 
         shaFilePicker = registerForActivityResult(new ActivityResultContracts.GetContent(), uri -> {
             if (uri == null) return;
-            Toast.makeText(this, "Menghitung SHA-256...", Toast.LENGTH_SHORT).show();
+            Toast.makeText(this, Lang.t(this, "Computing SHA-256...", "Menghitung SHA-256..."), Toast.LENGTH_SHORT).show();
             runBg(() -> {
                 String res = SecurityToolkit.computeSha256(this, uri);
-                runUi(() -> BottomSheetHelper.showConfirm(this, "Checksum SHA-256", res != null ? res : "Gagal membaca berkas.", "Salin", false, () -> {
+                runUi(() -> BottomSheetHelper.showConfirm(this, Lang.t(this, "SHA-256 Checksum", "Checksum SHA-256"), res != null ? res : Lang.t(this, "Failed to read file.", "Gagal membaca berkas."), Lang.t(this, "Copy", "Salin"), false, () -> {
                     if (res != null) {
                         ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                         if (cm != null) {
                             cm.setPrimaryClip(ClipData.newPlainText("sha256", res));
-                            Toast.makeText(this, "SHA-256 disalin", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, Lang.t(this, "SHA-256 copied", "SHA-256 disalin"), Toast.LENGTH_SHORT).show();
                         }
                     }
                 }));
@@ -175,8 +182,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         switchAdblock.setAlpha(rootedAd ? 1f : 0.55f);
         binding = false;
         tvAdblockSub.setText(rootedAd
-            ? ("Daftar blokir: " + StealthAdBlocker.getBlockedDomainCount() + " host iklan")
-            : "Perlu Root · Gunakan Private DNS di menu Jaringan untuk blokir iklan tanpa Root");
+            ? (Lang.t(this, "Blocklist: ", "Daftar blokir: ") + StealthAdBlocker.getBlockedDomainCount() + Lang.t(this, " ad hosts", " host iklan"))
+            : Lang.t(this, "Requires Root · Use Private DNS in Network menu to block ads without Root", "Perlu Root · Gunakan Private DNS di menu Jaringan untuk blokir iklan tanpa Root"));
 
         switchAdblock.setOnCheckedChangeListener((v, checked) -> {
             if (binding) return;
@@ -185,7 +192,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 binding = true;
                 switchAdblock.setChecked(false);
                 binding = false;
-                Toast.makeText(this, "Blokir Iklan Host memerlukan akses Root (pakai Private DNS untuk non-root)", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Host Ad Blocker requires Root access (use Private DNS for Non-Root)", "Blokir Iklan Host memerlukan akses Root (pakai Private DNS untuk Non-Root)"), Toast.LENGTH_SHORT).show();
                 return;
             }
             runBg(() -> {
@@ -197,8 +204,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                         binding = false;
                     }
                     String msg = checked
-                        ? (ok ? "Blokir Iklan Host Aktif" : "Gagal mengaktifkan Blokir Iklan Host")
-                        : "Blokir Iklan Host Nonaktif";
+                        ? (ok ? Lang.t(this, "Host Ad Blocker Active", "Blokir Iklan Host Aktif") : Lang.t(this, "Failed to enable Host Ad Blocker", "Gagal mengaktifkan Blokir Iklan Host"))
+                        : Lang.t(this, "Host Ad Blocker Off", "Blokir Iklan Host Nonaktif");
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
                     refreshSummary();
                 });
@@ -208,24 +215,24 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         btnAddWhitelist.setOnClickListener(v -> {
             HapticFeedback.tap(v);
             if (!RootHandler.isRooted()) {
-                Toast.makeText(this, "Whitelist Host memerlukan akses Root", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Host Whitelist requires Root access", "Whitelist Host memerlukan akses Root"), Toast.LENGTH_SHORT).show();
                 return;
             }
             BottomSheetHelper.showInput(
                 this,
-                "Tambah Whitelist Domain",
-                "Domain yang masuk whitelist tidak akan diblokir oleh Blokir Iklan Host.",
-                "contoh: ads.example.com",
-                "Simpan",
+                Lang.t(this, "Add Domain Whitelist", "Tambah Whitelist Domain"),
+                Lang.t(this, "Whitelisted domains will not be blocked by the Host Ad Blocker.", "Domain yang masuk whitelist tidak akan diblokir oleh Blokir Iklan Host."),
+                Lang.t(this, "e.g. ads.example.com", "contoh: ads.example.com"),
+                Lang.t(this, "Save", "Simpan"),
                 dom -> {
                     String clean = dom != null ? dom.trim().toLowerCase(java.util.Locale.US) : "";
                     if (!clean.matches("^[a-z0-9.-]+\\.[a-z]{2,}$") || clean.contains("..")) {
-                        Toast.makeText(this, "Format domain tidak valid", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, Lang.t(this, "Invalid domain format", "Format domain tidak valid"), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     runBg(() -> {
                         StealthAdBlocker.addWhitelist(this, clean);
-                        runUi(() -> Toast.makeText(this, "Ditambahkan ke whitelist: " + clean, Toast.LENGTH_SHORT).show());
+                        runUi(() -> Toast.makeText(this, Lang.t(this, "Added to whitelist: ", "Ditambahkan ke whitelist: ") + clean, Toast.LENGTH_SHORT).show());
                     });
                 }
             );
@@ -241,13 +248,13 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             if (scanning) return;
             HapticFeedback.tap(v);
             if (!RootHandler.isRooted()) {
-                Toast.makeText(this, "Pembersihan ancaman sistem memerlukan akses Root", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "System threat cleanup requires Root access", "Pembersihan ancaman sistem memerlukan akses Root"), Toast.LENGTH_SHORT).show();
                 return;
             }
             scanning = true;
             setScanControlsEnabled(false);
-            updateScanBadge("MEMBERSIHKAN", R.color.orange);
-            tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Menjalankan pembersihan ancaman (Root)...");
+            updateScanBadge(Lang.t(this, "CLEANING", "MEMBERSIHKAN"), R.color.orange);
+            tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText(Lang.t(this, "Running threat cleanup (Root)...", "Menjalankan pembersihan ancaman (Root)..."));
             scanProgressBar.setVisibility(View.VISIBLE);
             scanProgressBar.setIndeterminate(true);
             runBg(() -> {
@@ -258,10 +265,10 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                     scanProgressBar.setIndeterminate(false);
                     AnimationHelper.animateProgress(scanProgressBar, 100);
                     btnCleanThreats.setVisibility(View.GONE);
-                    updateScanBadge("SELESAI", R.color.accent);
-                    tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Pembersihan selesai");
+                    updateScanBadge(Lang.t(this, "DONE", "SELESAI"), R.color.accent);
+                    tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText(Lang.t(this, "Cleanup complete", "Pembersihan selesai"));
                     tvScanSummaryBox.setVisibility(View.VISIBLE);
-                    tvScanSummaryBox.setText(res != null ? res.trim() : "Pembersihan ancaman selesai.");
+                    tvScanSummaryBox.setText(res != null ? res.trim() : Lang.t(this, "Threat cleanup complete.", "Pembersihan ancaman selesai."));
                 });
             });
         });
@@ -296,15 +303,15 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 boolean canAutoDns = com.ilmi.termon.core.RootHandler.isRooted() || com.ilmi.termon.core.ShizukuBridge.isReady();
                 String[] dnsOpts = canAutoDns
                     ? new String[]{
-                        "AdGuard DNS (dns.adguard-dns.com · Blokir Iklan)",
-                        "Cloudflare (one.one.one.one · Cepat)",
+                        Lang.t(this, "AdGuard DNS (dns.adguard-dns.com · Ad Block)", "AdGuard DNS (dns.adguard-dns.com · Blokir Iklan)"),
+                        Lang.t(this, "Cloudflare (one.one.one.one · Fast)", "Cloudflare (one.one.one.one · Cepat)"),
                         "Quad9 (dns.quad9.net · Anti Malware)",
-                        "Matikan Private DNS (Kembali Otomatis)"
+                        Lang.t(this, "Turn Off Private DNS (Reset to Auto)", "Matikan Private DNS (Kembali Otomatis)")
                     }
                     : new String[]{
-                        "Salin AdGuard DNS (dns.adguard-dns.com) & Buka Setelan",
-                        "Salin Cloudflare (one.one.one.one) & Buka Setelan",
-                        "Salin Quad9 (dns.quad9.net) & Buka Setelan"
+                        Lang.t(this, "Copy AdGuard DNS (dns.adguard-dns.com) & Open Settings", "Salin AdGuard DNS (dns.adguard-dns.com) & Buka Setelan"),
+                        Lang.t(this, "Copy Cloudflare (one.one.one.one) & Open Settings", "Salin Cloudflare (one.one.one.one) & Buka Setelan"),
+                        Lang.t(this, "Copy Quad9 (dns.quad9.net) & Open Settings", "Salin Quad9 (dns.quad9.net) & Buka Setelan")
                     };
                 String curDnsMode = "";
                 String curDnsHost = "";
@@ -324,16 +331,16 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                         else if (curDnsHost.contains("quad9")) curDnsIdx = 2;
                     }
                 } else if ("off".equals(curDnsMode)) {
-                    activeDnsLabel = "Nonaktif";
+                    activeDnsLabel = Lang.t(this, "Off", "Nonaktif");
                     if (canAutoDns) curDnsIdx = 3;
                 } else {
-                    activeDnsLabel = "Otomatis";
+                    activeDnsLabel = Lang.t(this, "Automatic", "Otomatis");
                     if (canAutoDns) curDnsIdx = 3;
                 }
                 String dnsSub = canAutoDns
-                    ? ("Aktif di HP: " + activeDnsLabel + " · Terapkan otomatis via Root/Shizuku.")
-                    : ("Aktif di HP: " + activeDnsLabel + " · Pilih host DNS lalu tempel di menu DNS Pribadi Android.");
-                BottomSheetHelper.showOptions(this, "Private DNS (Blokir Iklan)", dnsSub, dnsOpts, curDnsIdx, idx -> {
+                    ? (Lang.t(this, "Active on device: ", "Aktif di HP: ") + activeDnsLabel + Lang.t(this, " · Apply automatically via Root/Shizuku.", " · Terapkan otomatis via Root/Shizuku."))
+                    : (Lang.t(this, "Active on device: ", "Aktif di HP: ") + activeDnsLabel + Lang.t(this, " · Pick a DNS host then paste it in Android Private DNS settings.", " · Pilih host DNS lalu tempel di menu DNS Pribadi Android."));
+                BottomSheetHelper.showOptions(this, Lang.t(this, "Private DNS (Ad Blocker)", "Private DNS (Blokir Iklan)"), dnsSub, dnsOpts, curDnsIdx, idx -> {
                     if (canAutoDns && idx == 3) {
                         runBg(() -> {
                             String cmd = "settings put global private_dns_mode opportunistic 2>/dev/null";
@@ -346,7 +353,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                             try { after = Settings.Global.getString(getContentResolver(), "private_dns_mode"); } catch (Throwable ignored) {}
                             boolean ok = after == null || "opportunistic".equalsIgnoreCase(after.trim()) || "off".equalsIgnoreCase(after.trim());
                             runUi(() -> {
-                                Toast.makeText(this, ok ? "Private DNS dikembalikan ke Otomatis" : "Gagal mengubah Private DNS", Toast.LENGTH_SHORT).show();
+                                Toast.makeText(this, ok ? Lang.t(this, "Private DNS reset to Automatic", "Private DNS dikembalikan ke Otomatis") : Lang.t(this, "Failed to update Private DNS", "Gagal mengubah Private DNS"), Toast.LENGTH_SHORT).show();
                                 refreshSummary();
                             });
                         });
@@ -370,7 +377,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                             boolean ok = "hostname".equalsIgnoreCase(afterMode != null ? afterMode.trim() : "")
                                 && host.equalsIgnoreCase(afterHost != null ? afterHost.trim() : "");
                             runUi(() -> {
-                                Toast.makeText(this, ok ? ("Private DNS aktif: " + host) : "Gagal menerapkan Private DNS", Toast.LENGTH_LONG).show();
+                                Toast.makeText(this, ok ? (Lang.t(this, "Private DNS active: ", "Private DNS aktif: ") + host) : Lang.t(this, "Failed to apply Private DNS", "Gagal menerapkan Private DNS"), Toast.LENGTH_LONG).show();
                                 refreshSummary();
                             });
                         });
@@ -378,11 +385,13 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                     }
                     ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
                     if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("private_dns", host));
-                    Toast.makeText(this, host + " disalin, tempel di DNS Pribadi", Toast.LENGTH_LONG).show();
+                    Toast.makeText(this, host + Lang.t(this, " copied, paste in Private DNS settings", " disalin, tempel di DNS Pribadi"), Toast.LENGTH_LONG).show();
                     try {
                         startActivity(new Intent(Settings.ACTION_WIRELESS_SETTINGS));
                     } catch (Throwable ignored) {
-                        startActivity(new Intent(Settings.ACTION_SETTINGS));
+                        try {
+                            startActivity(new Intent(Settings.ACTION_SETTINGS));
+                        } catch (Exception ignored2) {}
                     }
                 });
             });
@@ -441,7 +450,11 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             AnimationHelper.attachPressScale(rowExif);
             rowExif.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
-                exifPhotoPicker.launch("image/*");
+                try {
+                    exifPhotoPicker.launch("image/*");
+                } catch (ActivityNotFoundException e) {
+                    Toast.makeText(this, Lang.t(this, "File picker unavailable", "Pemilih berkas tidak tersedia"), Toast.LENGTH_SHORT).show();
+                }
             });
         }
 
@@ -450,16 +463,20 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             AnimationHelper.attachPressScale(rowUrlHash);
             rowUrlHash.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
-                String[] opts = {"Periksa Tautan (Phishing / Redirect)", "Hitung SHA-256 Berkas (APK / ZIP)"};
-                BottomSheetHelper.showOptions(this, "Pemeriksa Tautan & Berkas", "Pilih jenis pemeriksaan lokal:", opts, -1, idx -> {
+                String[] opts = {Lang.t(this, "Inspect Link (Phishing / Redirect)", "Periksa Tautan (Phishing / Redirect)"), Lang.t(this, "Compute File SHA-256 (APK / ZIP)", "Hitung SHA-256 Berkas (APK / ZIP)")};
+                BottomSheetHelper.showOptions(this, Lang.t(this, "Link & File Inspector", "Pemeriksa Tautan & Berkas"), Lang.t(this, "Choose a local inspection type:", "Pilih jenis pemeriksaan lokal:"), opts, -1, idx -> {
                     if (idx == 0) {
-                        BottomSheetHelper.showInput(this, "Cek Keamanan Tautan", "Tempel URL untuk memeriksa HTTPS, pemendek link, dan indikator phishing.", "https://contoh.com", "Periksa", url -> {
+                        BottomSheetHelper.showInput(this, Lang.t(this, "Link Safety Check", "Cek Keamanan Tautan"), Lang.t(this, "Paste a URL to check HTTPS, URL shorteners, and phishing indicators.", "Tempel URL untuk memeriksa HTTPS, pemendek link, dan indikator phishing."), "https://example.com", Lang.t(this, "Check", "Periksa"), url -> {
                             String res = SecurityToolkit.analyzeUrl(url);
                             lastAuditContext = res;
-                            BottomSheetHelper.showConfirm(this, "Hasil Cek Tautan", res, "Tutup", false, null);
+                            BottomSheetHelper.showConfirm(this, Lang.t(this, "Link Check Result", "Hasil Cek Tautan"), res, Lang.t(this, "Close", "Tutup"), false, null);
                         });
                     } else {
-                        shaFilePicker.launch("*/*");
+                        try {
+                            shaFilePicker.launch("*/*");
+                        } catch (ActivityNotFoundException e) {
+                            Toast.makeText(this, Lang.t(this, "File picker unavailable", "Pemilih berkas tidak tersedia"), Toast.LENGTH_SHORT).show();
+                        }
                     }
                 });
             });
@@ -471,7 +488,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             rowClip.setOnClickListener(v -> {
                 HapticFeedback.success(v);
                 boolean ok = SecurityToolkit.clearClipboard(this);
-                Toast.makeText(this, ok ? "Clipboard berhasil dibersihkan" : "Gagal membersihkan clipboard", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, ok ? Lang.t(this, "Clipboard cleared", "Clipboard berhasil dibersihkan") : Lang.t(this, "Failed to clear clipboard", "Gagal membersihkan clipboard"), Toast.LENGTH_SHORT).show();
             });
         }
     }
@@ -486,7 +503,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             rowFw.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 if (!RootHandler.isRooted()) {
-                    Toast.makeText(this, "Firewall Per-Aplikasi memerlukan akses Root", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.t(this, "Per-App Firewall requires Root access", "Firewall Per-Aplikasi memerlukan akses Root"), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 openFirewallPicker();
@@ -499,14 +516,14 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             rowConn.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 if (!RootHandler.isRooted()) {
-                    Toast.makeText(this, "Koneksi Aktif memerlukan akses Root", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.t(this, "Live Connections requires Root access", "Koneksi Aktif memerlukan akses Root"), Toast.LENGTH_SHORT).show();
                     return;
                 }
-                Toast.makeText(this, "Membaca koneksi aktif...", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Reading live connections...", "Membaca koneksi aktif..."), Toast.LENGTH_SHORT).show();
                 runBg(() -> {
                     String res = SecurityToolkit.getLiveConnectionsRoot();
                     lastAuditContext = res;
-                    runUi(() -> BottomSheetHelper.showConfirm(this, "Koneksi Aktif (Root)", res, "Tutup", false, null));
+                    runUi(() -> BottomSheetHelper.showConfirm(this, Lang.t(this, "Live Connections (Root)", "Koneksi Aktif (Root)"), res, Lang.t(this, "Close", "Tutup"), false, null));
                 });
             });
         }
@@ -526,18 +543,18 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             rowKernel.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 if (!com.ilmi.termon.core.RootHandler.isRooted()) {
-                    Toast.makeText(this, "Perlu akses Root untuk audit mendalam kernel & partisi", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.t(this, "Root access required for deep kernel & partition audit", "Perlu akses Root untuk audit mendalam kernel & partisi"), Toast.LENGTH_SHORT).show();
                     return;
                 }
-                Toast.makeText(this, "Memindai kernel, modul & partisi /system...", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Scanning kernel, modules & /system partition...", "Memindai kernel, Module & partisi /system..."), Toast.LENGTH_SHORT).show();
                 runBg(() -> {
                     KernelSecurityAuditor.DeepAuditReport rep = KernelSecurityAuditor.runFullAudit(this);
                     StringBuilder sb = new StringBuilder();
                     for (KernelSecurityAuditor.AuditItem it : rep.items) {
                         sb.append("[").append(it.status).append("] ").append(it.title).append("\n").append(it.evidence).append("\n\n");
                     }
-                    final String txt = sb.length() > 0 ? sb.toString().trim() : "Tidak ada anomali kernel/partisi terdeteksi.";
-                    runUi(() -> BottomSheetHelper.showConfirm(this, "Audit Kernel & Partisi (Root)", txt, "Tutup", false, null));
+                    final String txt = sb.length() > 0 ? sb.toString().trim() : Lang.t(this, "No kernel or partition anomalies detected.", "Tidak ada anomali kernel/partisi terdeteksi.");
+                    runUi(() -> BottomSheetHelper.showConfirm(this, Lang.t(this, "Kernel & Partition Audit (Root)", "Audit Kernel & Partisi (Root)"), txt, Lang.t(this, "Close", "Tutup"), false, null));
                 });
             });
         }
@@ -548,7 +565,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             rowQuarantine.setOnClickListener(v -> {
                 HapticFeedback.tap(v);
                 if (!RootHandler.isRooted()) {
-                    Toast.makeText(this, "Karantina Aplikasi memerlukan akses Root", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.t(this, "App Quarantine requires Root access", "Karantina Aplikasi memerlukan akses Root"), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 openQuarantinePicker();
@@ -561,16 +578,16 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             List<SecurityToolkit.AppEntry> apps = SecurityToolkit.listUserAppsForFirewall(this);
             runUi(() -> {
                 if (apps.isEmpty()) {
-                    Toast.makeText(this, "Tidak ada aplikasi pengguna ditemukan", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.t(this, "No user apps found", "Tidak ada aplikasi pengguna ditemukan"), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 int limit = apps.size();
                 String[] labels = new String[limit];
                 for (int i = 0; i < limit; i++) {
                     SecurityToolkit.AppEntry a = apps.get(i);
-                    labels[i] = (a.blocked ? "[DIBLOKIR] " : "") + a.label;
+                    labels[i] = (a.blocked ? Lang.t(this, "[BLOCKED] ", "[DIBLOKIR] ") : "") + a.label;
                 }
-                BottomSheetHelper.showOptions(this, "Firewall Per-Aplikasi (Root)", "Ketuk aplikasi untuk memblokir atau membuka akses internet di perangkat.", labels, -1, idx -> {
+                BottomSheetHelper.showOptions(this, Lang.t(this, "Per-App Firewall (Root)", "Firewall Per-Aplikasi (Root)"), Lang.t(this, "Tap an app to block or restore its internet access.", "Ketuk aplikasi untuk memblokir atau membuka akses internet di perangkat."), labels, -1, idx -> {
                     if (idx < 0 || idx >= limit) return;
                     SecurityToolkit.AppEntry chosen = apps.get(idx);
                     boolean nextBlock = !chosen.blocked;
@@ -578,8 +595,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                         boolean ok = SecurityToolkit.toggleAppFirewall(this, chosen.uid, nextBlock);
                         runUi(() -> Toast.makeText(
                             this,
-                            ok ? (chosen.label + (nextBlock ? " diblokir dari internet" : " diizinkan ke internet"))
-                               : "Butuh akses Root untuk menerapkan Firewall",
+                            ok ? (chosen.label + (nextBlock ? Lang.t(this, " blocked from internet", " diblokir dari internet") : Lang.t(this, " allowed internet access", " diizinkan ke internet")))
+                               : Lang.t(this, "Root access required to apply Firewall", "Butuh akses Root untuk menerapkan Firewall"),
                             Toast.LENGTH_SHORT
                         ).show());
                     });
@@ -590,29 +607,29 @@ public class SecurityNetworkActivity extends AppCompatActivity {
 
     private void openQuarantinePicker() {
         runBg(() -> {
-            List<SecurityToolkit.AppEntry> apps = SecurityToolkit.listUserAppsForFirewall(this);
+            List<SecurityToolkit.AppEntry> apps = SecurityToolkit.listUserAppsForFirewall(this, false);
             runUi(() -> {
                 if (apps.isEmpty()) return;
                 int limit = apps.size();
                 String[] labels = new String[limit];
                 for (int i = 0; i < limit; i++) labels[i] = apps.get(i).label;
-                BottomSheetHelper.showOptions(this, "Karantina Aplikasi (Root)", "Pilih aplikasi untuk dibekukan (suspend) atau diaktifkan lagi.", labels, -1, idx -> {
+                BottomSheetHelper.showOptions(this, Lang.t(this, "App Quarantine (Root)", "Karantina Aplikasi (Root)"), Lang.t(this, "Select an app to suspend or re-enable.", "Pilih aplikasi untuk dibekukan (suspend) atau diaktifkan lagi."), labels, -1, idx -> {
                     if (idx < 0 || idx >= limit) return;
                     SecurityToolkit.AppEntry chosen = apps.get(idx);
-                    String[] acts = {"Bekukan (Suspend)", "Aktifkan Kembali (Unsuspend)", "Hapus Aman (--user 0)"};
+                    String[] acts = {Lang.t(this, "Freeze (Suspend)", "Bekukan (Suspend)"), Lang.t(this, "Re-enable (Unsuspend)", "Aktifkan Kembali (Unsuspend)"), Lang.t(this, "Safe Remove (--user 0)", "Hapus Aman (--user 0)")};
                     BottomSheetHelper.showOptions(this, chosen.label, chosen.packageName, acts, -1, actIdx -> {
                         if (actIdx == 2) {
                             BottomSheetHelper.showConfirm(
                                 this,
-                                "Hapus " + chosen.label + "?",
-                                "Paket " + chosen.packageName + " akan dihentikan paksa dan dihapus untuk pengguna saat ini tanpa menyentuh partisi sistem.",
-                                "Hapus",
+                                Lang.t(this, "Remove " + chosen.label + "?", "Hapus " + chosen.label + "?"),
+                                Lang.t(this, "Package " + chosen.packageName + " will be force-stopped and removed for the current user without touching the system partition.", "Paket " + chosen.packageName + " akan dihentikan paksa dan dihapus untuk pengguna saat ini tanpa menyentuh partisi sistem."),
+                                Lang.t(this, "Remove", "Hapus"),
                                 true,
                                 () -> runBg(() -> {
                                     boolean ok = TermonModuleManager.quarantineOrRemoveApp(chosen.packageName, true);
                                     runUi(() -> Toast.makeText(
                                         this,
-                                        ok ? (chosen.label + " dihapus aman") : "Paket sistem dilindungi",
+                                        ok ? (chosen.label + Lang.t(this, " safely removed", " dihapus aman")) : Lang.t(this, "System package is protected", "Paket sistem dilindungi"),
                                         Toast.LENGTH_SHORT
                                     ).show());
                                 })
@@ -624,8 +641,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                             boolean ok = SecurityToolkit.setAppSuspendedRoot(chosen.packageName, suspend);
                             runUi(() -> Toast.makeText(
                                 this,
-                                ok ? (chosen.label + (suspend ? " berhasil dibekukan" : " diaktifkan kembali"))
-                                   : "Butuh akses Root untuk karantina aplikasi",
+                                ok ? (chosen.label + (suspend ? Lang.t(this, " suspended", " berhasil dibekukan") : Lang.t(this, " re-enabled", " diaktifkan kembali")))
+                                   : Lang.t(this, "Root access required for App Quarantine", "Butuh akses Root untuk karantina aplikasi"),
                                 Toast.LENGTH_SHORT
                             ).show());
                         });
@@ -644,8 +661,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         }
         scanProgressBar.setVisibility(View.VISIBLE);
         scanProgressBar.setIndeterminate(true);
-        updateScanBadge("MEMINDAI", R.color.blue);
-        tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Memeriksa aplikasi sideload, mode debug & sertifikat CA...");
+        updateScanBadge(Lang.t(this, "SCANNING", "MEMINDAI"), R.color.blue);
+        tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText(Lang.t(this, "Checking sideloaded apps, debug mode & CA certificates...", "Memeriksa aplikasi sideload, mode debug & sertifikat CA..."));
 
         runBg(() -> {
             String res = SecurityToolkit.auditSideloadAndCa(this);
@@ -658,8 +675,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 AnimationHelper.animateProgress(scanProgressBar, 100);
                 tvScanSummaryBox.setVisibility(View.VISIBLE);
                 tvScanSummaryBox.setText(res);
-                updateScanBadge(warn ? "WASPADA" : "SELESAI", warn ? R.color.red : R.color.accent);
-                tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Audit Sideload & Sertifikat CA selesai");
+                updateScanBadge(warn ? Lang.t(this, "ALERT", "WASPADA") : Lang.t(this, "DONE", "SELESAI"), warn ? R.color.red : R.color.accent);
+                tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText(Lang.t(this, "Sideload & CA Certificate audit complete", "Audit Sideload & Sertifikat CA selesai"));
                 AnimationHelper.pulse(tvScanBadge);
             });
         });
@@ -677,7 +694,7 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         scanProgressBar.setVisibility(View.VISIBLE);
         scanProgressBar.setIndeterminate(true);
         updateScanBadge("AUDIT", R.color.blue);
-        tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Memeriksa sistem, izin, dan jaringan...");
+        tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText(Lang.t(this, "Checking system, permissions, and network...", "Memeriksa sistem, izin, dan jaringan..."));
 
         runBg(() -> {
             KernelSecurityAuditor.DeepAuditReport report = KernelSecurityAuditor.runFullAudit(this);
@@ -702,14 +719,14 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 renderForensicItems(report.items);
 
                 if (report.hasRestrictedChecks && report.kernelIssues == 0 && report.processIssues == 0 && report.networkIssues == 0) {
-                    updateScanBadge("TERBATAS", R.color.orange);
+                    updateScanBadge(Lang.t(this, "LIMITED", "TERBATAS"), R.color.orange);
                 } else {
                     boolean clean = report.score >= 85;
-                    updateScanBadge(clean ? "AMAN" : (report.score >= 65 ? "TINJAU" : "WASPADA"),
+                    updateScanBadge(clean ? Lang.t(this, "SAFE", "AMAN") : (report.score >= 65 ? Lang.t(this, "REVIEW", "TINJAU") : Lang.t(this, "ALERT", "WASPADA")),
                         clean ? R.color.accent : (report.score >= 65 ? R.color.orange : R.color.red));
                 }
                 tvScanPhase.setVisibility(View.VISIBLE);
-                tvScanPhase.setText("Audit selesai (" + (report.rooted ? "Mode Root" : "Mode Non-Root · Sebagian cek terbatas") + ") · Ketuk item untuk bukti teknis");
+                tvScanPhase.setText(Lang.t(this, "Audit complete (" + (report.rooted ? "Root Mode" : "Non-Root Mode · Some checks limited") + ") · Tap an item for technical evidence", "Audit selesai (" + (report.rooted ? "Mode Root" : "Mode Non-Root · Sebagian cek terbatas") + ") · Ketuk item untuk bukti teknis"));
                 btnCleanThreats.setVisibility((report.rooted && report.hasAutoRemediable) ? View.VISIBLE : View.GONE);
                 AnimationHelper.pulse(tvScanBadge);
             });
@@ -760,8 +777,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 BottomSheetHelper.showConfirm(
                     this,
                     item.category + " · " + item.title,
-                    "Status: " + item.status + "\n\nBukti teknis:\n" + item.evidence,
-                    "Tutup",
+                    "Status: " + item.status + Lang.t(this, "\n\nTechnical evidence:\n", "\n\nBukti teknis:\n") + item.evidence,
+                    Lang.t(this, "Close", "Tutup"),
                     false,
                     null
                 );
@@ -780,9 +797,9 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         }
         scanProgressBar.setVisibility(View.VISIBLE);
         scanProgressBar.setIndeterminate(true);
-        updateScanBadge("MEMINDAI", R.color.blue);
+        updateScanBadge(Lang.t(this, "SCANNING", "MEMINDAI"), R.color.blue);
         tvScanPhase.setVisibility(View.VISIBLE);
-        tvScanPhase.setText("Memeriksa 15 port lokal berisiko...");
+        tvScanPhase.setText(Lang.t(this, "Checking 15 risky local ports...", "Memeriksa 15 port lokal berisiko..."));
 
         runBg(() -> {
             List<SecurityScanner.PortInfo> ports = SecurityScanner.scanPorts(this);
@@ -800,11 +817,11 @@ public class SecurityNetworkActivity extends AppCompatActivity {
 
             StringBuilder sb = new StringBuilder();
             if (restricted) {
-                sb.append("TERBATAS (Butuh Root): Android membatasi akses baca /proc/net/tcp pada mode non-root, sehingga status 15 port lokal tidak dapat diverifikasi.");
+                sb.append(Lang.t(this, "LIMITED (Root Required): Android restricts reading /proc/net/tcp in Non-Root mode, so the 15 local ports cannot be verified.", "TERBATAS (Butuh Root): Android membatasi akses baca /proc/net/tcp pada mode Non-Root, sehingga status 15 port lokal tidak dapat diverifikasi."));
             } else if (openList.isEmpty()) {
-                sb.append("Semua ").append(checked).append(" port berisiko (SSH, ADB-WiFi, Frida, Backdoor) dalam kondisi tertutup.");
+                sb.append(Lang.t(this, "All ", "Semua ")).append(checked).append(Lang.t(this, " risky ports (SSH, ADB-WiFi, Frida, Backdoor) are closed.", " port berisiko (SSH, ADB-WiFi, Frida, Backdoor) dalam kondisi tertutup."));
             } else {
-                sb.append("Ditemukan ").append(openList.size()).append(" port berisiko dalam status terbuka:");
+                sb.append(Lang.t(this, "Found ", "Ditemukan ")).append(openList.size()).append(Lang.t(this, " open risky ports:", " port berisiko dalam status terbuka:"));
                 for (SecurityScanner.PortInfo p : openList) {
                     sb.append("\n• Port ").append(p.port).append(" (").append(p.protocol).append(") · ").append(p.service);
                 }
@@ -820,22 +837,22 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 tvScanSummaryBox.setVisibility(View.VISIBLE);
                 tvScanSummaryBox.setText(out);
                 if (restricted) {
-                    updateScanBadge("TERBATAS", R.color.orange);
+                    updateScanBadge(Lang.t(this, "LIMITED", "TERBATAS"), R.color.orange);
                     tvScanPhase.setVisibility(View.VISIBLE);
-                    tvScanPhase.setText("Akses /proc/net/tcp dibatasi (Butuh Root)");
+                    tvScanPhase.setText(Lang.t(this, "/proc/net/tcp access restricted (Root Required)", "Akses /proc/net/tcp dibatasi (Butuh Root)"));
                 } else if (isClean) {
-                    updateScanBadge("AMAN", R.color.accent);
+                    updateScanBadge(Lang.t(this, "SAFE", "AMAN"), R.color.accent);
                     tvScanPhase.setVisibility(View.VISIBLE);
-                    tvScanPhase.setText("Pemindaian port selesai · 0 port berisiko");
+                    tvScanPhase.setText(Lang.t(this, "Port scan complete · 0 risky ports", "Pemindaian port selesai · 0 port berisiko"));
                 } else {
-                    updateScanBadge("WASPADA", R.color.red);
+                    updateScanBadge(Lang.t(this, "ALERT", "WASPADA"), R.color.red);
                     tvScanPhase.setVisibility(View.VISIBLE);
-                    tvScanPhase.setText("Ditemukan " + openList.size() + " port berisiko terbuka");
+                    tvScanPhase.setText(Lang.t(this, "Found " + openList.size() + " open risky ports", "Ditemukan " + openList.size() + " port berisiko terbuka"));
                     if (RootHandler.isRooted() && canAutoClean) btnCleanThreats.setVisibility(View.VISIBLE);
                 }
                 AnimationHelper.pulse(tvScanBadge);
-                String dlgTitle = restricted ? "Pemindaian Port Terbatas" : (isClean ? "Port Lokal Aman" : "Port Berisiko Terbuka");
-                BottomSheetHelper.showConfirm(SecurityNetworkActivity.this, dlgTitle, out, "Tutup", false, null);
+                String dlgTitle = restricted ? Lang.t(this, "Port Scan Limited", "Pemindaian Port Terbatas") : (isClean ? Lang.t(this, "Local Ports Safe", "Port Lokal Aman") : Lang.t(this, "Open Risky Ports", "Port Berisiko Terbuka"));
+                BottomSheetHelper.showConfirm(SecurityNetworkActivity.this, dlgTitle, out, Lang.t(this, "Close", "Tutup"), false, null);
             });
         });
     }
@@ -857,26 +874,26 @@ public class SecurityNetworkActivity extends AppCompatActivity {
 
     private String formatPing(long ms) {
         if (ms < 0) return "Timeout";
-        String qual = ms <= 50 ? "Sangat Baik" : (ms <= 120 ? "Baik" : "Tinggi");
+        String qual = ms <= 50 ? Lang.t(this, "Excellent", "Sangat Baik") : (ms <= 120 ? Lang.t(this, "Good", "Baik") : Lang.t(this, "High", "Tinggi"));
         return ms + " ms (" + qual + ")";
     }
 
     private void refreshSummary() {
         runBg(() -> {
             NetworkMonitor nm = NetworkMonitor.getInstance();
-            String connType = nm.isWifiEnabled() ? "Wi-Fi" : (nm.isMobileDataEnabled() ? "Data Seluler" : "Offline");
-            String vpn = nm.isVpnActive() ? "Aktif" : "Tidak Aktif";
+            String connType = nm.isWifiEnabled() ? "Wi-Fi" : (nm.isMobileDataEnabled() ? Lang.t(this, "Mobile Data", "Data Seluler") : "Offline");
+            String vpn = nm.isVpnActive() ? Lang.t(this, "Active", "Aktif") : Lang.t(this, "Off", "Tidak Aktif");
             String ip = nm.getLocalIp();
             if (ip == null || ip.isEmpty()) ip = "-";
             boolean rooted = SecurityToolkit.isRootAvailable();
             boolean ad = rooted && StealthAdBlocker.isEnabled(this);
-            final String sum = "Koneksi: " + connType + " · AdBlocker " + (ad ? "Aktif" : "Nonaktif");
-            final String det = "IP Lokal: " + ip + " · VPN: " + vpn;
+            final String sum = Lang.t(this, "Connection: ", "Koneksi: ") + connType + " · AdBlocker " + (ad ? Lang.t(this, "Active", "Aktif") : Lang.t(this, "Off", "Nonaktif"));
+            final String det = Lang.t(this, "Local IP: ", "IP Lokal: ") + ip + " · VPN: " + vpn;
             runUi(() -> {
                 if (tvSummary != null) tvSummary.setText(sum);
                 if (tvDetail != null) tvDetail.setText(det);
                 if (tvRootModeChip != null) {
-                    tvRootModeChip.setText(rooted ? "ROOT" : "STANDAR");
+                    tvRootModeChip.setText(rooted ? "ROOT" : Lang.t(this, "STANDARD", "STANDAR"));
                     tvRootModeChip.setTextColor(ContextCompat.getColor(this, rooted ? R.color.accent : R.color.text_secondary));
                 }
                 if (!firstRevealDone && skeletonSecurity != null && secNetRootView instanceof ViewGroup) {
@@ -894,8 +911,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
         scanProgressBar.setVisibility(View.VISIBLE);
         scanProgressBar.setIndeterminate(false);
         AnimationHelper.animateProgress(scanProgressBar, 30);
-        updateScanBadge("MEMINDAI", R.color.blue);
-        tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Mengaudit izin kamera, mikrofon, lokasi & SMS...");
+        updateScanBadge(Lang.t(this, "SCANNING", "MEMINDAI"), R.color.blue);
+        tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText(Lang.t(this, "Auditing camera, microphone, location & SMS permissions...", "Mengaudit izin kamera, mikrofon, lokasi & SMS..."));
 
         runBg(() -> {
             List<String> riskyApps = new ArrayList<>();
@@ -922,11 +939,11 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                         CharSequence lbl = pi.applicationInfo != null ? pi.applicationInfo.loadLabel(pm) : pi.packageName;
                         String name = lbl != null ? lbl.toString() : pi.packageName;
                         List<String> tags = new ArrayList<>();
-                        if (cam) tags.add("Kamera");
-                        if (mic) tags.add("Mikrofon");
-                        if (loc) tags.add("Lokasi");
+                        if (cam) tags.add(Lang.t(this, "Camera", "Kamera"));
+                        if (mic) tags.add(Lang.t(this, "Microphone", "Mikrofon"));
+                        if (loc) tags.add(Lang.t(this, "Location", "Lokasi"));
                         if (sms) tags.add("SMS");
-                        if (call) tags.add("Log Panggilan");
+                        if (call) tags.add(Lang.t(this, "Call Log", "Log Panggilan"));
                         riskyApps.add(name + " (" + String.join(", ", tags) + ")");
                     }
                 }
@@ -935,14 +952,14 @@ public class SecurityNetworkActivity extends AppCompatActivity {
             final int total = scannedApps;
             StringBuilder sb = new StringBuilder();
             if (riskyApps.isEmpty()) {
-                sb.append("Selesai memeriksa ").append(total).append(" aplikasi pengguna.\nTidak ditemukan aplikasi dengan kombinasi izin pengawasan berisiko tinggi.");
+                sb.append(Lang.t(this, "Finished checking ", "Selesai memeriksa ")).append(total).append(Lang.t(this, " user apps.\nNo apps found with high-risk surveillance permission combinations.", " aplikasi pengguna.\nTidak ditemukan aplikasi dengan kombinasi izin pengawasan berisiko tinggi."));
             } else {
-                sb.append("Diperiksa ").append(total).append(" aplikasi · ").append(riskyApps.size()).append(" meminta izin sensitif gabungan:\n");
+                sb.append(Lang.t(this, "Checked ", "Diperiksa ")).append(total).append(Lang.t(this, " apps · ", " aplikasi · ")).append(riskyApps.size()).append(Lang.t(this, " request combined sensitive permissions:\n", " meminta izin sensitif gabungan:\n"));
                 int max = Math.min(10, riskyApps.size());
                 for (int i = 0; i < max; i++) {
                     sb.append("\n• ").append(riskyApps.get(i));
                 }
-                if (riskyApps.size() > max) sb.append("\n...dan ").append(riskyApps.size() - max).append(" aplikasi lainnya.");
+                if (riskyApps.size() > max) sb.append(Lang.t(this, "\n...and ", "\n...dan ")).append(riskyApps.size() - max).append(Lang.t(this, " more apps.", " aplikasi lainnya."));
             }
             final String out = sb.toString().trim();
             lastAuditContext = out;
@@ -953,8 +970,8 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 AnimationHelper.animateProgress(scanProgressBar, 100);
                 tvScanSummaryBox.setVisibility(View.VISIBLE);
                 tvScanSummaryBox.setText(out);
-                updateScanBadge(isClean ? "AMAN" : "TINJAU", isClean ? R.color.accent : R.color.orange);
-                tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText("Audit privasi selesai · " + total + " aplikasi diperiksa");
+                updateScanBadge(isClean ? Lang.t(this, "SAFE", "AMAN") : Lang.t(this, "REVIEW", "TINJAU"), isClean ? R.color.accent : R.color.orange);
+                tvScanPhase.setVisibility(View.VISIBLE); tvScanPhase.setText(Lang.t(this, "Privacy audit complete · " + total + " apps checked", "Audit privasi selesai · " + total + " aplikasi diperiksa"));
                 AnimationHelper.pulse(tvScanBadge);
             });
         });
@@ -972,13 +989,13 @@ public class SecurityNetworkActivity extends AppCompatActivity {
 
     private void runDnsSslAudit() {
         if (btnPingTest != null) btnPingTest.setEnabled(false);
-        tvPingResult.setText("Mengukur TCP 1.1.1.1:443, DNS & enkripsi TLS...");
+        tvPingResult.setText(Lang.t(this, "Measuring TCP 1.1.1.1:443, DNS & TLS encryption...", "Mengukur TCP 1.1.1.1:443, DNS & enkripsi TLS..."));
         runBg(() -> {
             long cfMs = measureTcpConnectMs("1.1.1.1", 443);
             long ggMs = measureTcpConnectMs("8.8.8.8", 443);
             boolean online = cfMs >= 0 || ggMs >= 0;
 
-            String pDnsMode = "otomatis/nonaktif";
+            String pDnsMode = Lang.t(this, "auto/off", "otomatis/nonaktif");
             String pDnsHost = "-";
             try {
                 String m = android.provider.Settings.Global.getString(getContentResolver(), "private_dns_mode");
@@ -987,26 +1004,32 @@ public class SecurityNetworkActivity extends AppCompatActivity {
                 if (h != null && !h.isEmpty()) pDnsHost = h;
             } catch (Exception ignored) {}
 
-            String dnsIp = "Gagal";
+            String dnsIp = Lang.t(this, "Failed", "Gagal");
             try {
                 dnsIp = java.net.InetAddress.getByName("one.one.one.one").getHostAddress();
             } catch (Exception ignored) {}
 
-            String tlsInfo = "Gagal terhubung";
+            String tlsInfo = Lang.t(this, "Connection failed", "Gagal terhubung");
             try {
                 javax.net.ssl.SSLSocketFactory sf = (javax.net.ssl.SSLSocketFactory) javax.net.ssl.SSLSocketFactory.getDefault();
                 try (javax.net.ssl.SSLSocket sock = (javax.net.ssl.SSLSocket) sf.createSocket()) {
                     sock.connect(new java.net.InetSocketAddress("1.1.1.1", 443), 4500);
                     sock.setSoTimeout(4500);
+                    javax.net.ssl.SSLParameters sslParams = sock.getSSLParameters();
+                    sslParams.setEndpointIdentificationAlgorithm("HTTPS");
+                    sock.setSSLParameters(sslParams);
                     sock.startHandshake();
                     javax.net.ssl.SSLSession sess = sock.getSession();
-                    tlsInfo = sess.getProtocol() + " (Aman)";
+                    if (!javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify("1.1.1.1", sess)) {
+                        throw new javax.net.ssl.SSLPeerUnverifiedException("Hostname verification failed for 1.1.1.1");
+                    }
+                    tlsInfo = sess.getProtocol() + Lang.t(this, " (Secure)", " (Aman)");
                 }
             } catch (Exception e) {
-                tlsInfo = "Gagal: " + e.getClass().getSimpleName();
+                tlsInfo = Lang.t(this, "Failed: ", "Gagal: ") + e.getClass().getSimpleName();
             }
 
-            final String res = "Status: " + (online ? "Terhubung" : "Offline")
+            final String res = "Status: " + (online ? Lang.t(this, "Connected", "Terhubung") : "Offline")
                 + " · 1.1.1.1: " + formatPing(cfMs) + " · 8.8.8.8: " + formatPing(ggMs)
                 + "\nPrivate DNS: " + pDnsMode + ("hostname".equals(pDnsMode) ? (" (" + pDnsHost + ")") : "")
                 + "\nDNS one.one.one.one -> " + dnsIp + " · TLS: " + tlsInfo;

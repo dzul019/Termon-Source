@@ -35,6 +35,9 @@ public class FreeformLaunchActivity extends Activity {
                     in.getIntExtra(EXTRA_BOUNDS_RIGHT, 600),
                     in.getIntExtra(EXTRA_BOUNDS_BOTTOM, 900)
                 );
+                if (bounds != null && (bounds.width() < 120 || bounds.height() < 120 || bounds.left < 0 || bounds.top < 0)) {
+                    bounds = null;
+                }
             }
             launchTarget(pkg, bounds);
         }

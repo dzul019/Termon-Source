@@ -4,7 +4,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/bg"
-    android:orientation="vertical">
+    android:orientation="vertical"
+    android:filterTouchesWhenObscured="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -26,7 +27,7 @@
             android:src="@drawable/ic_nav_back"
             android:padding="9dp"
             android:scaleType="fitCenter"
-            android:contentDescription="Kembali"/>
+            android:contentDescription="@string/cd_back"/>
 
         <LinearLayout
             android:layout_width="0dp"
@@ -37,7 +38,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="API Key &amp; Asisten AI"
+                android:text="@string/ai_settings_title"
                 android:textColor="@color/text"
                 android:textSize="19sp"
                 android:fontFamily="sans-serif-medium"/>
@@ -46,7 +47,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="1dp"
-                android:text="Pilih provider, API key &amp; model AI"
+                android:text="@string/ai_settings_subtitle"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"/>
         </LinearLayout>
@@ -87,7 +88,7 @@
             android:layout_marginEnd="6dp"
             android:paddingHorizontal="10dp"
             android:background="@drawable/active_pill_bg"
-            android:text="Koneksi"
+            android:text="@string/ai_tab_connection"
             android:textColor="@color/bg"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -104,7 +105,7 @@
             android:layout_marginEnd="6dp"
             android:paddingHorizontal="10dp"
             android:background="@drawable/badge_bg"
-            android:text="Model"
+            android:text="@string/model"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -120,7 +121,7 @@
             android:gravity="center"
             android:paddingHorizontal="10dp"
             android:background="@drawable/badge_bg"
-            android:text="Lanjutan"
+            android:text="@string/ai_tab_advanced"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -173,7 +174,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="STATUS KONEKSI AKTIF"
+                            android:text="@string/ai_section_active_status"
                             android:textColor="@color/text_tertiary"
                             android:textSize="11sp"
                             android:fontFamily="sans-serif-medium"
@@ -197,7 +198,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="Belum ada kunci aktif"
+                        android:text="@string/ai_hero_no_active_key"
                         android:textColor="@color/text"
                         android:textSize="17sp"
                         android:fontFamily="sans-serif-medium"
@@ -209,7 +210,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Disimpan aman di perangkat ini"
+                        android:text="@string/ai_hero_stored_securely"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"/>
                 </LinearLayout>
@@ -218,7 +219,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="PROVIDER &amp; API KEY"
+                android:text="@string/ai_section_provider_key"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:fontFamily="sans-serif-medium"
@@ -243,7 +244,7 @@
                         android:id="@+id/tvDetectedProvider"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="Pilih Provider"
+                        android:text="@string/ai_select_provider"
                         android:textColor="@color/text"
                         android:textSize="13sp"
                         android:fontFamily="sans-serif-medium"
@@ -273,7 +274,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginBottom="8dp"
-                            android:text="API Key Pribadi"
+                            android:text="@string/ai_personal_api_key"
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp"
                             android:fontFamily="sans-serif-medium"/>
@@ -294,7 +295,7 @@
                                 android:paddingVertical="5dp"
                                 android:layout_marginEnd="6dp"
                                 android:background="@drawable/badge_bg"
-                                android:text="Ambil Key"
+                                android:text="@string/ai_get_key"
                                 android:textColor="@color/text"
                                 android:textSize="11sp"
                                 android:fontFamily="sans-serif-medium"
@@ -310,7 +311,7 @@
                                 android:paddingVertical="5dp"
                                 android:layout_marginEnd="6dp"
                                 android:background="@drawable/badge_bg"
-                                android:text="Tempel"
+                                android:text="@string/action_paste"
                                 android:textColor="@color/text"
                                 android:textSize="11sp"
                                 android:fontFamily="sans-serif-medium"
@@ -325,7 +326,7 @@
                                 android:paddingHorizontal="10dp"
                                 android:paddingVertical="5dp"
                                 android:background="@drawable/badge_bg"
-                                android:text="Lihat"
+                                android:text="@string/action_show"
                                 android:textColor="@color/text"
                                 android:textSize="11sp"
                                 android:fontFamily="sans-serif-medium"
@@ -339,7 +340,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="48dp"
                             android:background="@drawable/input_field_bg"
-                            android:hint="Tempel API key di sini..."
+                            android:hint="@string/ai_hint_paste_api_key"
                             android:textColor="@color/text"
                             android:textColorHint="@color/text_tertiary"
                             android:textSize="13sp"
@@ -359,7 +360,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Base URL Endpoint (OpenAI-compatible)"
+                                android:text="@string/ai_base_url_label"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="12sp"
                                 android:fontFamily="sans-serif-medium"
@@ -398,7 +399,7 @@
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Tes Koneksi"
+                            android:text="@string/action_test_connection"
                             android:textSize="12sp"
                             app:icon="@drawable/ic_ai_check"
                             app:iconSize="15dp"
@@ -415,7 +416,7 @@
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Simpan"
+                            android:text="@string/save"
                             android:textSize="12sp"
                             app:icon="@drawable/ic_ai_save"
                             app:iconSize="16dp"
@@ -449,7 +450,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="PILIHAN MODEL"
+                android:text="@string/ai_section_model_selection"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:fontFamily="sans-serif-medium"
@@ -485,7 +486,7 @@
                             android:layout_height="48dp"
                             android:layout_weight="1"
                             android:background="@drawable/input_field_bg"
-                            android:hint="Cari model..."
+                            android:hint="@string/ai_hint_search_model"
                             android:textColor="@color/text"
                             android:textColorHint="@color/text_tertiary"
                             android:textSize="12sp"
@@ -504,7 +505,7 @@
                             android:layout_marginStart="6dp"
                             android:paddingHorizontal="10dp"
                             android:background="@drawable/badge_bg"
-                            android:text="Gratis"
+                            android:text="@string/action_free"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp"
                             android:fontFamily="sans-serif-medium"
@@ -520,7 +521,7 @@
                             android:layout_marginStart="6dp"
                             android:paddingHorizontal="10dp"
                             android:background="@drawable/badge_bg"
-                            android:text="Muat"
+                            android:text="@string/action_load"
                             android:textColor="@color/text"
                             android:textSize="11sp"
                             android:fontFamily="sans-serif-medium"
@@ -534,7 +535,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginBottom="8dp"
-                        android:text="Menampilkan model..."
+                        android:text="@string/ai_showing_models"
                         android:textColor="@color/text_tertiary"
                         android:textSize="12sp"
                         android:fontFeatureSettings="tnum"/>
@@ -545,7 +546,7 @@
                         android:layout_height="wrap_content"
                         android:paddingVertical="14dp"
                         android:gravity="center"
-                        android:text="Tidak ada model yang cocok dengan pencarian."
+                        android:text="@string/ai_no_matching_models"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:visibility="gone"/>
@@ -567,7 +568,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="ID Model Manual (opsional)"
+                            android:text="@string/ai_custom_model_label"
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp"
                             android:fontFamily="sans-serif-medium"
@@ -578,7 +579,7 @@
                             android:layout_width="match_parent"
                             android:layout_height="48dp"
                             android:background="@drawable/input_field_bg"
-                            android:hint="contoh: gemini-2.5-flash atau gpt-4o-mini"
+                            android:hint="@string/ai_hint_custom_model"
                             android:textColor="@color/text"
                             android:textColorHint="@color/text_tertiary"
                             android:textSize="12sp"
@@ -600,7 +601,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="GAYA JAWABAN"
+                android:text="@string/ai_section_response_style"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:fontFamily="sans-serif-medium"
@@ -638,7 +639,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Instruksi Khusus"
+                        android:text="@string/ai_custom_instructions"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:fontFamily="sans-serif-medium"
@@ -652,7 +653,7 @@
                         android:maxLines="6"
                         android:gravity="top|start"
                         android:background="@drawable/input_field_bg"
-                        android:hint="Misal: Jawab singkat, pakai bahasa santai, fokus ke Android dan Linux."
+                        android:hint="@string/ai_hint_system_prompt"
                         android:textColor="@color/text"
                         android:textColorHint="@color/text_tertiary"
                         android:textSize="12sp"
@@ -664,7 +665,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="MODEL PENDAMPING"
+                android:text="@string/ai_section_companion_model"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:fontFamily="sans-serif-medium"
@@ -704,7 +705,7 @@
                                 android:layout_gravity="center"
                                 android:src="@drawable/ic_nav_ai"
                                 app:tint="@color/text"
-                                android:contentDescription="Model Pendamping"/>
+                                android:contentDescription="@string/cd_companion_model"/>
                         </FrameLayout>
 
                         <LinearLayout
@@ -716,7 +717,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Asisten Layar &amp; Tugas Paralel"
+                                android:text="@string/ai_companion_title"
                                 android:textColor="@color/text"
                                 android:textSize="13.5sp"
                                 android:fontFamily="sans-serif-medium"/>
@@ -725,7 +726,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="1dp"
-                                android:text="Opsional. Dipakai terpisah dari kunci utama."
+                                android:text="@string/ai_companion_subtitle"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11.5sp"/>
                         </LinearLayout>
@@ -743,7 +744,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="API Key"
+                            android:text="@string/ai_label_api_key"
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp"
                             android:fontFamily="sans-serif-medium"/>
@@ -756,7 +757,7 @@
                             android:paddingVertical="5dp"
                             android:layout_marginEnd="6dp"
                             android:background="@drawable/badge_bg"
-                            android:text="Lihat"
+                            android:text="@string/action_show"
                             android:textColor="@color/text_secondary"
                             android:textSize="11sp"
                             android:fontFamily="sans-serif-medium"
@@ -773,7 +774,7 @@
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="5dp"
                             android:background="@drawable/badge_bg"
-                            android:text="Tempel"
+                            android:text="@string/action_paste"
                             android:textColor="@color/text"
                             android:textSize="11sp"
                             android:fontFamily="sans-serif-medium"
@@ -789,7 +790,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
                         android:background="@drawable/input_field_bg"
-                        android:hint="sk-... atau kunci API pendamping"
+                        android:hint="@string/ai_hint_screen_api_key"
                         android:textColor="@color/text"
                         android:textColorHint="@color/text_tertiary"
                         android:textSize="12sp"
@@ -803,7 +804,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
                         android:layout_marginBottom="6dp"
-                        android:text="URL Endpoint"
+                        android:text="@string/ai_label_endpoint_url"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -827,7 +828,7 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
                         android:layout_marginBottom="6dp"
-                        android:text="ID Model"
+                        android:text="@string/ai_label_model_id"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:fontFamily="sans-serif-medium"/>
@@ -844,7 +845,7 @@
                             android:layout_height="48dp"
                             android:layout_weight="1"
                             android:background="@drawable/input_field_bg"
-                            android:hint="contoh: gemini-2.5-flash"
+                            android:hint="@string/ai_hint_screen_model"
                             android:textColor="@color/text"
                             android:textColorHint="@color/text_tertiary"
                             android:textSize="12sp"
@@ -865,7 +866,7 @@
                             android:layout_height="48dp"
                             android:layout_marginStart="8dp"
                             android:paddingHorizontal="12dp"
-                            android:text="Ambil"
+                            android:text="@string/action_fetch"
                             android:textSize="11.5sp"
                             android:maxLines="1"/>
                     </LinearLayout>
@@ -917,7 +918,7 @@
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Tes Koneksi"
+                            android:text="@string/action_test_connection"
                             android:textSize="11.5sp"/>
 
                         <com.google.android.material.button.MaterialButton
@@ -934,7 +935,7 @@
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Reset"
+                            android:text="@string/reset"
                             android:textSize="11.5sp"/>
                     </LinearLayout>
                 </LinearLayout>
@@ -943,7 +944,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="INTEGRASI &amp; DATA"
+                android:text="@string/ai_section_integrations_data"
                 android:textColor="@color/text_tertiary"
                 android:textSize="11sp"
                 android:fontFamily="sans-serif-medium"
@@ -980,7 +981,7 @@
                             <TextView
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
-                                android:text="Memori Percakapan"
+                                android:text="@string/ai_conversation_memory"
                                 android:textColor="@color/text"
                                 android:textSize="14sp"
                                 android:fontFamily="sans-serif-medium"/>
@@ -989,7 +990,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="Simpan konteks penting dari obrolan sebelumnya"
+                                android:text="@string/ai_conversation_memory_desc"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="12sp"/>
                         </LinearLayout>
@@ -1018,7 +1019,7 @@
                             android:layout_width="0dp"
                             android:layout_height="wrap_content"
                             android:layout_weight="1"
-                            android:text="Token GitHub (Opsional)"
+                            android:text="@string/ai_github_token_label"
                             android:textColor="@color/text_secondary"
                             android:textSize="12sp"
                             android:fontFamily="sans-serif-medium"/>
@@ -1030,7 +1031,7 @@
                             android:paddingHorizontal="10dp"
                             android:paddingVertical="5dp"
                             android:background="@drawable/badge_bg"
-                            android:text="Tempel"
+                            android:text="@string/action_paste"
                             android:textColor="@color/text"
                             android:textSize="11sp"
                             android:fontFamily="sans-serif-medium"
@@ -1044,7 +1045,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="48dp"
                         android:background="@drawable/input_field_bg"
-                        android:hint="ghp_... (untuk tarik &amp; dorong repo)"
+                        android:hint="@string/ai_hint_github_token"
                         android:textColor="@color/text"
                         android:textColorHint="@color/text_tertiary"
                         android:textSize="12sp"
@@ -1062,7 +1063,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Kelola Data Lokal"
+                        android:text="@string/ai_manage_local_data"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:fontFamily="sans-serif-medium"
@@ -1089,7 +1090,7 @@
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Hapus Chat"
+                            android:text="@string/ai_clear_chat"
                             android:textSize="12sp"/>
 
                         <com.google.android.material.button.MaterialButton
@@ -1106,7 +1107,7 @@
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Hapus Kunci"
+                            android:text="@string/ai_clear_keys"
                             android:textSize="12sp"/>
                     </LinearLayout>
                 </LinearLayout>

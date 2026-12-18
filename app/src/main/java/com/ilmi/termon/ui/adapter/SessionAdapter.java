@@ -1,5 +1,6 @@
 package com.ilmi.termon.ui.adapter;
 
+import android.content.Context;
 import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -9,6 +10,7 @@ import androidx.annotation.NonNull;
 import androidx.recyclerview.widget.RecyclerView;
 import com.ilmi.termon.R;
 import com.ilmi.termon.agent.ChatSessionStore;
+import com.ilmi.termon.utils.Lang;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -55,7 +57,10 @@ public class SessionAdapter extends RecyclerView.Adapter<SessionAdapter.Holder> 
         ChatSessionStore.Session s = sessions.get(position);
         boolean isActive = s.id != null && s.id.equals(activeSessionId);
         holder.txtTitle.setText(s.title);
-        holder.txtMeta.setText(s.messages.size() + " pesan · " + formatTime(System.currentTimeMillis() - s.updatedAt));
+        Context ctx = holder.itemView.getContext();
+        int msgCount = s.messages.size();
+        String msgWord = msgCount == 1 ? Lang.t(ctx, "message", "pesan") : Lang.t(ctx, "messages", "pesan");
+        holder.txtMeta.setText(msgCount + " " + msgWord + " · " + formatTime(ctx, System.currentTimeMillis() - s.updatedAt));
         if (holder.activeDot != null) {
             holder.activeDot.setVisibility(isActive ? View.VISIBLE : View.GONE);
         }
@@ -83,15 +88,15 @@ public class SessionAdapter extends RecyclerView.Adapter<SessionAdapter.Holder> 
     @Override
     public int getItemCount() { return sessions.size(); }
 
-    private String formatTime(long ms) {
+    private String formatTime(Context ctx, long ms) {
         long sec = Math.max(0, ms / 1000);
         long min = sec / 60;
         long hr = min / 60;
         long d = hr / 24;
-        if (d > 0) return d + "h lalu";
-        if (hr > 0) return hr + "j lalu";
-        if (min > 0) return min + "m lalu";
-        return "Baru saja";
+        if (d > 0) return d + Lang.t(ctx, "d ago", "h lalu");
+        if (hr > 0) return hr + Lang.t(ctx, "h ago", "j lalu");
+        if (min > 0) return min + Lang.t(ctx, "m ago", "m lalu");
+        return Lang.t(ctx, "Just now", "Baru saja");
     }
 
     static class Holder extends RecyclerView.ViewHolder {

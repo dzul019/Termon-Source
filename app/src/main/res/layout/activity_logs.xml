@@ -27,7 +27,7 @@
             android:src="@drawable/ic_nav_back"
             android:padding="9dp"
             android:scaleType="fitCenter"
-            android:contentDescription="Kembali"/>
+            android:contentDescription="@string/cd_back"/>
 
         <LinearLayout
             android:layout_width="0dp"
@@ -38,7 +38,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Log Sistem"
+                android:text="@string/logs_title"
                 android:textColor="@color/text"
                 android:textSize="20sp"
                 android:textStyle="bold"/>
@@ -47,7 +47,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Log sesi aktif (in-memory)"
+                android:text="@string/logs_subtitle"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"/>
         </LinearLayout>
@@ -68,7 +68,7 @@
             android:layout_height="48dp"
             android:layout_weight="1"
             android:layout_marginEnd="6dp"
-            android:text="Bersihkan"
+            android:text="@string/clear"
             android:textSize="13sp"/>
 
         <com.google.android.material.button.MaterialButton
@@ -78,7 +78,7 @@
             android:layout_height="48dp"
             android:layout_weight="1"
             android:layout_marginStart="6dp"
-            android:text="Ekspor Log"
+            android:text="@string/export_logs"
             android:textSize="13sp"/>
     </LinearLayout>
 
@@ -97,7 +97,7 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
-            android:text="Belum ada log pada sesi ini."
+            android:text="@string/logs_empty"
             android:textColor="@color/text_secondary"
             android:textSize="13sp"
             android:visibility="gone"/>

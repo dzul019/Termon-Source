@@ -21,10 +21,11 @@ import com.ilmi.termon.R;
 import com.ilmi.termon.ui.fragment.DashboardFragment;
 import com.ilmi.termon.ui.fragment.GamingFragment;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import com.ilmi.termon.utils.PermissionHelper;
 
 public class DashboardActivity extends AppCompatActivity {
-    private static final String[] TAB_TITLES = {"Beranda", "Performa"};
+    private static final String STATE_CURRENT_TAB_ID = "current_tab_id";
     private static final int[] TAB_NAV_IDS = {R.id.nav_dashboard, R.id.nav_gaming};
     private static final PathInterpolator TITLE_EASE_OUT = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
 
@@ -32,7 +33,14 @@ public class DashboardActivity extends AppCompatActivity {
     private ViewPager2 viewPager;
     private BottomNavigationView bottomNav;
     private int currentTab = 0;
+    private int currentTabId = R.id.nav_dashboard;
     private boolean syncingNav = false;
+
+    private String getTabTitle(int position) {
+        return position == 1
+            ? Lang.t(this, "Performance", "Performa")
+            : Lang.t(this, "Home", "Beranda");
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -49,7 +57,9 @@ public class DashboardActivity extends AppCompatActivity {
             });
         }
 
-        PermissionHelper.requestNotifications(this);
+        if (savedInstanceState == null) {
+            PermissionHelper.requestNotifications(this);
+        }
         com.ilmi.termon.config.ProfileState.syncBootResetIfNeeded(this);
         com.ilmi.termon.utils.BootAnimationManager.ensureAutoInstalled(this);
 
@@ -57,7 +67,11 @@ public class DashboardActivity extends AppCompatActivity {
         viewPager = findViewById(R.id.view_pager);
         bottomNav = findViewById(R.id.bottom_nav);
 
-        if (toolbar != null) toolbar.setTitle(TAB_TITLES[0]);
+        if (savedInstanceState != null) {
+            currentTabId = savedInstanceState.getInt(STATE_CURRENT_TAB_ID, R.id.nav_dashboard);
+        }
+        currentTab = currentTabId == R.id.nav_gaming ? 1 : 0;
+        if (toolbar != null) toolbar.setTitle(getTabTitle(currentTab));
 
         viewPager.setAdapter(new FragmentStateAdapter(this) {
             @NonNull
@@ -91,7 +105,8 @@ public class DashboardActivity extends AppCompatActivity {
             public void onPageSelected(int position) {
                 if (position < 0 || position > 1) return;
                 currentTab = position;
-                animateToolbarTitle(TAB_TITLES[position]);
+                currentTabId = TAB_NAV_IDS[position];
+                animateToolbarTitle(getTabTitle(position));
                 if (bottomNav != null && bottomNav.getSelectedItemId() != TAB_NAV_IDS[position]) {
                     syncingNav = true;
                     bottomNav.setSelectedItemId(TAB_NAV_IDS[position]);
@@ -103,7 +118,16 @@ public class DashboardActivity extends AppCompatActivity {
         });
 
         bottomNav.setOnItemSelectedListener(this::onNavItemSelected);
-        bottomNav.setSelectedItemId(R.id.nav_dashboard);
+        syncingNav = true;
+        viewPager.setCurrentItem(currentTab, false);
+        bottomNav.setSelectedItemId(currentTabId);
+        syncingNav = false;
+    }
+
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(STATE_CURRENT_TAB_ID, currentTabId);
     }
 
     private TextView findToolbarTitleView() {
@@ -150,9 +174,13 @@ public class DashboardActivity extends AppCompatActivity {
             AnimationHelper.popView(navItemView);
         }
         if (id == R.id.nav_dashboard) {
+            currentTab = 0;
+            currentTabId = R.id.nav_dashboard;
             viewPager.setCurrentItem(0, true);
             return true;
         } else if (id == R.id.nav_gaming) {
+            currentTab = 1;
+            currentTabId = R.id.nav_gaming;
             viewPager.setCurrentItem(1, true);
             return true;
         } else if (id == R.id.nav_security) {

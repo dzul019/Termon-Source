@@ -78,6 +78,7 @@ import com.ilmi.termon.monitor.FloatingMonitorService;
 import com.ilmi.termon.monitor.GameSpaceAudio;
 import com.ilmi.termon.ui.widget.AnimatedTermonLogoView;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -123,15 +124,38 @@ public class GameSpaceActivity extends AppCompatActivity {
     private volatile boolean isLaunchingGame = false;
     private volatile long lastLaunchClickMs = 0L;
     private volatile Boolean liveAospDeskState = null;
-    private boolean destroyed = false;
+    private volatile boolean destroyed = false;
     private volatile boolean activityVisible = false;
+    private final java.util.concurrent.atomic.AtomicLong hzChangeGen = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.AtomicLong> resChangeGenMap = new java.util.concurrent.ConcurrentHashMap<>();
+
+    private long nextResGen(String pkg) {
+        java.util.concurrent.atomic.AtomicLong counter = resChangeGenMap.get(pkg);
+        if (counter == null) {
+            java.util.concurrent.atomic.AtomicLong created = new java.util.concurrent.atomic.AtomicLong(0L);
+            java.util.concurrent.atomic.AtomicLong existing = resChangeGenMap.putIfAbsent(pkg, created);
+            counter = existing != null ? existing : created;
+        }
+        return counter.incrementAndGet();
+    }
+
+    private long currentResGen(String pkg) {
+        java.util.concurrent.atomic.AtomicLong counter = resChangeGenMap.get(pkg);
+        return counter != null ? counter.get() : 0L;
+    }
+    private final java.util.concurrent.atomic.AtomicLong deskChangeGen = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.atomic.AtomicBoolean ramFreeInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final Map<String, Float> committedResMap = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Integer> committedDispMap = new java.util.concurrent.ConcurrentHashMap<>();
+    private volatile int committedHz = -1;
+    private volatile Boolean committedDesk = null;
 
     private final BroadcastReceiver syncReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
             if (!destroyed) {
                 handler.post(() -> {
-                    if (!destroyed) renderGamingControls();
+                    if (!destroyed && !isFinishing() && !isDestroyed()) renderGamingControls();
                 });
             }
         }
@@ -143,11 +167,17 @@ public class GameSpaceActivity extends AppCompatActivity {
             t.setDaemon(true);
             return t;
         });
+    private final java.util.concurrent.ExecutorService actionExecutor =
+        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "gs-action");
+            t.setDaemon(true);
+            return t;
+        });
 
     private final Runnable telemetryLoop = new Runnable() {
         @Override
         public void run() {
-            if (destroyed) return;
+            if (destroyed || isFinishing() || isDestroyed()) return;
             refreshLiveTelemetry();
             handler.postDelayed(this, 2500L);
         }
@@ -200,8 +230,8 @@ public class GameSpaceActivity extends AppCompatActivity {
         } catch (Throwable ignored) {}
 
         DisplayMetrics dm = getResources().getDisplayMetrics();
-        int screenW = Math.max(dm.widthPixels, dm.heightPixels);
-        cardWidthPx = Math.min(dp(360), Math.max(dp(286), Math.round(screenW * 0.54f)));
+        int screenW = dm.widthPixels;
+        cardWidthPx = Math.min(dp(360), Math.max(dp(240), Math.min(screenW - dp(32), Math.round(screenW * 0.54f))));
 
         rootBackdrop = new AmbientBackdropLayout(this);
         final FrameLayout rootWrap = rootBackdrop;
@@ -226,7 +256,7 @@ public class GameSpaceActivity extends AppCompatActivity {
         topBar.setLayoutParams(tblp);
 
         TextView btnBack = new TextView(this);
-        btnBack.setText("‹  Keluar");
+        btnBack.setText(Lang.t(this, "‹  Exit", "‹  Keluar"));
         btnBack.setTextColor(COL_TEXT);
         btnBack.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         btnBack.setTypeface(null, Typeface.BOLD);
@@ -254,7 +284,7 @@ public class GameSpaceActivity extends AppCompatActivity {
         boolean rNow = RootHandler.isRooted();
         boolean sNow = ShizukuBridge.isReady();
         tvEngineStatus = new TextView(this);
-        tvEngineStatus.setText(rNow ? "ROOT" : (sNow ? "SHIZUKU" : "STANDAR"));
+        tvEngineStatus.setText(rNow ? "ROOT" : (sNow ? "SHIZUKU" : Lang.t(this, "STANDARD", "STANDAR")));
         tvEngineStatus.setTextColor(COL_TITANIUM);
         tvEngineStatus.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
         tvEngineStatus.setTypeface(null, Typeface.BOLD);
@@ -302,7 +332,7 @@ public class GameSpaceActivity extends AppCompatActivity {
         stageWrap.setLayoutParams(swlp);
 
         emptyGamesView = new TextView(this);
-        emptyGamesView.setText("Belum ada game terdeteksi. Tambah game dari Profil Aplikasi di Pengaturan.");
+        emptyGamesView.setText(Lang.t(this, "No games detected yet. Add games from App Profiles in Settings.", "Belum ada game terdeteksi. Tambah game dari Profil Aplikasi di Pengaturan."));
         emptyGamesView.setTextColor(COL_MUTED);
         emptyGamesView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         emptyGamesView.setGravity(Gravity.CENTER);
@@ -384,12 +414,22 @@ public class GameSpaceActivity extends AppCompatActivity {
         super.onResume();
         activityVisible = true;
         isLaunchingGame = false;
+        committedHz = getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).getInt("refresh_hz", 60);
         handler.removeCallbacks(telemetryLoop);
         handler.post(telemetryLoop);
-        if (getSharedPreferences("termon_sidebar_prefs", MODE_PRIVATE).getBoolean("ratio43_active", false)
+        android.content.SharedPreferences sbSp = getSharedPreferences("termon_sidebar_prefs", MODE_PRIVATE);
+        boolean needRatioReset = sbSp.getBoolean("ratio43_active", false);
+        boolean needResReset = sbSp.getBoolean("res_downscaled", false);
+        if ((needRatioReset || needResReset)
                 && !isLaunchingGame
                 && !ShizukuBridge.isWithinDisplayGraceWindow(this)) {
-            new Thread(() -> ShizukuBridge.applyRatio43(GameSpaceActivity.this, false)).start();
+            final Context appCtx = getApplicationContext();
+            if (!actionExecutor.isShutdown()) {
+                actionExecutor.execute(() -> {
+                    if (needRatioReset) ShizukuBridge.applyRatio43(appCtx, false);
+                    if (needResReset) ShizukuBridge.applySafeResolutionDownscale(appCtx, false);
+                });
+            }
         }
         boolean canOverlay = Build.VERSION.SDK_INT < 23 || Settings.canDrawOverlays(this);
         if (!canOverlay) {
@@ -415,6 +455,22 @@ public class GameSpaceActivity extends AppCompatActivity {
         }
     }
 
+    @Override
+    public void onConfigurationChanged(@NonNull android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        DisplayMetrics dm = getResources().getDisplayMetrics();
+        int screenW = dm.widthPixels;
+        cardWidthPx = Math.min(dp(360), Math.max(dp(240), Math.min(screenW - dp(32), Math.round(screenW * 0.54f))));
+        if (gameCarousel != null) {
+            int sidePad = Math.max(dp(12), (screenW - cardWidthPx) / 2 - dp(16));
+            gameCarousel.setPadding(sidePad, dp(4), sidePad, dp(4));
+            if (carouselAdapter != null) {
+                carouselAdapter.notifyDataSetChanged();
+            }
+            gameCarousel.post(this::applyCoverflowTransform);
+        }
+    }
+
     private void refreshLiveDesktopFlagStateAsync() {
         if (destroyed || teleExecutor.isShutdown()) return;
         if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
@@ -425,9 +481,10 @@ public class GameSpaceActivity extends AppCompatActivity {
             Boolean live = ShizukuBridge.readDesktopSystemFlagsState();
             if (live != null) {
                 liveAospDeskState = live;
+                committedDesk = live;
                 getSharedPreferences("termon_desktop_flags", MODE_PRIVATE).edit().putBoolean("aosp_desk_on", live).apply();
                 handler.post(() -> {
-                    if (!destroyed) renderGamingControls();
+                    if (!destroyed && !isFinishing() && !isDestroyed()) renderGamingControls();
                 });
             }
         });
@@ -666,7 +723,7 @@ public class GameSpaceActivity extends AppCompatActivity {
                 } catch (Throwable ignored) {}
             }
             handler.post(() -> {
-                if (destroyed || isFinishing()) return;
+                if (destroyed || isFinishing() || isDestroyed()) return;
                 installedGames.clear();
                 installedGames.addAll(found);
                 gameLabelCache.clear();
@@ -1205,7 +1262,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             scrollInner.addView(heroRow);
 
             TextView presetLbl = new TextView(GameSpaceActivity.this);
-            presetLbl.setText("PRESET GAME");
+            presetLbl.setText(Lang.t(GameSpaceActivity.this, "GAME PRESET", "PRESET GAME"));
             presetLbl.setTextColor(COL_MUTED);
             presetLbl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
             presetLbl.setTypeface(null, Typeface.BOLD);
@@ -1219,7 +1276,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             modeRow = new LinearLayout(GameSpaceActivity.this);
             modeRow.setOrientation(LinearLayout.HORIZONTAL);
             modeRow.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-            String[] mLabels = {"Global", "Hemat", "Seimbang", "Turbo"};
+            String[] mLabels = {"Global", Lang.t(GameSpaceActivity.this, "Cooling", "Cooling"), Lang.t(GameSpaceActivity.this, "Balanced", "Balanced"), "Turbo"};
             for (int i = 0; i < 4; i++) {
                 TextView mp = new TextView(GameSpaceActivity.this);
                 mp.setText(mLabels[i]);
@@ -1246,7 +1303,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             qrlp.topMargin = dp(6);
             quickRow.setLayoutParams(qrlp);
 
-            boostBtn = createIconButtonHolder(R.drawable.ic_gs_turbo, "Boost: Aktif", COL_TEXT, COL_ACCENT_SURFACE, COL_TITANIUM, 10, 6, 6);
+            boostBtn = createIconButtonHolder(R.drawable.ic_gs_turbo, Lang.t(GameSpaceActivity.this, "Boost: ON", "Boost: Aktif"), COL_TEXT, COL_ACCENT_SURFACE, COL_TITANIUM, 10, 6, 6);
             LinearLayout.LayoutParams bblp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f);
             bblp.rightMargin = dp(5);
             boostBtn.root.setLayoutParams(bblp);
@@ -1308,7 +1365,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             playIc.setLayoutParams(pilp);
             btnPlay.addView(playIc);
             playTv = new TextView(GameSpaceActivity.this);
-            playTv.setText("MAINKAN");
+            playTv.setText(Lang.t(GameSpaceActivity.this, "PLAY", "MAINKAN"));
             playTv.setTextColor(COL_GLOSS_INK);
             playTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             playTv.setTypeface(null, Typeface.BOLD);
@@ -1368,7 +1425,7 @@ public class GameSpaceActivity extends AppCompatActivity {
         tvTitle.setEllipsize(TextUtils.TruncateAt.END);
         hdrInfo.addView(tvTitle);
         TextView tvSub = new TextView(this);
-        tvSub.setText("PRESET KONSOL PER-GAME");
+        tvSub.setText(Lang.t(this, "PER-GAME CONSOLE PRESET", "PRESET KONSOL PER-GAME"));
         tvSub.setTextColor(accent);
         tvSub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 8.5f);
         tvSub.setTypeface(null, Typeface.BOLD);
@@ -1377,7 +1434,7 @@ public class GameSpaceActivity extends AppCompatActivity {
         header.addView(hdrInfo);
 
         TextView btnClose = new TextView(this);
-        btnClose.setText("Selesai");
+        btnClose.setText(Lang.t(this, "Done", "Selesai"));
         btnClose.setTextColor(COL_TEXT);
         btnClose.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         btnClose.setTypeface(null, Typeface.BOLD);
@@ -1398,13 +1455,13 @@ public class GameSpaceActivity extends AppCompatActivity {
         rebuildRef[0] = () -> {
             contentCol.removeAllViews();
 
-            TextView lblMode = makeSheetLabel("MODE PERFORMA");
+            TextView lblMode = makeSheetLabel(Lang.t(this, "PERFORMANCE MODE", "MODE PERFORMA"));
             contentCol.addView(lblMode);
             LinearLayout presetModeRow = new LinearLayout(this);
             presetModeRow.setOrientation(LinearLayout.HORIZONTAL);
             int savedMode = ShizukuBridge.getSavedGameMode(this, pkg);
             int[] mVals = {-1, 1, 2, 3};
-            String[] mLabels = {"Global", "Hemat", "Seimbang", "Turbo"};
+            String[] mLabels = {"Global", Lang.t(this, "Cooling", "Cooling"), Lang.t(this, "Balanced", "Balanced"), "Turbo"};
             int[] mIcons = {R.drawable.ic_gs_smart, R.drawable.ic_gs_cool, R.drawable.ic_gs_bal, R.drawable.ic_gs_turbo};
             int[] mSlots = {ProfileState.SLOT_SMART, ProfileState.SLOT_COOL, ProfileState.SLOT_BALANCED, ProfileState.SLOT_TURBO};
             for (int i = 0; i < 4; i++) {
@@ -1440,7 +1497,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             float curRes = supRes ? ShizukuBridge.getSavedGameResolution(this, pkg) : 1.0f;
             boolean resDown = supRes && curRes < 0.99f;
 
-            contentCol.addView(makeSheetLabel(supRes ? "RASIO LAYAR & RESOLUSI RENDER" : "RASIO LAYAR & OPTIMASI GAME"));
+            contentCol.addView(makeSheetLabel(supRes ? Lang.t(this, "ASPECT RATIO & RENDER RESOLUTION", "RASIO LAYAR & RESOLUSI RENDER") : Lang.t(this, "ASPECT RATIO & GAME OPTIMIZATION", "RASIO LAYAR & OPTIMASI GAME")));
             LinearLayout dispRow = new LinearLayout(this);
             dispRow.setOrientation(LinearLayout.HORIZONTAL);
             dispRow.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -1459,6 +1516,7 @@ public class GameSpaceActivity extends AppCompatActivity {
                 HapticFeedback.tap(v);
                 GameSpaceAudio.playUiClick(this, false);
                 ShizukuBridge.setSavedGameDisplayMode(this, pkg, ShizukuBridge.DISPLAY_MODE_NORMAL);
+                committedDispMap.put(pkg, ShizukuBridge.DISPLAY_MODE_NORMAL);
                 refreshVisibleCardInPlace(adapterPos);
                 rebuildRef[0].run();
             });
@@ -1476,17 +1534,51 @@ public class GameSpaceActivity extends AppCompatActivity {
             tabBtn.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             tabBtn.setOnClickListener(v -> {
                 if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
-                    Toast.makeText(this, "Aktifkan Shizuku atau Root untuk iPad View", Toast.LENGTH_SHORT).show();
+                    Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root for iPad View", "Aktifkan Shizuku atau Root untuk iPad View"), Toast.LENGTH_SHORT).show();
                     return;
                 }
                 HapticFeedback.tap(v);
                 GameSpaceAudio.playUiClick(this, true);
+                final float prevRes = ShizukuBridge.getSavedGameResolution(this, pkg);
+                final int prevDisp = ShizukuBridge.getSavedGameDisplayMode(this, pkg);
+                committedResMap.putIfAbsent(pkg, prevRes);
+                committedDispMap.putIfAbsent(pkg, prevDisp);
                 ShizukuBridge.setSavedGameDisplayMode(this, pkg, ShizukuBridge.DISPLAY_MODE_TABLET);
-                if (resDown) {
+                boolean hadDownscale = supRes && prevRes < 0.99f;
+                if (hadDownscale) {
                     getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
-                    new Thread(() -> ShizukuBridge.setPerGameResolutionWithVerify(this, pkg, 1.0f)).start();
+                    final long gen = nextResGen(pkg);
+                    if (!actionExecutor.isShutdown()) {
+                        actionExecutor.execute(() -> {
+                            if (destroyed || currentResGen(pkg) != gen) return;
+                            String err = ShizukuBridge.setPerGameResolutionWithVerify(this, pkg, 1.0f);
+                            handler.post(() -> {
+                                if (destroyed || isFinishing() || isDestroyed() || currentResGen(pkg) != gen) return;
+                                if (err != null && !err.isEmpty()) {
+                                    Float cResObj = committedResMap.get(pkg);
+                                    float rbRes = cResObj != null ? cResObj : prevRes;
+                                    Integer cDispObj = committedDispMap.get(pkg);
+                                    int rbDisp = cDispObj != null ? cDispObj : prevDisp;
+                                    if (rbRes >= 0.99f) {
+                                        getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                                    } else {
+                                        getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, rbRes).apply();
+                                    }
+                                    ShizukuBridge.setSavedGameDisplayMode(this, pkg, rbDisp);
+                                    Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
+                                } else {
+                                    committedResMap.put(pkg, 1.0f);
+                                    committedDispMap.put(pkg, ShizukuBridge.DISPLAY_MODE_TABLET);
+                                }
+                                refreshVisibleCardInPlace(adapterPos);
+                                rebuildRef[0].run();
+                            });
+                        });
+                    }
+                } else {
+                    committedDispMap.put(pkg, ShizukuBridge.DISPLAY_MODE_TABLET);
                 }
-                Toast.makeText(this, "iPad View aktif · Langsung tap MAINKAN", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "iPad View active · Tap PLAY now", "iPad View aktif · Langsung tap MAINKAN"), Toast.LENGTH_SHORT).show();
                 refreshVisibleCardInPlace(adapterPos);
                 rebuildRef[0].run();
             });
@@ -1521,13 +1613,15 @@ public class GameSpaceActivity extends AppCompatActivity {
                     rp.setLayoutParams(plp);
                     rp.setOnClickListener(v -> {
                         if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
-                            Toast.makeText(this, "Aktifkan Shizuku atau Root untuk ubah resolusi game", Toast.LENGTH_SHORT).show();
+                            Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root to change game resolution", "Aktifkan Shizuku atau Root untuk ubah resolusi game"), Toast.LENGTH_SHORT).show();
                             return;
                         }
                         HapticFeedback.tap(v);
                         GameSpaceAudio.playUiClick(this, true);
                         final float prevRes = ShizukuBridge.getSavedGameResolution(this, pkg);
                         final int prevDisp = ShizukuBridge.getSavedGameDisplayMode(this, pkg);
+                        committedResMap.putIfAbsent(pkg, prevRes);
+                        committedDispMap.putIfAbsent(pkg, prevDisp);
                         if (val < 0.99f && prevDisp != ShizukuBridge.DISPLAY_MODE_NORMAL) {
                             ShizukuBridge.setSavedGameDisplayMode(this, pkg, ShizukuBridge.DISPLAY_MODE_NORMAL);
                         }
@@ -1538,29 +1632,39 @@ public class GameSpaceActivity extends AppCompatActivity {
                         }
                         refreshVisibleCardInPlace(adapterPos);
                         rebuildRef[0].run();
-                        new Thread(() -> {
-                            String err = ShizukuBridge.setPerGameResolutionWithVerify(this, pkg, val);
-                            handler.post(() -> {
-                                if (!destroyed) {
-                                    if (err != null && !err.isEmpty()) {
-                                        if (prevRes >= 0.99f) {
-                                            getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                        final long gen = nextResGen(pkg);
+                        if (!actionExecutor.isShutdown()) {
+                            actionExecutor.execute(() -> {
+                                if (destroyed || currentResGen(pkg) != gen) return;
+                                String err = ShizukuBridge.setPerGameResolutionWithVerify(this, pkg, val);
+                                handler.post(() -> {
+                                    if (!destroyed && !isFinishing() && !isDestroyed() && currentResGen(pkg) == gen) {
+                                        if (err != null && !err.isEmpty()) {
+                                            Float cResObj = committedResMap.get(pkg);
+                                            float rbRes = cResObj != null ? cResObj : prevRes;
+                                            Integer cDispObj = committedDispMap.get(pkg);
+                                            int rbDisp = cDispObj != null ? cDispObj : prevDisp;
+                                            if (rbRes >= 0.99f) {
+                                                getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                                            } else {
+                                                getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, rbRes).apply();
+                                            }
+                                            ShizukuBridge.setSavedGameDisplayMode(this, pkg, rbDisp);
+                                            Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
                                         } else {
-                                            getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, prevRes).apply();
+                                            committedResMap.put(pkg, val);
+                                            committedDispMap.put(pkg, ShizukuBridge.getSavedGameDisplayMode(this, pkg));
+                                            String okMsg = val < 0.99f
+                                                ? Lang.t(this, "Resolution " + rName + " applied · Tap PLAY now", "Resolusi " + rName + " diterapkan · Langsung tap MAINKAN")
+                                                : Lang.t(this, "Resolution reset to 100%", "Resolusi dikembalikan ke 100%");
+                                            Toast.makeText(this, okMsg, Toast.LENGTH_SHORT).show();
                                         }
-                                        ShizukuBridge.setSavedGameDisplayMode(this, pkg, prevDisp);
-                                        Toast.makeText(this, err, Toast.LENGTH_SHORT).show();
-                                    } else {
-                                        String okMsg = val < 0.99f
-                                            ? ("Resolusi " + rName + " diterapkan · Langsung tap MAINKAN")
-                                            : "Resolusi dikembalikan ke 100%";
-                                        Toast.makeText(this, okMsg, Toast.LENGTH_SHORT).show();
+                                        refreshVisibleCardInPlace(adapterPos);
+                                        rebuildRef[0].run();
                                     }
-                                    refreshVisibleCardInPlace(adapterPos);
-                                    rebuildRef[0].run();
-                                }
+                                });
                             });
-                        }).start();
+                        }
                     });
                     resOrBoostRow.addView(rp);
                 }
@@ -1568,7 +1672,7 @@ public class GameSpaceActivity extends AppCompatActivity {
                 boolean boostOn = ShizukuBridge.getSavedGameAutoBoost(this, pkg);
                 LinearLayout b1 = makeIconButton(
                     R.drawable.ic_gs_turbo,
-                    boostOn ? "Bersihkan RAM saat buka: Aktif" : "Bersihkan RAM saat buka: Mati",
+                    boostOn ? Lang.t(this, "Clear RAM on launch: ON", "Bersihkan RAM saat buka: Aktif") : Lang.t(this, "Clear RAM on launch: OFF", "Bersihkan RAM saat buka: Mati"),
                     boostOn ? COL_TEXT : COL_MUTED,
                     boostOn ? COL_ACCENT_SURFACE : COL_ELEVATED,
                     boostOn ? COL_TITANIUM : COL_BORDER,
@@ -1609,7 +1713,7 @@ public class GameSpaceActivity extends AppCompatActivity {
                 pill.setOnClickListener(v -> {
                     HapticFeedback.tap(v);
                     if (hzOpt > 0 && !RootHandler.isRooted() && !ShizukuBridge.isReady()) {
-                        Toast.makeText(this, "Aktifkan Shizuku atau Root untuk kunci Refresh Rate", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root to lock Refresh Rate", "Aktifkan Shizuku atau Root untuk kunci Refresh Rate"), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     GameSpaceAudio.playUiClick(this, true);
@@ -1680,8 +1784,8 @@ public class GameSpaceActivity extends AppCompatActivity {
         int modeSlot = savedMode == 1 ? ProfileState.SLOT_COOL
             : (savedMode == 2 ? ProfileState.SLOT_BALANCED
             : (savedMode == 3 ? ProfileState.SLOT_TURBO : ProfileState.SLOT_SMART));
-        String modeLabel = savedMode == 1 ? "Hemat"
-            : (savedMode == 2 ? "Seimbang"
+        String modeLabel = savedMode == 1 ? Lang.t(GameSpaceActivity.this, "Cooling", "Cooling")
+            : (savedMode == 2 ? Lang.t(GameSpaceActivity.this, "Balanced", "Balanced")
             : (savedMode == 3 ? "Turbo" : "Global"));
         int modeAccent = ProfileState.getModeOverlayAccentColor(modeSlot);
 
@@ -1739,7 +1843,7 @@ public class GameSpaceActivity extends AppCompatActivity {
 
         updateIconButtonHolder(
             h.boostBtn,
-            boostOn ? "Boost: Aktif" : "Boost: Mati",
+            boostOn ? Lang.t(GameSpaceActivity.this, "Boost: ON", "Boost: Aktif") : Lang.t(GameSpaceActivity.this, "Boost: OFF", "Boost: Mati"),
             boostOn ? COL_TEXT : COL_MUTED,
             boostOn ? COL_ACCENT_SURFACE : COL_ELEVATED,
             boostOn ? COL_TITANIUM : COL_BORDER,
@@ -1768,7 +1872,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             int curIdx = hzChoices.indexOf(curHzSaved);
             int nextHz = hzChoices.get((curIdx + 1) % hzChoices.size());
             if (nextHz > 0 && !RootHandler.isRooted() && !ShizukuBridge.isReady()) {
-                Toast.makeText(GameSpaceActivity.this, "Aktifkan Shizuku atau Root untuk kunci Refresh Rate", Toast.LENGTH_SHORT).show();
+                Toast.makeText(GameSpaceActivity.this, Lang.t(GameSpaceActivity.this, "Enable Shizuku or Root to lock Refresh Rate", "Aktifkan Shizuku atau Root untuk kunci Refresh Rate"), Toast.LENGTH_SHORT).show();
                 return;
             }
             GameSpaceAudio.playUiClick(GameSpaceActivity.this, nextHz > 0);
@@ -1787,24 +1891,58 @@ public class GameSpaceActivity extends AppCompatActivity {
         h.dispBtn.root.setOnClickListener(v -> {
             if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
                 HapticFeedback.tap(v);
-                Toast.makeText(GameSpaceActivity.this, "Aktifkan Shizuku atau Root untuk iPad View", Toast.LENGTH_SHORT).show();
+                Toast.makeText(GameSpaceActivity.this, Lang.t(GameSpaceActivity.this, "Enable Shizuku or Root for iPad View", "Aktifkan Shizuku atau Root untuk iPad View"), Toast.LENGTH_SHORT).show();
                 return;
             }
             HapticFeedback.tap(v);
-            boolean curDispOn = ShizukuBridge.getSavedGameDisplayMode(GameSpaceActivity.this, pkg) != ShizukuBridge.DISPLAY_MODE_NORMAL;
-            int nextDisp = curDispOn ? ShizukuBridge.DISPLAY_MODE_NORMAL : ShizukuBridge.DISPLAY_MODE_TABLET;
+            final float prevRes = ShizukuBridge.getSavedGameResolution(GameSpaceActivity.this, pkg);
+            final int prevDisp = ShizukuBridge.getSavedGameDisplayMode(GameSpaceActivity.this, pkg);
+            committedResMap.putIfAbsent(pkg, prevRes);
+            committedDispMap.putIfAbsent(pkg, prevDisp);
+            boolean curDispOn = prevDisp != ShizukuBridge.DISPLAY_MODE_NORMAL;
+            final int nextDisp = curDispOn ? ShizukuBridge.DISPLAY_MODE_NORMAL : ShizukuBridge.DISPLAY_MODE_TABLET;
             boolean turningOn = nextDisp != ShizukuBridge.DISPLAY_MODE_NORMAL;
             GameSpaceAudio.playUiClick(GameSpaceActivity.this, turningOn);
             ShizukuBridge.setSavedGameDisplayMode(GameSpaceActivity.this, pkg, nextDisp);
-            boolean hadDownscale = supRes && ShizukuBridge.getSavedGameResolution(GameSpaceActivity.this, pkg) < 0.99f;
+            boolean hadDownscale = supRes && prevRes < 0.99f;
             if (turningOn && hadDownscale) {
                 getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
             }
             bindGameCardControls(h, ai, pkg, label);
             if (turningOn && hadDownscale) {
-                new Thread(() -> ShizukuBridge.setPerGameResolutionWithVerify(GameSpaceActivity.this, pkg, 1.0f)).start();
+                final long gen = nextResGen(pkg);
+                if (!actionExecutor.isShutdown()) {
+                    actionExecutor.execute(() -> {
+                        if (destroyed || currentResGen(pkg) != gen) return;
+                        String err = ShizukuBridge.setPerGameResolutionWithVerify(GameSpaceActivity.this, pkg, 1.0f);
+                        handler.post(() -> {
+                            if (destroyed || isFinishing() || isDestroyed() || currentResGen(pkg) != gen) return;
+                            if (err != null && !err.isEmpty()) {
+                                Float cResObj = committedResMap.get(pkg);
+                                float rbRes = cResObj != null ? cResObj : prevRes;
+                                Integer cDispObj = committedDispMap.get(pkg);
+                                int rbDisp = cDispObj != null ? cDispObj : prevDisp;
+                                if (rbRes >= 0.99f) {
+                                    getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                                } else {
+                                    getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, rbRes).apply();
+                                }
+                                ShizukuBridge.setSavedGameDisplayMode(GameSpaceActivity.this, pkg, rbDisp);
+                                if (pkg.equals(h.ivIcon.getTag())) {
+                                    bindGameCardControls(h, ai, pkg, label);
+                                }
+                                Toast.makeText(GameSpaceActivity.this, err, Toast.LENGTH_SHORT).show();
+                            } else {
+                                committedResMap.put(pkg, 1.0f);
+                                committedDispMap.put(pkg, nextDisp);
+                            }
+                        });
+                    });
+                }
+            } else {
+                committedDispMap.put(pkg, nextDisp);
             }
-            Toast.makeText(GameSpaceActivity.this, turningOn ? "iPad View aktif · Langsung tap MAINKAN" : "iPad View dimatikan", Toast.LENGTH_SHORT).show();
+            Toast.makeText(GameSpaceActivity.this, turningOn ? Lang.t(GameSpaceActivity.this, "iPad View active · Tap PLAY now", "iPad View aktif · Langsung tap MAINKAN") : Lang.t(GameSpaceActivity.this, "iPad View turned off", "iPad View dimatikan"), Toast.LENGTH_SHORT).show();
         });
 
         if (supRes) {
@@ -1821,13 +1959,15 @@ public class GameSpaceActivity extends AppCompatActivity {
                 h.resPills[i].setOnClickListener(v -> {
                     if (!RootHandler.isRooted() && !ShizukuBridge.isReady()) {
                         HapticFeedback.tap(v);
-                        Toast.makeText(GameSpaceActivity.this, "Aktifkan Shizuku atau Root untuk ubah resolusi game", Toast.LENGTH_SHORT).show();
+                        Toast.makeText(GameSpaceActivity.this, Lang.t(GameSpaceActivity.this, "Enable Shizuku or Root to change game resolution", "Aktifkan Shizuku atau Root untuk ubah resolusi game"), Toast.LENGTH_SHORT).show();
                         return;
                     }
                     HapticFeedback.tap(v);
                     GameSpaceAudio.playUiClick(GameSpaceActivity.this, true);
                     final float prevRes = ShizukuBridge.getSavedGameResolution(GameSpaceActivity.this, pkg);
                     final int prevDisp = ShizukuBridge.getSavedGameDisplayMode(GameSpaceActivity.this, pkg);
+                    committedResMap.putIfAbsent(pkg, prevRes);
+                    committedDispMap.putIfAbsent(pkg, prevDisp);
                     if (val < 0.99f && prevDisp != ShizukuBridge.DISPLAY_MODE_NORMAL) {
                         ShizukuBridge.setSavedGameDisplayMode(GameSpaceActivity.this, pkg, ShizukuBridge.DISPLAY_MODE_NORMAL);
                     }
@@ -1837,29 +1977,39 @@ public class GameSpaceActivity extends AppCompatActivity {
                         getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, val).apply();
                     }
                     bindGameCardControls(h, ai, pkg, label);
-                    new Thread(() -> {
-                        String err = ShizukuBridge.setPerGameResolutionWithVerify(GameSpaceActivity.this, pkg, val);
-                        handler.post(() -> {
-                            if (destroyed) return;
-                            if (err != null && !err.isEmpty()) {
-                                if (prevRes >= 0.99f) {
-                                    getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                    final long gen = nextResGen(pkg);
+                    if (!actionExecutor.isShutdown()) {
+                        actionExecutor.execute(() -> {
+                            if (destroyed || currentResGen(pkg) != gen) return;
+                            String err = ShizukuBridge.setPerGameResolutionWithVerify(GameSpaceActivity.this, pkg, val);
+                            handler.post(() -> {
+                                if (destroyed || isFinishing() || isDestroyed() || currentResGen(pkg) != gen) return;
+                                if (err != null && !err.isEmpty()) {
+                                    Float cResObj = committedResMap.get(pkg);
+                                    float rbRes = cResObj != null ? cResObj : prevRes;
+                                    Integer cDispObj = committedDispMap.get(pkg);
+                                    int rbDisp = cDispObj != null ? cDispObj : prevDisp;
+                                    if (rbRes >= 0.99f) {
+                                        getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().remove("res_" + pkg).apply();
+                                    } else {
+                                        getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, rbRes).apply();
+                                    }
+                                    ShizukuBridge.setSavedGameDisplayMode(GameSpaceActivity.this, pkg, rbDisp);
+                                    Toast.makeText(GameSpaceActivity.this, err, Toast.LENGTH_SHORT).show();
                                 } else {
-                                    getSharedPreferences("termon_game_res_prefs", MODE_PRIVATE).edit().putFloat("res_" + pkg, prevRes).apply();
+                                    committedResMap.put(pkg, val);
+                                    committedDispMap.put(pkg, ShizukuBridge.getSavedGameDisplayMode(GameSpaceActivity.this, pkg));
+                                    String okMsg = val < 0.99f
+                                        ? Lang.t(GameSpaceActivity.this, "Resolution " + rName + " applied · Tap PLAY now", "Resolusi " + rName + " diterapkan · Langsung tap MAINKAN")
+                                        : Lang.t(GameSpaceActivity.this, "Resolution reset to 100%", "Resolusi dikembalikan ke 100%");
+                                    Toast.makeText(GameSpaceActivity.this, okMsg, Toast.LENGTH_SHORT).show();
                                 }
-                                ShizukuBridge.setSavedGameDisplayMode(GameSpaceActivity.this, pkg, prevDisp);
-                                Toast.makeText(GameSpaceActivity.this, err, Toast.LENGTH_SHORT).show();
-                            } else {
-                                String okMsg = val < 0.99f
-                                    ? ("Resolusi " + rName + " diterapkan · Langsung tap MAINKAN")
-                                    : "Resolusi dikembalikan ke 100%";
-                                Toast.makeText(GameSpaceActivity.this, okMsg, Toast.LENGTH_SHORT).show();
-                            }
-                            if (pkg.equals(h.ivIcon.getTag())) {
-                                bindGameCardControls(h, ai, pkg, label);
-                            }
+                                if (pkg.equals(h.ivIcon.getTag())) {
+                                    bindGameCardControls(h, ai, pkg, label);
+                                }
+                            });
                         });
-                    }).start();
+                    }
                 });
             }
         } else {
@@ -1876,6 +2026,11 @@ public class GameSpaceActivity extends AppCompatActivity {
 
         @Override
         public void onBindViewHolder(@NonNull GameCardHolder h, int position) {
+            ViewGroup.LayoutParams clp = h.card.getLayoutParams();
+            if (clp != null && clp.width != cardWidthPx) {
+                clp.width = cardWidthPx;
+                h.card.setLayoutParams(clp);
+            }
             final ApplicationInfo ai = installedGames.get(position);
             final String pkg = ai.packageName;
             String cachedLabel = gameLabelCache.get(pkg);
@@ -1901,7 +2056,7 @@ public class GameSpaceActivity extends AppCompatActivity {
                                 gameIconCache.put(pkg, loaded);
                                 int acc = computeGameAccentColor(pkg, loaded);
                                 handler.post(() -> {
-                                    if (!destroyed && pkg.equals(h.ivIcon.getTag())) {
+                                    if (!destroyed && !isFinishing() && !isDestroyed() && pkg.equals(h.ivIcon.getTag())) {
                                         h.ivIcon.setImageDrawable(loaded);
                                         h.card.setCardAccent(acc);
                                         styleBox(h.iconFrameBg, 0xFF1A1E26, (acc & 0x00FFFFFF) | 0x44000000);
@@ -1916,7 +2071,7 @@ public class GameSpaceActivity extends AppCompatActivity {
 
             bindGameCardControls(h, ai, pkg, label);
 
-            h.playTv.setText("MAINKAN");
+            h.playTv.setText(Lang.t(GameSpaceActivity.this, "PLAY", "MAINKAN"));
             h.btnPlay.setAlpha(1f);
             h.btnPlay.setOnClickListener(v -> {
                 long now = SystemClock.uptimeMillis();
@@ -1926,7 +2081,7 @@ public class GameSpaceActivity extends AppCompatActivity {
 
                 HapticFeedback.success(v);
                 GameSpaceAudio.playGameLaunchSound(GameSpaceActivity.this);
-                h.playTv.setText("MEMULAI...");
+                h.playTv.setText(Lang.t(GameSpaceActivity.this, "LAUNCHING...", "MEMULAI..."));
                 h.btnPlay.setAlpha(0.80f);
 
                 final int gameMode = ShizukuBridge.getSavedGameMode(GameSpaceActivity.this, pkg);
@@ -1958,7 +2113,7 @@ public class GameSpaceActivity extends AppCompatActivity {
                         boolean dispOk = ShizukuBridge.applyDisplayMode(GameSpaceActivity.this, ShizukuBridge.DISPLAY_MODE_TABLET);
                         if (!dispOk) {
                             handler.post(() -> {
-                                if (!destroyed) Toast.makeText(GameSpaceActivity.this, "Gagal menerapkan iPad View", Toast.LENGTH_SHORT).show();
+                                if (!destroyed && !isFinishing() && !isDestroyed()) Toast.makeText(GameSpaceActivity.this, Lang.t(GameSpaceActivity.this, "Failed to apply iPad View", "Gagal menerapkan iPad View"), Toast.LENGTH_SHORT).show();
                             });
                         } else {
                             try { Thread.sleep(220L); } catch (Throwable ignored) {}
@@ -1973,10 +2128,10 @@ public class GameSpaceActivity extends AppCompatActivity {
                         }
                     }
                     handler.post(() -> {
-                        if (!destroyed) {
+                        if (!destroyed && !isFinishing() && !isDestroyed()) {
                             AntiFpsDropEngine.launchFullscreenApp(GameSpaceActivity.this, pkg);
                             if (pkg.equals(h.ivIcon.getTag())) {
-                                h.playTv.setText("MAINKAN");
+                                h.playTv.setText(Lang.t(GameSpaceActivity.this, "PLAY", "MAINKAN"));
                                 h.btnPlay.setAlpha(1f);
                             }
                         }
@@ -1984,8 +2139,8 @@ public class GameSpaceActivity extends AppCompatActivity {
                 }).start();
                 handler.postDelayed(() -> {
                     isLaunchingGame = false;
-                    if (!destroyed && pkg.equals(h.ivIcon.getTag())) {
-                        h.playTv.setText("MAINKAN");
+                    if (!destroyed && !isFinishing() && !isDestroyed() && pkg.equals(h.ivIcon.getTag())) {
+                        h.playTv.setText(Lang.t(GameSpaceActivity.this, "PLAY", "MAINKAN"));
                         h.btnPlay.setAlpha(1f);
                     }
                 }, 1500L);
@@ -2038,6 +2193,7 @@ public class GameSpaceActivity extends AppCompatActivity {
         try { unregisterReceiver(syncReceiver); } catch (Throwable ignored) {}
         handler.removeCallbacksAndMessages(null);
         try { teleExecutor.shutdownNow(); } catch (Throwable ignored) {}
+        try { actionExecutor.shutdownNow(); } catch (Throwable ignored) {}
         super.onDestroy();
     }
 
@@ -2092,7 +2248,7 @@ public class GameSpaceActivity extends AppCompatActivity {
             final String sparkLabel = sparkIsCpu ? "CPU" : "RAM";
 
             handler.post(() -> {
-                if (destroyed) return;
+                if (destroyed || isFinishing() || isDestroyed()) return;
                 if (gaugeCpu != null) gaugeCpu.update(cpuFrac, cpuVal, cpuSub, cpuAlert);
                 if (gaugeGpu != null) gaugeGpu.update(gpuFrac, gpuVal, gpuSub, gpuAlert);
                 if (gaugeRam != null) gaugeRam.update(ramFrac, ramVal, "RAM", ramAlert);
@@ -2144,7 +2300,7 @@ public class GameSpaceActivity extends AppCompatActivity {
         chipHz = createDockChip(R.drawable.ic_gs_hz, "60 Hz");
         chipSidebar = createDockChip(R.drawable.ic_game_deck, "Sidebar");
         chipDnd = createDockChip(R.drawable.ic_gs_dnd, "DND");
-        chipRam = createDockChip(R.drawable.ic_gs_ram, "Lega RAM");
+        chipRam = createDockChip(R.drawable.ic_gs_ram, Lang.t(this, "Free RAM", "Lega RAM"));
         chipDesk = createDockChip(R.drawable.ic_game_res, "AOSP Desk");
     }
 
@@ -2181,7 +2337,7 @@ public class GameSpaceActivity extends AppCompatActivity {
         int curHz = getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).getInt("refresh_hz", 60);
 
         updateDockChip(chipFps, "FPS Lock", fpsOn, privOk, () -> {
-            if (!rooted && !shz) { Toast.makeText(this, "Aktifkan Shizuku atau Root", Toast.LENGTH_SHORT).show(); return; }
+            if (!rooted && !shz) { Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root", "Aktifkan Shizuku atau Root"), Toast.LENGTH_SHORT).show(); return; }
             boolean next = !fpsOn;
             GameSpaceAudio.playUiClick(this, next);
             ProfileState.setAllCoresEnabled(this, next);
@@ -2194,32 +2350,40 @@ public class GameSpaceActivity extends AppCompatActivity {
         final List<Integer> dockHzSteps = buildDockHzSteps();
         boolean hzCapable = privOk && panelMaxHz > 65;
         updateDockChip(chipHz, hzCapable ? (curHz + " Hz") : "60 Hz", hzCapable && curHz > 60, hzCapable, () -> {
-            if (!rooted && !shz) { Toast.makeText(this, "Aktifkan Shizuku atau Root", Toast.LENGTH_SHORT).show(); return; }
-            if (panelMaxHz <= 65) { Toast.makeText(this, "Layar maksimal 60 Hz", Toast.LENGTH_SHORT).show(); return; }
+            if (!rooted && !shz) { Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root", "Aktifkan Shizuku atau Root"), Toast.LENGTH_SHORT).show(); return; }
+            if (panelMaxHz <= 65) { Toast.makeText(this, Lang.t(this, "Screen max is 60 Hz", "Layar maksimal 60 Hz"), Toast.LENGTH_SHORT).show(); return; }
             final int prevHz = getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).getInt("refresh_hz", 60);
+            if (committedHz < 0) committedHz = prevHz;
             int idx = dockHzSteps.indexOf(prevHz);
             final int nextHz = dockHzSteps.get((idx + 1) % dockHzSteps.size());
             GameSpaceAudio.playUiClick(this, nextHz > 60);
             getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).edit().putInt("refresh_hz", nextHz).apply();
             ProfileState.syncAllSurfaces(this);
             renderGamingControls();
-            new Thread(() -> {
-                boolean verified = ShizukuBridge.setAndVerifyRefreshRate(nextHz);
-                if (!verified) {
-                    handler.post(() -> {
-                        if (destroyed) return;
-                        getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).edit().putInt("refresh_hz", prevHz).apply();
-                        ProfileState.syncAllSurfaces(this);
-                        renderGamingControls();
-                        Toast.makeText(this, "ROM menolak perubahan refresh rate ke " + nextHz + " Hz", Toast.LENGTH_SHORT).show();
-                    });
-                }
-            }).start();
+            final long gen = hzChangeGen.incrementAndGet();
+            if (!actionExecutor.isShutdown()) {
+                actionExecutor.execute(() -> {
+                    if (destroyed || hzChangeGen.get() != gen) return;
+                    boolean verified = ShizukuBridge.setAndVerifyRefreshRate(nextHz);
+                    if (verified) {
+                        committedHz = nextHz;
+                    } else {
+                        handler.post(() -> {
+                            if (destroyed || isFinishing() || isDestroyed() || hzChangeGen.get() != gen) return;
+                            int rbHz = committedHz > 0 ? committedHz : prevHz;
+                            getSharedPreferences("termon_hz_prefs", MODE_PRIVATE).edit().putInt("refresh_hz", rbHz).apply();
+                            ProfileState.syncAllSurfaces(this);
+                            renderGamingControls();
+                            Toast.makeText(this, Lang.t(this, "ROM rejected Refresh Rate change to " + nextHz + " Hz", "ROM menolak perubahan Refresh Rate ke " + nextHz + " Hz"), Toast.LENGTH_SHORT).show();
+                        });
+                    }
+                });
+            }
         });
 
         updateDockChip(chipSidebar, "Sidebar", sidebarOn, canOverlay, () -> {
             if (Build.VERSION.SDK_INT >= 23 && !Settings.canDrawOverlays(this)) {
-                Toast.makeText(this, "Izinkan Tampil di Atas Aplikasi Lain", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Allow Display Over Other Apps", "Izinkan Tampil di Atas Aplikasi Lain"), Toast.LENGTH_SHORT).show();
                 return;
             }
             boolean next = !sidebarOn;
@@ -2230,18 +2394,20 @@ public class GameSpaceActivity extends AppCompatActivity {
             Intent svc = new Intent(this, FloatingMonitorService.class);
             svc.putExtra(FloatingMonitorService.EXTRA_SHOW_SIDEBAR, next);
             svc.putExtra(FloatingMonitorService.EXTRA_SHOW_HUD, FloatingMonitorService.hudRunning);
-            if (next || FloatingMonitorService.hudRunning) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc); else startService(svc);
-            } else {
-                stopService(svc);
-            }
+            try {
+                if (next || FloatingMonitorService.hudRunning) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(svc); else startService(svc);
+                } else {
+                    stopService(svc);
+                }
+            } catch (Exception ignored) {}
             ProfileState.syncAllSurfaces(this);
             renderGamingControls();
         });
 
         updateDockChip(chipDnd, "DND", dndOn, canDnd, () -> {
             if (!canDnd) {
-                Toast.makeText(this, "Aktifkan izin Jangan Ganggu, Shizuku, atau Root", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Enable Do Not Disturb permission, Shizuku, or Root", "Aktifkan izin Jangan Ganggu, Shizuku, atau Root"), Toast.LENGTH_SHORT).show();
                 try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)); } catch (Throwable ignored) {}
                 return;
             }
@@ -2259,13 +2425,18 @@ public class GameSpaceActivity extends AppCompatActivity {
             renderGamingControls();
         });
 
-        updateDockChip(chipRam, "Lega RAM", false, true, () -> {
+        updateDockChip(chipRam, Lang.t(this, "Free RAM", "Lega RAM"), false, true, () -> {
+            if (!ramFreeInFlight.compareAndSet(false, true)) return;
             GameSpaceAudio.playUiClick(this, true);
             new Thread(() -> {
-                String res = DailyPerfEngine.runPanicFreezeForFrozenList(this, getPackageName());
-                handler.post(() -> {
-                    if (!destroyed && res != null && !res.isEmpty()) Toast.makeText(this, res, Toast.LENGTH_SHORT).show();
-                });
+                try {
+                    String res = DailyPerfEngine.runPanicFreezeForFrozenList(this, getPackageName());
+                    handler.post(() -> {
+                        if (!destroyed && !isFinishing() && !isDestroyed() && res != null && !res.isEmpty()) Toast.makeText(this, res, Toast.LENGTH_SHORT).show();
+                    });
+                } finally {
+                    ramFreeInFlight.set(false);
+                }
             }).start();
         });
 
@@ -2275,30 +2446,41 @@ public class GameSpaceActivity extends AppCompatActivity {
         boolean deskActive = privOk && storedDesk;
         updateDockChip(chipDesk, deskActive ? "AOSP Desk ON" : "AOSP Desk", deskActive, privOk, () -> {
             if (!rooted && !shz) {
-                Toast.makeText(this, "Aktifkan Shizuku atau Root untuk toggle AOSP Desktop", Toast.LENGTH_SHORT).show();
+                Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root to toggle AOSP Desktop", "Aktifkan Shizuku atau Root untuk toggle AOSP Desktop"), Toast.LENGTH_SHORT).show();
                 return;
             }
             boolean curState = liveAospDeskState != null
                 ? liveAospDeskState
                 : AntiFpsDropEngine.isAospDesktopFlagsEnabled(this);
+            if (committedDesk == null) committedDesk = curState;
             boolean nextState = !curState;
+            liveAospDeskState = nextState;
             GameSpaceAudio.playUiClick(this, nextState);
-            new Thread(() -> {
-                boolean ok = AntiFpsDropEngine.toggleAospDesktopFlags(this, nextState);
-                Boolean verified = ok ? ShizukuBridge.readDesktopSystemFlagsState() : null;
-                handler.post(() -> {
-                    if (destroyed) return;
-                    if (ok) {
-                        liveAospDeskState = verified != null ? verified : nextState;
-                        Toast.makeText(this, nextState
-                            ? "Flag AOSP Desktop & Freeform aktif (beberapa ROM perlu restart perangkat)"
-                            : "Flag AOSP Desktop & Freeform dinonaktifkan (beberapa ROM perlu restart perangkat)", Toast.LENGTH_SHORT).show();
-                        renderGamingControls();
-                    } else {
-                        Toast.makeText(this, "Gagal mengubah flag AOSP Desktop pada ROM ini", Toast.LENGTH_SHORT).show();
-                    }
+            renderGamingControls();
+            final long gen = deskChangeGen.incrementAndGet();
+            if (!actionExecutor.isShutdown()) {
+                actionExecutor.execute(() -> {
+                    if (destroyed || deskChangeGen.get() != gen) return;
+                    boolean ok = AntiFpsDropEngine.toggleAospDesktopFlags(this, nextState);
+                    Boolean verified = ok ? ShizukuBridge.readDesktopSystemFlagsState() : null;
+                    handler.post(() -> {
+                        if (destroyed || isFinishing() || isDestroyed() || deskChangeGen.get() != gen) return;
+                        if (ok) {
+                            boolean finalDesk = verified != null ? verified : nextState;
+                            liveAospDeskState = finalDesk;
+                            committedDesk = finalDesk;
+                            Toast.makeText(this, nextState
+                                ? Lang.t(this, "AOSP Desktop & Freeform flags enabled (some ROMs require a reboot)", "Flag AOSP Desktop & Freeform aktif (beberapa ROM perlu restart perangkat)")
+                                : Lang.t(this, "AOSP Desktop & Freeform flags disabled (some ROMs require a reboot)", "Flag AOSP Desktop & Freeform dinonaktifkan (beberapa ROM perlu restart perangkat)"), Toast.LENGTH_SHORT).show();
+                            renderGamingControls();
+                        } else {
+                            liveAospDeskState = committedDesk != null ? committedDesk : curState;
+                            renderGamingControls();
+                            Toast.makeText(this, Lang.t(this, "Failed to change AOSP Desktop flags on this ROM", "Gagal mengubah flag AOSP Desktop pada ROM ini"), Toast.LENGTH_SHORT).show();
+                        }
+                    });
                 });
-            }).start();
+            }
         });
     }
 

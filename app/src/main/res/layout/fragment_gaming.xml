@@ -46,7 +46,7 @@
                         android:layout_gravity="center"
                         android:src="@drawable/ic_game_deck"
                         app:tint="@color/text"
-                        android:contentDescription="Buka Game Space"/>
+                        android:contentDescription="@string/cd_open_game_space"/>
                 </FrameLayout>
 
                 <LinearLayout
@@ -59,7 +59,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Game Space"
+                        android:text="@string/gaming_space_title"
                         android:textColor="@color/text"
                         android:textSize="15sp"
                         android:textStyle="bold"/>
@@ -68,7 +68,7 @@
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Launcher konsol layar penuh &amp; preset per-game"
+                        android:text="@string/gaming_space_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="11.5sp"/>
                 </LinearLayout>
@@ -123,7 +123,7 @@
                                 android:layout_width="0dp"
                                 android:layout_height="wrap_content"
                                 android:layout_weight="1"
-                                android:text="Profil aktif"
+                                android:text="@string/gaming_active_profile"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11.5sp"
                                 android:fontFamily="sans-serif-medium"/>
@@ -134,7 +134,7 @@
                                 android:layout_height="22dp"
                                 android:gravity="center"
                                 android:paddingHorizontal="8dp"
-                                android:text="Non-Root · Dasar"
+                                android:text="@string/gaming_priv_non_root"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="10.5sp"
                                 android:textStyle="bold"
@@ -148,7 +148,7 @@
                             android:layout_marginTop="4dp"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Mode Seimbang"
+                            android:text="@string/gaming_headline_balanced"
                             android:textColor="@color/text"
                             android:textSize="17sp"
                             android:textStyle="bold"/>
@@ -240,7 +240,7 @@
                             android:ellipsize="end"
                             android:clickable="true"
                             android:focusable="true"
-                            android:text="Smart"
+                            android:text="@string/gaming_mode_smart"
                             android:textSize="11.5sp"
                             android:textStyle="bold"
                             android:textColor="@color/text_secondary"/>
@@ -255,7 +255,7 @@
                             android:ellipsize="end"
                             android:clickable="true"
                             android:focusable="true"
-                            android:text="Hemat"
+                            android:text="@string/gaming_mode_eco"
                             android:textSize="11.5sp"
                             android:textStyle="bold"
                             android:textColor="@color/text_secondary"/>
@@ -270,7 +270,7 @@
                             android:ellipsize="end"
                             android:clickable="true"
                             android:focusable="true"
-                            android:text="Seimbang"
+                            android:text="@string/mode_balanced"
                             android:textSize="11.5sp"
                             android:textStyle="bold"
                             android:textColor="@color/bg"/>
@@ -285,7 +285,7 @@
                             android:ellipsize="end"
                             android:clickable="true"
                             android:focusable="true"
-                            android:text="Turbo"
+                            android:text="@string/gaming_mode_turbo"
                             android:textSize="11.5sp"
                             android:textStyle="bold"
                             android:textColor="@color/text_secondary"/>
@@ -297,7 +297,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Pengalaman bermain"
+            android:text="@string/gaming_section_experience"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -351,7 +351,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Mode Fokus (DND Game)"
+                            android:text="@string/gaming_focus_dnd"
                             android:textColor="@color/text"
                             android:textSize="14sp"
                             android:textStyle="bold"/>
@@ -360,7 +360,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Senyapkan notifikasi dan gangguan saat bermain"
+                            android:text="@string/gaming_focus_dnd_desc"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5sp"/>
                     </LinearLayout>
@@ -418,7 +418,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Panel Pintasan Game"
+                            android:text="@string/gaming_shortcut_panel"
                             android:textColor="@color/text"
                             android:textSize="14sp"
                             android:textStyle="bold"/>
@@ -427,7 +427,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Pintasan geser di tepi layar saat main game"
+                            android:text="@string/gaming_shortcut_panel_desc"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5sp"/>
                     </LinearLayout>
@@ -449,7 +449,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Performa &amp; layar"
+            android:text="@string/gaming_section_perf_display"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -504,7 +504,7 @@
                             android:id="@+id/tvFpsTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Stabilitas FPS"
+                            android:text="@string/gaming_fps_stability"
                             android:textColor="@color/text"
                             android:textSize="14sp"
                             android:textStyle="bold"/>
@@ -514,7 +514,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Fixed performance mode OS"
+                            android:text="@string/gaming_fps_stability_desc"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5sp"/>
                     </LinearLayout>
@@ -570,7 +570,7 @@
                             android:id="@+id/tvRefreshTitle"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Refresh Rate Layar"
+                            android:text="@string/gaming_refresh_rate"
                             android:textColor="@color/text"
                             android:textSize="14sp"
                             android:textStyle="bold"/>
@@ -579,7 +579,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Sesuaikan Hz panel (Root / Shizuku)"
+                            android:text="@string/gaming_refresh_rate_desc"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5sp"/>
                     </LinearLayout>
@@ -623,7 +623,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Baterai &amp; pengisian"
+            android:text="@string/gaming_section_battery"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -677,7 +677,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Limit Charger (Root)"
+                            android:text="@string/gaming_charge_limit_root"
                             android:textColor="@color/text"
                             android:textSize="14sp"
                             android:textStyle="bold"/>
@@ -687,7 +687,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Hentikan pengisian di batas pilihan agar baterai awet"
+                            android:text="@string/gaming_charge_limit_desc"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5sp"/>
                     </LinearLayout>
@@ -803,7 +803,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Alarm Batas Cas"
+                            android:text="@string/gaming_charge_alarm"
                             android:textColor="@color/text"
                             android:textSize="14sp"
                             android:textStyle="bold"/>
@@ -813,7 +813,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Notifikasi &amp; getar saat baterai mencapai batas pilihan"
+                            android:text="@string/gaming_charge_alarm_desc"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5sp"/>
                     </LinearLayout>
@@ -909,7 +909,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Otomatisasi game"
+            android:text="@string/gaming_section_automation"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -951,7 +951,7 @@
                             android:layout_gravity="center"
                             android:src="@drawable/ic_game_deck"
                             app:tint="@color/text"
-                            android:contentDescription="Profil Game Otomatis"/>
+                            android:contentDescription="@string/cd_game_deck_auto"/>
                     </FrameLayout>
 
                     <LinearLayout
@@ -965,7 +965,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Game Deck · Profil Otomatis"
+                            android:text="@string/gaming_game_deck_title"
                             android:textColor="@color/text"
                             android:textSize="14sp"
                             android:fontFamily="sans-serif-medium"/>
@@ -975,7 +975,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Atur target Hz otomatis per game"
+                            android:text="@string/gaming_game_deck_desc"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5sp"/>
                     </LinearLayout>
@@ -987,7 +987,7 @@
                         android:gravity="center"
                         android:paddingHorizontal="8dp"
                         android:layout_marginEnd="8dp"
-                        android:text="Atur"
+                        android:text="@string/gaming_badge_configure"
                         android:textColor="@color/text_secondary"
                         android:textSize="11sp"
                         android:textStyle="bold"
@@ -1029,7 +1029,7 @@
                             android:layout_gravity="center"
                             android:src="@drawable/ic_tile_smart"
                             app:tint="@color/text"
-                            android:contentDescription="Otomatis Hemat"/>
+                            android:contentDescription="@string/cd_auto_eco"/>
                     </FrameLayout>
 
                     <LinearLayout
@@ -1043,7 +1043,7 @@
                         <TextView
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Otomatis Hemat Saat Keluar Game"
+                            android:text="@string/gaming_auto_eco_title"
                             android:textColor="@color/text"
                             android:textSize="14sp"
                             android:fontFamily="sans-serif-medium"/>
@@ -1052,7 +1052,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
                             android:layout_marginTop="2dp"
-                            android:text="Kembali ke Smart &amp; 60 Hz begitu keluar ke layar utama"
+                            android:text="@string/gaming_auto_eco_desc"
                             android:textColor="@color/text_secondary"
                             android:textSize="11.5sp"/>
                     </LinearLayout>
@@ -1099,7 +1099,7 @@
                         android:layout_gravity="center"
                         android:src="@drawable/ic_perm_shield"
                         app:tint="@color/text"
-                        android:contentDescription="Cek Izin dan Kemampuan HP"/>
+                        android:contentDescription="@string/cd_perm_check"/>
                 </FrameLayout>
 
                 <LinearLayout
@@ -1113,7 +1113,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Izin &amp; Akses"
+                        android:text="@string/gaming_perm_title"
                         android:textColor="@color/text"
                         android:textSize="14sp"
                         android:maxLines="1"
@@ -1125,7 +1125,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="2dp"
-                        android:text="Root, Shizuku &amp; Overlay"
+                        android:text="@string/gaming_perm_desc"
                         android:textColor="@color/text_secondary"
                         android:textSize="11.5sp"
                         android:maxLines="2"
@@ -1138,7 +1138,7 @@
                     android:layout_height="24dp"
                     android:gravity="center"
                     android:paddingHorizontal="10dp"
-                    android:text="Cek"
+                    android:text="@string/gaming_badge_check"
                     android:textColor="@color/text_secondary"
                     android:textSize="11sp"
                     android:textStyle="bold"
@@ -1149,7 +1149,7 @@
         <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="Optimasi sistem"
+            android:text="@string/gaming_section_optimizer"
             android:textColor="@color/text_secondary"
             android:textSize="12sp"
             android:fontFamily="sans-serif-medium"
@@ -1171,7 +1171,7 @@
                     android:id="@+id/tv_optimizer_status"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Segarkan proses latar belakang aplikasi yang aman."
+                    android:text="@string/gaming_optimizer_status"
                     android:textColor="@color/text_secondary"
                     android:textSize="12sp"/>
 
@@ -1196,7 +1196,7 @@
                     style="@style/Thermald.Button.Filled"
                     android:layout_width="match_parent"
                     android:layout_height="48dp"
-                    android:text="Segarkan RAM Aplikasi"
+                    android:text="@string/gaming_btn_refresh_ram"
                     android:textSize="13.5sp"
                     android:textStyle="bold"/>
             </LinearLayout>

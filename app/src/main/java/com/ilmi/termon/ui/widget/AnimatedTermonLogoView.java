@@ -19,6 +19,8 @@ import android.graphics.PorterDuffXfermode;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.SweepGradient;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.AttributeSet;
 import android.view.MotionEvent;
 import android.view.View;
@@ -40,6 +42,7 @@ public class AnimatedTermonLogoView extends View {
     private static Bitmap cachedUnifiedFull;
     private static Bitmap cachedOutlineMask;
     private static final ExecutorService LOGO_CACHE_EXEC = Executors.newSingleThreadExecutor();
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
 
     private static final int[] RIM_SWEEP_COLORS = {
         0x2854626F,
@@ -158,6 +161,54 @@ public class AnimatedTermonLogoView extends View {
         LOGO_CACHE_EXEC.execute(() -> ensureCache(appCtx));
     }
 
+    public static boolean isCacheReady() {
+        synchronized (AnimatedTermonLogoView.class) {
+            return cachedUnifiedFull != null && !cachedUnifiedFull.isRecycled()
+                && cachedDarkPieces != null && cachedDarkPieces.length > 0
+                && cachedRimPieces != null && cachedRimPieces.length > 0
+                && cachedOutlineMask != null && !cachedOutlineMask.isRecycled();
+        }
+    }
+
+    public static Bitmap getCachedUnifiedLogo() {
+        synchronized (AnimatedTermonLogoView.class) {
+            return cachedUnifiedFull != null && !cachedUnifiedFull.isRecycled() ? cachedUnifiedFull : null;
+        }
+    }
+
+    public static Bitmap[] getCachedDarkPieces() {
+        synchronized (AnimatedTermonLogoView.class) {
+            return cachedDarkPieces != null ? cachedDarkPieces : new Bitmap[0];
+        }
+    }
+
+    public static Bitmap[] getCachedRimPieces() {
+        synchronized (AnimatedTermonLogoView.class) {
+            return cachedRimPieces != null ? cachedRimPieces : new Bitmap[0];
+        }
+    }
+
+    public static void loadCacheAsync(Context context, Runnable onReady) {
+        if (context == null) return;
+        if (isCacheReady()) {
+            if (onReady != null) {
+                if (Looper.myLooper() == Looper.getMainLooper()) {
+                    onReady.run();
+                } else {
+                    MAIN_HANDLER.post(onReady);
+                }
+            }
+            return;
+        }
+        final Context appCtx = context.getApplicationContext();
+        LOGO_CACHE_EXEC.execute(() -> {
+            ensureCache(appCtx);
+            if (onReady != null) {
+                MAIN_HANDLER.post(onReady);
+            }
+        });
+    }
+
     public static Bitmap getUnifiedLogo(Context context) {
         if (context == null) return null;
         ensureCache(context.getApplicationContext());
@@ -193,7 +244,9 @@ public class AnimatedTermonLogoView extends View {
                 && cachedOutlineMask != null && !cachedOutlineMask.isRecycled()) {
                 return;
             }
-            Bitmap source = BitmapFactory.decodeResource(context.getResources(), R.drawable.ic_launcher_foreground);
+            BitmapFactory.Options decodeOpts = new BitmapFactory.Options();
+            decodeOpts.inSampleSize = 2;
+            Bitmap source = BitmapFactory.decodeResource(context.getResources(), R.drawable.ic_launcher_foreground, decodeOpts);
             if (source == null) return;
             int w = source.getWidth();
             int h = source.getHeight();

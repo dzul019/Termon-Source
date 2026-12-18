@@ -5,7 +5,8 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:orientation="vertical"
-    android:background="@color/bg">
+    android:background="@color/bg"
+    android:filterTouchesWhenObscured="true">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -27,7 +28,7 @@
             android:src="@drawable/ic_nav_back"
             android:padding="9dp"
             android:scaleType="fitCenter"
-            android:contentDescription="Kembali"/>
+            android:contentDescription="@string/cd_back"/>
 
         <LinearLayout
             android:layout_width="0dp"
@@ -38,7 +39,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Modul Systemless"
+                android:text="@string/mod_title"
                 android:textColor="@color/text"
                 android:textSize="20sp"
                 android:textStyle="bold"/>
@@ -47,7 +48,7 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="Jembatan Magisk / KernelSU / APatch"
+                android:text="@string/mod_subtitle"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"/>
         </LinearLayout>
@@ -122,7 +123,7 @@
                                 android:layout_width="wrap_content"
                                 android:layout_height="wrap_content"
                                 android:layout_marginTop="2dp"
-                                android:text="Nol modifikasi /system · Aman anti-bootloop"
+                                android:text="@string/mod_zero_system_desc"
                                 android:textColor="@color/text_secondary"
                                 android:textSize="11.5sp"/>
                         </LinearLayout>
@@ -131,7 +132,7 @@
                             android:id="@+id/tvStatusPill"
                             android:layout_width="wrap_content"
                             android:layout_height="wrap_content"
-                            android:text="Memeriksa"
+                            android:text="@string/mod_status_checking"
                             android:textColor="@color/text_secondary"
                             android:textSize="10.5sp"
                             android:textStyle="bold"
@@ -164,7 +165,7 @@
                             android:layout_width="0dp"
                             android:layout_height="48dp"
                             android:layout_weight="1"
-                            android:text="Pasang Modul"
+                            android:text="@string/mod_install_btn"
                             android:textSize="13sp"/>
 
                         <com.google.android.material.button.MaterialButton
@@ -173,7 +174,7 @@
                             android:layout_width="wrap_content"
                             android:layout_height="48dp"
                             android:layout_marginStart="8dp"
-                            android:text="Copot"
+                            android:text="@string/mod_uninstall_btn"
                             android:textSize="13sp"
                             android:visibility="gone"/>
                     </LinearLayout>
@@ -194,7 +195,7 @@
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Reset Kernel"
+                            android:text="@string/mod_reset_kernel_btn"
                             android:textSize="12sp"/>
 
                         <com.google.android.material.button.MaterialButton
@@ -207,7 +208,7 @@
                             android:paddingHorizontal="8dp"
                             android:maxLines="1"
                             android:ellipsize="end"
-                            android:text="Shizuku"
+                            android:text="@string/mod_shizuku_btn"
                             android:textSize="12sp"/>
                     </LinearLayout>
                 </LinearLayout>
@@ -216,7 +217,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Pilar modul aktif"
+                android:text="@string/mod_pillars_title"
                 android:textColor="@color/text_secondary"
                 android:textSize="12sp"
                 android:textStyle="bold"
@@ -252,7 +253,7 @@
                     <TextView
                         android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:text="Log boot &amp; pengaman boot-loop"
+                        android:text="@string/mod_boot_log_title"
                         android:textColor="@color/text_secondary"
                         android:textSize="12sp"
                         android:textStyle="bold"/>
@@ -262,7 +263,7 @@
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="6dp"
-                        android:text="Memeriksa status modul..."
+                        android:text="@string/mod_checking_status"
                         android:textColor="@color/text"
                         android:textSize="12.5sp"
                         android:fontFamily="monospace"/>

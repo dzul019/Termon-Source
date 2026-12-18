@@ -37,6 +37,7 @@ import com.ilmi.termon.ui.AnimationHelper;
 import com.ilmi.termon.ui.widget.CircularGauge;
 import com.ilmi.termon.ui.widget.TemperatureGraph;
 import com.ilmi.termon.utils.HapticFeedback;
+import com.ilmi.termon.utils.Lang;
 import com.ilmi.termon.utils.SmartNotifications;
 import java.io.BufferedReader;
 import java.io.FileReader;
@@ -67,8 +68,8 @@ public class DashboardFragment extends Fragment {
     private int lastBatSignedCurMa = 0;
     private double lastBatWatts = 0.0;
     private boolean lastBatCharging = false;
-    private String lastBatPlug = "Baterai";
-    private String lastBatHealth = "Baik";
+    private String lastBatPlug = Lang.t("Battery", "Baterai");
+    private String lastBatHealth = Lang.t("Good", "Baik");
     private String lastBatEst = "";
     private int lastStPct = 0;
     private double lastStUsedG = 0.0;
@@ -218,11 +219,11 @@ public class DashboardFragment extends Fragment {
                 tempGraph.setDualHistory(cpuArr, gpuArr, timestamps);
                 if (tvGraphTitle != null) {
                     if (fHasGpu) {
-                        tvGraphTitle.setText("Tren Suhu · CPU & GPU");
+                        tvGraphTitle.setText(Lang.t(appCtx, "Temp Trend · CPU & GPU", "Tren Suhu · CPU & GPU"));
                     } else if (fHasCpu) {
-                        tvGraphTitle.setText("Tren Suhu · CPU");
+                        tvGraphTitle.setText(Lang.t(appCtx, "Temp Trend · CPU", "Tren Suhu · CPU"));
                     } else {
-                        tvGraphTitle.setText("Tren Suhu");
+                        tvGraphTitle.setText(Lang.t(appCtx, "Temp Trend", "Tren Suhu"));
                     }
                 }
             });
@@ -390,7 +391,7 @@ public class DashboardFragment extends Fragment {
             int plugged = bi != null ? bi.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) : 0;
             String plugType = plugged == BatteryManager.BATTERY_PLUGGED_AC ? "AC"
                 : (plugged == BatteryManager.BATTERY_PLUGGED_USB ? "USB"
-                : (plugged == BatteryManager.BATTERY_PLUGGED_WIRELESS ? "Nirkabel" : ""));
+                : (plugged == BatteryManager.BATTERY_PLUGGED_WIRELESS ? Lang.t(appCtx, "Wireless", "Nirkabel") : ""));
             if (lastChargingState == null || lastChargingState != charging) {
                 emaCurrentMa = curMa > 0 ? curMa : 0.0;
                 emaEstMins = -1.0;
@@ -416,9 +417,9 @@ public class DashboardFragment extends Fragment {
 
             final int fPct = pct;
             final boolean fCharging = charging;
-            final String fHealthLabel = health == BatteryManager.BATTERY_HEALTH_OVERHEAT ? "Panas"
-                : (health == BatteryManager.BATTERY_HEALTH_COLD ? "Dingin"
-                : (health == BatteryManager.BATTERY_HEALTH_DEAD ? "Lemah" : "Baik"));
+            final String fHealthLabel = health == BatteryManager.BATTERY_HEALTH_OVERHEAT ? Lang.t(appCtx, "Overheat", "Panas")
+                : (health == BatteryManager.BATTERY_HEALTH_COLD ? Lang.t(appCtx, "Cold", "Dingin")
+                : (health == BatteryManager.BATTERY_HEALTH_DEAD ? Lang.t(appCtx, "Weak", "Lemah") : Lang.t(appCtx, "Good", "Baik")));
 
             int rawEstMins = -1;
             if (charging) {
@@ -457,31 +458,31 @@ public class DashboardFragment extends Fragment {
             String estLine;
             if (charging) {
                 if (pct >= 100) {
-                    estLine = "Baterai penuh (100%)";
+                    estLine = Lang.t(appCtx, "Battery full (100%)", "Baterai penuh (100%)");
                 } else if (displayedEstMins > 0) {
                     estLine = displayedEstMins >= 60
-                        ? ("Penuh ~" + (displayedEstMins / 60) + " jam " + (displayedEstMins % 60) + " mnt")
-                        : ("Penuh ~" + displayedEstMins + " menit");
+                        ? (Lang.t(appCtx, "Full ~", "Penuh ~") + (displayedEstMins / 60) + Lang.t(appCtx, "h ", " jam ") + (displayedEstMins % 60) + Lang.t(appCtx, "m", " mnt"))
+                        : (Lang.t(appCtx, "Full ~", "Penuh ~") + displayedEstMins + Lang.t(appCtx, " min", " menit"));
                 } else {
-                    estLine = "Mengisi daya (" + (pct >= 0 ? pct + "%" : "--") + ")";
+                    estLine = Lang.t(appCtx, "Charging (", "Mengisi daya (") + (pct >= 0 ? pct + "%" : "--") + ")";
                 }
             } else {
                 if (displayedEstMins > 0) {
                     estLine = displayedEstMins >= 60
-                        ? ("Estimasi ~" + (displayedEstMins / 60) + " jam " + (displayedEstMins % 60) + " mnt")
-                        : ("Estimasi ~" + displayedEstMins + " menit");
+                        ? (Lang.t(appCtx, "Est. ~", "Estimasi ~") + (displayedEstMins / 60) + Lang.t(appCtx, "h ", " jam ") + (displayedEstMins % 60) + Lang.t(appCtx, "m", " mnt"))
+                        : (Lang.t(appCtx, "Est. ~", "Estimasi ~") + displayedEstMins + Lang.t(appCtx, " min", " menit"));
                     if (measuredPctHr > 0.3) {
-                        estLine += String.format(java.util.Locale.US, " (%.1f%%/jam)", measuredPctHr);
+                        estLine += String.format(java.util.Locale.US, Lang.t(appCtx, " (%.1f%%/hr)", " (%.1f%%/jam)"), measuredPctHr);
                     }
                 } else {
-                    estLine = "Mengumpulkan data pemakaian · " + (pct >= 0 ? pct + "%" : "--");
+                    estLine = Lang.t(appCtx, "Collecting usage data · ", "Mengumpulkan data pemakaian · ") + (pct >= 0 ? pct + "%" : "--");
                 }
             }
 
             double watts = (voltMv > 0 && curMa > 0) ? ((voltMv / 1000.0) * curMa) / 1000.0 : 0.0;
             StringBuilder detSb = new StringBuilder();
             if (charging) {
-                if (!plugType.isEmpty()) detSb.append("Sumber ").append(plugType).append(" · ");
+                if (!plugType.isEmpty()) detSb.append(Lang.t(appCtx, "Source ", "Sumber ")).append(plugType).append(" · ");
                 if (curMa > 0) detSb.append(curSign).append(curMa).append(" mA");
                 if (watts > 0.2) {
                     if (detSb.length() > 0 && !detSb.toString().endsWith("· ")) detSb.append(" · ");
@@ -508,32 +509,32 @@ public class DashboardFragment extends Fragment {
                 }
                 if (fBatTemp > 0) {
                     if (detSb.length() > 0) detSb.append(" · ");
-                    detSb.append("Suhu ").append(fBatTemp).append("°C");
+                    detSb.append(Lang.t(appCtx, "Temp ", "Suhu ")).append(fBatTemp).append("°C");
                 }
             }
 
             String speedTxt;
             if (charging) {
                 String srcTag = plugType.isEmpty() ? "" : (plugType + " · ");
-                if (pct >= 100) speedTxt = srcTag + "Penuh";
+                if (pct >= 100) speedTxt = srcTag + Lang.t(appCtx, "Full", "Penuh");
                 else if (signedCurMa < 0 && watts > 0.5) speedTxt = String.format(java.util.Locale.US, "%s-%.1fW", srcTag, watts);
                 else if (watts >= 15.0) speedTxt = String.format(java.util.Locale.US, "%sFast %.1fW", srcTag, watts);
                 else if (watts > 0.5) speedTxt = String.format(java.util.Locale.US, "%s%.1fW", srcTag, watts);
-                else speedTxt = srcTag + "Mengisi";
+                else speedTxt = srcTag + Lang.t(appCtx, "Charging", "Mengisi");
             } else {
-                speedTxt = watts > 0.3 ? String.format(java.util.Locale.US, "Daya %.1fW", watts) : "Baterai";
+                speedTxt = watts > 0.3 ? String.format(java.util.Locale.US, Lang.t(appCtx, "Power %.1fW", "Daya %.1fW"), watts) : Lang.t(appCtx, "Battery", "Baterai");
             }
             final double fWatts = watts;
             final String fSpeedTxt = speedTxt;
             final int fVoltMv = voltMv;
             final int fSignedCurMa = signedCurMa;
-            final String fPlugType = plugType.isEmpty() ? "Baterai" : plugType;
+            final String fPlugType = plugType.isEmpty() ? Lang.t(appCtx, "Battery", "Baterai") : plugType;
 
             int stPct = 0;
             double stUsedG = 0.0;
             double stTotG = 0.0;
             double stFreeG = 0.0;
-            String stDet = "Tidak terbaca";
+            String stDet = Lang.t(appCtx, "Unavailable", "Tidak terbaca");
             try {
                 StatFs sf = new StatFs(Environment.getDataDirectory().getPath());
                 long totB = sf.getTotalBytes();
@@ -544,7 +545,7 @@ public class DashboardFragment extends Fragment {
                     stUsedG = usedB / (1024.0 * 1024.0 * 1024.0);
                     stTotG = totB / (1024.0 * 1024.0 * 1024.0);
                     stFreeG = availB / (1024.0 * 1024.0 * 1024.0);
-                    stDet = String.format(java.util.Locale.US, "%.1f / %.0f GB · Sisa %.1f GB", stUsedG, stTotG, stFreeG);
+                    stDet = String.format(java.util.Locale.US, Lang.t(appCtx, "%.1f / %.0f GB · %.1f GB free", "%.1f / %.0f GB · Sisa %.1f GB"), stUsedG, stTotG, stFreeG);
                 }
             } catch (Throwable ignored) {}
             final int fStPct = stPct;
@@ -553,7 +554,7 @@ public class DashboardFragment extends Fragment {
             final double fStFreeG = stFreeG;
             final String fStDet = stDet;
             long upMin = SystemClock.elapsedRealtime() / 60000L;
-            String upStr = upMin >= 60L ? ((upMin / 60L) + "j " + (upMin % 60L) + "m") : (upMin + "m");
+            String upStr = upMin >= 60L ? ((upMin / 60L) + Lang.t(appCtx, "h ", "j ") + (upMin % 60L) + "m") : (upMin + "m");
             final String fUpStr = upStr;
             final String fSysMeta = "Android " + Build.VERSION.RELEASE + " · " + upStr;
             final String fEstLine = estLine;
@@ -563,7 +564,7 @@ public class DashboardFragment extends Fragment {
             } else if (voltMv > 0) {
                 compactBatDet = String.format(java.util.Locale.US, "%.2fV · %d°C", voltMv / 1000.0, fBatTemp);
             } else {
-                compactBatDet = detSb.length() > 0 ? detSb.toString() : "Ketuk untuk detail";
+                compactBatDet = detSb.length() > 0 ? detSb.toString() : Lang.t(appCtx, "Tap for details", "Ketuk untuk detail");
             }
             final String fDetLine = compactBatDet;
 
@@ -586,11 +587,11 @@ public class DashboardFragment extends Fragment {
                 }
                 if (tvGraphTitle != null) {
                     if (tempGraph.hasGpuData() || fGpuTemp > 0) {
-                        tvGraphTitle.setText("Tren Suhu · CPU & GPU");
+                        tvGraphTitle.setText(Lang.t(appCtx, "Temp Trend · CPU & GPU", "Tren Suhu · CPU & GPU"));
                     } else if (tempGraph.hasCpuData() || fTemp > 0) {
-                        tvGraphTitle.setText("Tren Suhu · CPU");
+                        tvGraphTitle.setText(Lang.t(appCtx, "Temp Trend · CPU", "Tren Suhu · CPU"));
                     } else {
-                        tvGraphTitle.setText("Tren Suhu");
+                        tvGraphTitle.setText(Lang.t(appCtx, "Temp Trend", "Tren Suhu"));
                     }
                 }
 
@@ -601,7 +602,7 @@ public class DashboardFragment extends Fragment {
                     if (tvGpuTileLabel != null) tvGpuTileLabel.setText("GPU");
                     if (ivGpuTileIcon != null) ivGpuTileIcon.setImageResource(R.drawable.ic_tel_gpu);
                     gpuFreq.setText(gpuPct + "%");
-                    if (gpuSub != null) gpuSub.setText(gF[0] > 0 ? (gF[0] + " MHz") : "Beban GPU");
+                    if (gpuSub != null) gpuSub.setText(gF[0] > 0 ? (gF[0] + " MHz") : Lang.t(appCtx, "GPU Load", "Beban GPU"));
                 } else if (ramInfo[1] > 0L) {
                     if (tvGpuTileLabel != null) tvGpuTileLabel.setText("RAM");
                     if (ivGpuTileIcon != null) ivGpuTileIcon.setImageResource(R.drawable.ic_gs_ram);
@@ -615,7 +616,7 @@ public class DashboardFragment extends Fragment {
                     if (tvGpuTileLabel != null) tvGpuTileLabel.setText("GPU");
                     if (ivGpuTileIcon != null) ivGpuTileIcon.setImageResource(R.drawable.ic_tel_gpu);
                     gpuFreq.setText("--");
-                    if (gpuSub != null) gpuSub.setText("Terkunci");
+                    if (gpuSub != null) gpuSub.setText(Lang.t(appCtx, "Locked", "Terkunci"));
                 }
 
                 if (fPct >= 0) {
@@ -623,7 +624,7 @@ public class DashboardFragment extends Fragment {
                 } else {
                     batteryLevel.setText(R.string.default_battery_pct);
                 }
-                if (batterySub != null) batterySub.setText(fCharging ? "Mengisi" : fHealthLabel);
+                if (batterySub != null) batterySub.setText(fCharging ? Lang.t(appCtx, "Charging", "Mengisi") : fHealthLabel);
                 if (tvBatEstimate != null) tvBatEstimate.setText(fEstLine);
                 if (tvBatDetail != null) tvBatDetail.setText(fDetLine);
                 lastBatPct = fPct;
@@ -646,7 +647,7 @@ public class DashboardFragment extends Fragment {
 
                 if (tvBatHealthBadge != null) {
                     tvBatHealthBadge.setText(fCharging
-                        ? (fPct >= 100 ? "PENUH" : (fWatts >= 15.0 ? "FAST" : "CAS"))
+                        ? (fPct >= 100 ? Lang.t(appCtx, "FULL", "PENUH") : (fWatts >= 15.0 ? "FAST" : Lang.t(appCtx, "CHG", "CAS")))
                         : fHealthLabel);
                     tvBatHealthBadge.setBackgroundResource(R.drawable.bg_termon_tel_tile);
                     tvBatHealthBadge.setTextColor(ContextCompat.getColor(getContext(), fCharging ? R.color.blue : R.color.text));
@@ -840,17 +841,17 @@ public class DashboardFragment extends Fragment {
         int absCurMa = Math.abs(lastBatSignedCurMa);
         String sheetCurSign = lastBatSignedCurMa > 0 ? "+" : (lastBatSignedCurMa < 0 ? "-" : (lastBatCharging ? "+" : "-"));
         java.util.List<String[]> rows = new java.util.ArrayList<>();
-        rows.add(new String[]{"ARUS REALTIME", absCurMa > 0 ? (sheetCurSign + absCurMa + " mA") : "--"});
-        rows.add(new String[]{"DAYA", lastBatWatts > 0.1 ? String.format(java.util.Locale.US, "%.2f W", lastBatWatts) : "--"});
-        rows.add(new String[]{"TEGANGAN", lastBatVoltMv > 0 ? String.format(java.util.Locale.US, "%.2f V (%d mV)", lastBatVoltMv / 1000.0, lastBatVoltMv) : "--"});
-        rows.add(new String[]{"SUHU BATERAI", lastBatTemp > 0 ? (lastBatTemp + "°C") : "--"});
-        rows.add(new String[]{"SUMBER DAYA", lastBatCharging ? lastBatPlug : "Baterai Internal"});
-        rows.add(new String[]{"KESEHATAN", lastBatHealth + " · " + tech});
-        String sub = (lastBatEst != null && !lastBatEst.isEmpty()) ? lastBatEst : (lastBatCharging ? "Sedang mengisi daya" : "Mode pemakaian normal");
+        rows.add(new String[]{Lang.t(ctx, "LIVE CURRENT", "ARUS REALTIME"), absCurMa > 0 ? (sheetCurSign + absCurMa + " mA") : "--"});
+        rows.add(new String[]{Lang.t(ctx, "POWER", "DAYA"), lastBatWatts > 0.1 ? String.format(java.util.Locale.US, "%.2f W", lastBatWatts) : "--"});
+        rows.add(new String[]{Lang.t(ctx, "VOLTAGE", "TEGANGAN"), lastBatVoltMv > 0 ? String.format(java.util.Locale.US, "%.2f V (%d mV)", lastBatVoltMv / 1000.0, lastBatVoltMv) : "--"});
+        rows.add(new String[]{Lang.t(ctx, "BATTERY TEMP", "SUHU BATERAI"), lastBatTemp > 0 ? (lastBatTemp + "°C") : "--"});
+        rows.add(new String[]{Lang.t(ctx, "POWER SOURCE", "SUMBER DAYA"), lastBatCharging ? lastBatPlug : Lang.t(ctx, "Internal Battery", "Baterai Internal")});
+        rows.add(new String[]{Lang.t(ctx, "HEALTH", "KESEHATAN"), lastBatHealth + " · " + tech});
+        String sub = (lastBatEst != null && !lastBatEst.isEmpty()) ? lastBatEst : (lastBatCharging ? Lang.t(ctx, "Charging", "Sedang mengisi daya") : Lang.t(ctx, "Normal usage mode", "Mode pemakaian normal"));
         int col = lastBatCharging ? ContextCompat.getColor(ctx, R.color.blue)
             : (lastBatPct >= 0 && lastBatPct <= 20 ? ContextCompat.getColor(ctx, R.color.red) : ContextCompat.getColor(ctx, R.color.accent));
         showTelemetrySheet(
-            "Telemetri Baterai",
+            Lang.t(ctx, "Battery Telemetry", "Telemetri Baterai"),
             sub,
             lastBatPct >= 0 ? (lastBatPct + "%") : "--",
             Math.max(0, lastBatPct),
@@ -863,23 +864,23 @@ public class DashboardFragment extends Fragment {
         Context ctx = getContext();
         if (ctx == null) return;
         java.util.List<String[]> rows = new java.util.ArrayList<>();
-        rows.add(new String[]{"TERPAKAI", String.format(java.util.Locale.US, "%.1f GB", lastStUsedG)});
-        rows.add(new String[]{"SISA RUANG", String.format(java.util.Locale.US, "%.1f GB", lastStFreeG)});
-        rows.add(new String[]{"KAPASITAS TOTAL", String.format(java.util.Locale.US, "%.0f GB", lastStTotG)});
-        rows.add(new String[]{"MEMORI RAM", lastRamTotMb > 0 ? String.format(java.util.Locale.US, "%.1f / %.1f GB", lastRamUsedMb / 1024.0, lastRamTotMb / 1024.0) : "--"});
+        rows.add(new String[]{Lang.t(ctx, "USED", "TERPAKAI"), String.format(java.util.Locale.US, "%.1f GB", lastStUsedG)});
+        rows.add(new String[]{Lang.t(ctx, "FREE SPACE", "SISA RUANG"), String.format(java.util.Locale.US, "%.1f GB", lastStFreeG)});
+        rows.add(new String[]{Lang.t(ctx, "TOTAL CAPACITY", "KAPASITAS TOTAL"), String.format(java.util.Locale.US, "%.0f GB", lastStTotG)});
+        rows.add(new String[]{Lang.t(ctx, "RAM MEMORY", "MEMORI RAM"), lastRamTotMb > 0 ? String.format(java.util.Locale.US, "%.1f / %.1f GB", lastRamUsedMb / 1024.0, lastRamTotMb / 1024.0) : "--"});
         String mfg = Build.MANUFACTURER != null ? Build.MANUFACTURER.trim() : "";
         String mdl = Build.MODEL != null ? Build.MODEL.trim() : "";
         String devName = (!mfg.isEmpty() && mdl.toLowerCase(java.util.Locale.US).startsWith(mfg.toLowerCase(java.util.Locale.US)))
             ? mdl : (mfg + " " + mdl).trim();
-        rows.add(new String[]{"PERANGKAT", devName});
-        rows.add(new String[]{"SISTEM & AKTIF", "Android " + Build.VERSION.RELEASE + " · " + lastUpStr});
+        rows.add(new String[]{Lang.t(ctx, "DEVICE", "PERANGKAT"), devName});
+        rows.add(new String[]{Lang.t(ctx, "SYSTEM & UPTIME", "SISTEM & AKTIF"), "Android " + Build.VERSION.RELEASE + " · " + lastUpStr});
         rows.add(new String[]{"HARDWARE / ABI", Build.HARDWARE + " · " + (Build.SUPPORTED_ABIS.length > 0 ? Build.SUPPORTED_ABIS[0] : "--")});
         String procLabel = (lastProcs <= 1 && !RootHandler.isRooted())
-            ? "Terbatas (Non-Root)" : (lastProcs > 0 ? (lastProcs + " proses") : "Normal");
-        rows.add(new String[]{"PROSES AKTIF", procLabel});
+            ? Lang.t(ctx, "Limited (Non-Root)", "Terbatas (Non-Root)") : (lastProcs > 0 ? (lastProcs + Lang.t(ctx, " processes", " proses")) : "Normal");
+        rows.add(new String[]{Lang.t(ctx, "ACTIVE PROCESSES", "PROSES AKTIF"), procLabel});
         showTelemetrySheet(
-            "Penyimpanan & Sistem",
-            "Statistik ruang internal, memori & perangkat",
+            Lang.t(ctx, "Storage & System", "Penyimpanan & Sistem"),
+            Lang.t(ctx, "Internal storage, memory & device stats", "Statistik ruang internal, memori & perangkat"),
             lastStPct + "%",
             lastStPct,
             ContextCompat.getColor(ctx, R.color.accent),

@@ -34,7 +34,11 @@ public class TelemetryArcView extends View {
     private final Paint titlePaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint subPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final RectF arcRect = new RectF();
+    private final Paint.FontMetrics titleFm = new Paint.FontMetrics();
+    private final Paint.FontMetrics subFm = new Paint.FontMetrics();
     private final Matrix gradientMatrix = new Matrix();
+    private final int[] arcColors = new int[4];
+    private final float[] arcPositions = new float[4];
     private final float density;
     private final int colStroke;
     private final int colTextSecondary;
@@ -161,11 +165,19 @@ public class TelemetryArcView extends View {
             Math.min(255, Color.blue(tone) + 32)
         );
         float sweepEndFrac = SWEEP_MAX / 360f;
+        arcColors[0] = startCol;
+        arcColors[1] = tone;
+        arcColors[2] = brightCol;
+        arcColors[3] = startCol;
+        arcPositions[0] = 0f;
+        arcPositions[1] = sweepEndFrac * 0.58f;
+        arcPositions[2] = sweepEndFrac;
+        arcPositions[3] = 1f;
         SweepGradient sg = new SweepGradient(
             cx,
             cy,
-            new int[]{startCol, tone, brightCol, startCol},
-            new float[]{0f, sweepEndFrac * 0.58f, sweepEndFrac, 1f}
+            arcColors,
+            arcPositions
         );
         gradientMatrix.reset();
         gradientMatrix.setRotate(START_ANGLE - 4f, cx, cy);
@@ -223,8 +235,8 @@ public class TelemetryArcView extends View {
         dotPaint.setColor(tone);
         canvas.drawCircle(tx, ty, 2.8f * d, dotPaint);
 
-        Paint.FontMetrics titleFm = titlePaint.getFontMetrics();
-        Paint.FontMetrics subFm = subPaint.getFontMetrics();
+        titlePaint.getFontMetrics(titleFm);
+        subPaint.getFontMetrics(subFm);
         float titleH = titleFm.descent - titleFm.ascent;
         float subH = subFm.descent - subFm.ascent;
         float gap = 3f * d;

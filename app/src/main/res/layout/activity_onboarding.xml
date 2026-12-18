@@ -41,7 +41,7 @@
             android:layout_height="48dp"
             android:gravity="center"
             android:paddingHorizontal="12dp"
-            android:text="Lewati"
+            android:text="@string/action_skip"
             android:textColor="@color/text_secondary"
             android:textSize="13sp"
             android:textStyle="bold"/>
@@ -82,7 +82,7 @@
         style="@style/Thermald.Button.Filled"
         android:layout_width="match_parent"
         android:layout_height="48dp"
-        android:text="Lanjut"
+        android:text="@string/next"
         android:textSize="14.5sp"
         android:textStyle="bold"/>
 </LinearLayout>
