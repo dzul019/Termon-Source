@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Environment;
 import android.provider.MediaStore;
 import android.provider.Settings;
+import com.ilmi.termon.core.RootHandler;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
@@ -28,10 +29,15 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -58,6 +64,11 @@ public class SecurityToolkit {
 
     private static volatile long lastRootCheckMs = 0L;
     private static volatile boolean cachedRootAvailable = false;
+    private static final ScheduledExecutorService WATCHDOG = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "termon-sec-watchdog");
+        t.setDaemon(true);
+        return t;
+    });
 
     public static boolean isRootAvailable() {
         long now = android.os.SystemClock.uptimeMillis();
@@ -73,8 +84,14 @@ public class SecurityToolkit {
 
     public static String runRootCmd(String cmd) {
         Process p = null;
+        ScheduledFuture<?> killTask = null;
         try {
             p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
+            try { p.getOutputStream().close(); } catch (Throwable ignored) {}
+            final Process procRef = p;
+            killTask = WATCHDOG.schedule(() -> {
+                try { procRef.destroyForcibly(); } catch (Throwable ignored) {}
+            }, 8, TimeUnit.SECONDS);
             StringBuilder sb = new StringBuilder();
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 String line;
@@ -91,6 +108,9 @@ public class SecurityToolkit {
         } catch (Throwable ignored) {
             return null;
         } finally {
+            if (killTask != null) {
+                try { killTask.cancel(false); } catch (Throwable ignored) {}
+            }
             if (p != null) {
                 try { p.destroyForcibly(); } catch (Throwable ignored) {}
             }
@@ -99,8 +119,14 @@ public class SecurityToolkit {
 
     private static boolean runRootCmdSuccess(String cmd) {
         Process p = null;
+        ScheduledFuture<?> killTask = null;
         try {
             p = new ProcessBuilder("su", "-c", cmd).redirectErrorStream(true).start();
+            try { p.getOutputStream().close(); } catch (Throwable ignored) {}
+            final Process procRef = p;
+            killTask = WATCHDOG.schedule(() -> {
+                try { procRef.destroyForcibly(); } catch (Throwable ignored) {}
+            }, 8, TimeUnit.SECONDS);
             try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
                 int lines = 0;
                 while (br.readLine() != null && lines < 220) {
@@ -115,6 +141,9 @@ public class SecurityToolkit {
         } catch (Throwable ignored) {
             return false;
         } finally {
+            if (killTask != null) {
+                try { killTask.cancel(false); } catch (Throwable ignored) {}
+            }
             if (p != null) {
                 try { p.destroyForcibly(); } catch (Throwable ignored) {}
             }
@@ -253,7 +282,8 @@ public class SecurityToolkit {
     public static String analyzeUrl(String raw) {
         if (raw == null || raw.trim().isEmpty()) return "Masukkan tautan terlebih dahulu.";
         String input = raw.trim();
-        if (!input.startsWith("http://") && !input.startsWith("https://")) {
+        String lower = input.toLowerCase(Locale.US);
+        if (!lower.startsWith("http://") && !lower.startsWith("https://")) {
             input = "https://" + input;
         }
         List<String> flags = new ArrayList<>();
@@ -265,7 +295,7 @@ public class SecurityToolkit {
             if ("http".equals(scheme)) {
                 flags.add("Memakai HTTP tanpa enkripsi HTTPS");
             }
-            if (input.contains("@")) {
+            if (uri.getUserInfo() != null) {
                 flags.add("Mengandung simbol '@' yang sering dipakai untuk menyamarkan domain asli");
             }
             if (host.matches("^\\d+\\.\\d+\\.\\d+\\.\\d+$")) {
@@ -407,6 +437,10 @@ public class SecurityToolkit {
     }
 
     public static List<AppEntry> listUserAppsForFirewall(Context ctx) {
+        return listUserAppsForFirewall(ctx, true);
+    }
+
+    public static List<AppEntry> listUserAppsForFirewall(Context ctx, boolean includeSecondaryUsers) {
         List<AppEntry> out = new ArrayList<>();
         if (ctx == null) return out;
         SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
@@ -414,6 +448,8 @@ public class SecurityToolkit {
         try {
             PackageManager pm = ctx.getPackageManager();
             String selfPkg = ctx.getPackageName();
+            Set<Integer> seenUids = new HashSet<>();
+            Map<String, String> labelByPkg = new HashMap<>();
             List<PackageInfo> pkgs = pm.getInstalledPackages(0);
             for (PackageInfo pi : pkgs) {
                 if (pi.packageName == null || pi.packageName.equals(selfPkg)) continue;
@@ -421,8 +457,59 @@ public class SecurityToolkit {
                 if (ai == null || (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0) continue;
                 CharSequence cs = ai.loadLabel(pm);
                 String label = cs != null ? cs.toString() : pi.packageName;
+                labelByPkg.put(pi.packageName, label);
+                seenUids.add(ai.uid);
                 boolean isBlocked = blockedSet.contains(String.valueOf(ai.uid));
                 out.add(new AppEntry(label, pi.packageName, ai.uid, isBlocked));
+            }
+            if (includeSecondaryUsers && RootHandler.isRooted()) {
+                try {
+                    String usersOut = runRootCmd("pm list users 2>/dev/null");
+                    if (usersOut != null && !usersOut.isEmpty()) {
+                        Pattern userPat = Pattern.compile("UserInfo\\{(\\d+):");
+                        Pattern pkgUidPat = Pattern.compile("^package:([a-zA-Z0-9._]+)\\s+uid:(\\d+)$");
+                        Matcher um = userPat.matcher(usersOut);
+                        Set<Integer> secondaryUsers = new HashSet<>();
+                        while (um.find()) {
+                            try {
+                                int userId = Integer.parseInt(um.group(1));
+                                if (userId > 0) secondaryUsers.add(userId);
+                            } catch (Throwable ignored2) {}
+                        }
+                        for (Integer userId : secondaryUsers) {
+                            String pkgOut = runRootCmd("pm list packages -3 -U --user " + userId + " 2>/dev/null");
+                            if (pkgOut == null || pkgOut.isEmpty()) continue;
+                            for (String rawLine : pkgOut.split("\\r?\\n")) {
+                                String line = rawLine.trim();
+                                Matcher pmMatch = pkgUidPat.matcher(line);
+                                if (!pmMatch.matches()) continue;
+                                String pkg = pmMatch.group(1);
+                                if (pkg == null || pkg.equals(selfPkg)) continue;
+                                int uid;
+                                try {
+                                    uid = Integer.parseInt(pmMatch.group(2));
+                                } catch (Throwable ignored2) {
+                                    continue;
+                                }
+                                int appId = uid % 100000;
+                                if (uid < 10000 || appId < 10000 || appId > 19999) continue;
+                                if (!seenUids.add(uid)) continue;
+                                String baseLabel = labelByPkg.get(pkg);
+                                if (baseLabel == null) {
+                                    try {
+                                        ApplicationInfo ai2 = pm.getApplicationInfo(pkg, 0);
+                                        CharSequence cs2 = ai2 != null ? ai2.loadLabel(pm) : null;
+                                        baseLabel = cs2 != null ? cs2.toString() : pkg;
+                                    } catch (Throwable ignored2) {
+                                        baseLabel = pkg;
+                                    }
+                                }
+                                boolean isBlocked = blockedSet.contains(String.valueOf(uid));
+                                out.add(new AppEntry(baseLabel + " (Dual/Work)", pkg, uid, isBlocked));
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {}
             }
             Collections.sort(out, (a, b) -> {
                 if (a.blocked != b.blocked) return a.blocked ? -1 : 1;
@@ -433,7 +520,8 @@ public class SecurityToolkit {
     }
 
     public static boolean toggleAppFirewall(Context ctx, int uid, boolean block) {
-        if (ctx == null || uid < 10000 || uid > 199999) return false;
+        int appId = uid % 100000;
+        if (ctx == null || uid < 10000 || appId < 10000 || appId > 19999) return false;
         if (!isRootAvailable()) return false;
         String v4Cmd = block
             ? ("(iptables -C OUTPUT -m owner --uid-owner " + uid + " -j DROP 2>/dev/null || iptables -I OUTPUT -m owner --uid-owner " + uid + " -j DROP)")
@@ -475,12 +563,28 @@ public class SecurityToolkit {
         String selinux = runRootCmd("getenforce");
         String vboot = runRootCmd("getprop ro.boot.verifiedbootstate");
         String magiskVer = runRootCmd("magisk -v 2>/dev/null");
+        String rootProvider;
+        if (magiskVer != null && !magiskVer.isEmpty()) {
+            rootProvider = "Magisk (" + magiskVer + ")";
+        } else {
+            String ksuVer = runRootCmd("/data/adb/ksu/bin/ksud -V 2>/dev/null || ksud -V 2>/dev/null");
+            if (ksuVer != null && !ksuVer.isEmpty()) {
+                rootProvider = "KernelSU (" + ksuVer + ")";
+            } else {
+                String apVer = runRootCmd("/data/adb/ap/bin/apd -V 2>/dev/null || apd -V 2>/dev/null");
+                if (apVer != null && !apVer.isEmpty()) {
+                    rootProvider = "APatch (" + apVer + ")";
+                } else {
+                    rootProvider = "Terdeteksi (su)";
+                }
+            }
+        }
         String mods = runRootCmd("ls -1 /data/adb/modules 2>/dev/null");
         StringBuilder sb = new StringBuilder();
         sb.append("SELinux: ").append(selinux != null && !selinux.isEmpty() ? selinux : "Tidak diketahui").append("\n");
         sb.append("Verified Boot: ").append(vboot != null && !vboot.isEmpty() ? vboot : "-").append("\n");
-        sb.append("Magisk: ").append(magiskVer != null && !magiskVer.isEmpty() ? magiskVer : "Terdeteksi (su)").append("\n\n");
-        sb.append("Modul Magisk Aktif:\n");
+        sb.append("Root Provider: ").append(rootProvider).append("\n\n");
+        sb.append("Modul Systemless Aktif:\n");
         if (mods == null || mods.isEmpty()) {
             sb.append("• Tidak ada modul di /data/adb/modules");
         } else {

@@ -15,6 +15,7 @@ public class NotificationHelper {
     private static final int NOTIFICATION_ID = 1001;
 
     public static void createChannel(Context context) {
+        if (context == null) return;
         NotificationChannel channel = new NotificationChannel(
             CHANNEL_SECURITY,
             "Security Alerts",
@@ -31,6 +32,8 @@ public class NotificationHelper {
     }
 
     public static void showSecurityAlert(Context context, String message) {
+        if (context == null) return;
+        String safeMessage = message != null ? message : "";
         createChannel(context);
 
         Intent intent = new Intent(context, DashboardActivity.class);
@@ -43,14 +46,14 @@ public class NotificationHelper {
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_SECURITY)
             .setSmallIcon(R.drawable.ic_security)
             .setContentTitle("Termon Security Alert!")
-            .setContentText(message)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(message))
+            .setContentText(safeMessage)
+            .setStyle(new NotificationCompat.BigTextStyle().bigText(safeMessage))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(pendingIntent)
             .setCategory(NotificationCompat.CATEGORY_ALARM);
 
-        if (message.contains("MALWARE")) {
+        if (safeMessage.contains("MALWARE")) {
             builder.setColor(0xFFFF0000);
         } else {
             builder.setColor(0xFFFFA500);
@@ -63,12 +66,15 @@ public class NotificationHelper {
     }
 
     public static void showInfo(Context context, String title, String message) {
+        if (context == null) return;
+        String safeTitle = title != null ? title : "";
+        String safeMessage = message != null ? message : "";
         createChannel(context);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_SECURITY)
             .setSmallIcon(R.drawable.ic_info)
-            .setContentTitle(title)
-            .setContentText(message)
+            .setContentTitle(safeTitle)
+            .setContentText(safeMessage)
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)
             .setAutoCancel(true);
 

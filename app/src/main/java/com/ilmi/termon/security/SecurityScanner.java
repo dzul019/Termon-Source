@@ -268,19 +268,60 @@ public class SecurityScanner {
     private static void scanPersistenceScripts(List<ScanResult> results) {
         String[] bootDirs = {"/data/adb/service.d", "/data/adb/post-fs-data.d"};
         String[] badCmds = {"nc -e", "bash -i", "/dev/tcp/", "curl ", "wget ", "frida-server", "setenforce 0"};
+        String fileMarker = "__TERMON_FILE_" + java.util.UUID.randomUUID().toString().replace("-", "") + "__:";
+        Set<String> seenScripts = new HashSet<>();
         for (String dPath : bootDirs) {
             File dir = new File(dPath);
             File[] scripts = dir.listFiles();
-            if (scripts == null) continue;
+            if (scripts == null) {
+                if (RootHandler.isRooted()) {
+                    String out = RootHandler.executeCommand("for f in '" + dPath + "'/*; do [ -f \"$f\" ] || continue; echo \"" + fileMarker + "$f\"; head -c 65536 \"$f\" 2>/dev/null; echo \"\"; done");
+                    if (out != null && !out.isEmpty()) {
+                        String curFile = null;
+                        boolean flaggedCur = false;
+                        for (String line : out.split("\n")) {
+                            if (line.startsWith(fileMarker)) {
+                                String candidate = line.substring(fileMarker.length()).trim();
+                                if (candidate.startsWith(dPath + "/") && !candidate.contains("..")) {
+                                    curFile = candidate;
+                                } else {
+                                    curFile = null;
+                                }
+                                flaggedCur = false;
+                                continue;
+                            }
+                            if (curFile == null || flaggedCur) continue;
+                            String lower = line.toLowerCase(Locale.ROOT);
+                            for (String bad : badCmds) {
+                                if (lower.contains(bad)) {
+                                    if (seenScripts.add(curFile)) {
+                                        results.add(makeFinding("BOOT_PERSISTENCE", "Suspicious boot script (" + bad.trim() + ")", curFile, 85));
+                                    }
+                                    flaggedCur = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    lastMalwareScanRestricted = true;
+                }
+                continue;
+            }
             for (File script : scripts) {
                 if (!script.isFile() || script.length() > 65536) continue;
+                String scriptPath = script.getAbsolutePath();
+                boolean flagged = false;
                 try (BufferedReader br = new BufferedReader(new FileReader(script))) {
                     String line;
-                    while ((line = br.readLine()) != null) {
+                    while (!flagged && (line = br.readLine()) != null) {
                         String lower = line.toLowerCase(Locale.ROOT);
                         for (String bad : badCmds) {
                             if (lower.contains(bad)) {
-                                results.add(makeFinding("BOOT_PERSISTENCE", "Suspicious boot script (" + bad.trim() + ")", script.getAbsolutePath(), 85));
+                                if (seenScripts.add(scriptPath)) {
+                                    results.add(makeFinding("BOOT_PERSISTENCE", "Suspicious boot script (" + bad.trim() + ")", scriptPath, 85));
+                                }
+                                flagged = true;
                                 break;
                             }
                         }
@@ -378,23 +419,25 @@ public class SecurityScanner {
         } catch (Exception ignored) {
         }
         try {
-            if (NativeBridge.checkNetworkIntrusionNative()) {
+            if (NativeBridge.safeCheckNetworkIntrusionNative()) {
                 results.add(makeFinding("NATIVE_NET", "Suspicious native TCP intrusion detected", "/proc/net/tcp", 85));
             }
         } catch (UnsatisfiedLinkError ignored) {
         }
     }
 
-    private static boolean isSafeDeleteTarget(String rawPath) {
+    private static boolean isSafeDeleteTarget(String rawPath, boolean rooted) {
         if (rawPath == null || rawPath.isEmpty()) return false;
         if (rawPath.contains(";") || rawPath.contains("&") || rawPath.contains("|")
             || rawPath.contains("$") || rawPath.contains("`") || rawPath.contains("\n")
+            || rawPath.contains("\r") || rawPath.indexOf('\0') >= 0 || rawPath.contains("\\")
             || rawPath.contains("'") || rawPath.indexOf(34) >= 0 || rawPath.contains("..")) {
             return false;
         }
         try {
             File target = new File(rawPath);
-            if (!target.exists() || target.isDirectory()) return false;
+            if (target.isDirectory()) return false;
+            if (!target.exists() && !rooted) return false;
             String canonical = target.getCanonicalPath();
             for (String allowedRoot : ALLOWLISTED_DELETE_ROOTS) {
                 if (canonical.startsWith(allowedRoot) && canonical.length() > allowedRoot.length()) {
@@ -448,12 +491,19 @@ public class SecurityScanner {
 
         for (ScanResult r : findings) {
             if ("SPYWARE_IOC".equals(r.category) || "TMP_EXECUTABLE".equals(r.category) || "BOOT_PERSISTENCE".equals(r.category)) {
-                if (isSafeDeleteTarget(r.threatPath)) {
-                    File f = new File(r.threatPath);
-                    boolean deleted = f.delete();
-                    if (!deleted && rooted) {
-                        String out = RootHandler.executeCommand("rm -f '" + r.threatPath + "' && test ! -e '" + r.threatPath + "' && echo __OK");
-                        deleted = out != null && out.contains("__OK");
+                if (isSafeDeleteTarget(r.threatPath, rooted)) {
+                    String canonPath = null;
+                    try {
+                        canonPath = new File(r.threatPath).getCanonicalPath();
+                    } catch (Exception ignored) {}
+                    boolean deleted = false;
+                    if (canonPath != null && isSafeDeleteTarget(canonPath, rooted)) {
+                        File f = new File(canonPath);
+                        deleted = f.exists() && f.delete();
+                        if (!deleted && rooted) {
+                            String out = RootHandler.executeCommand("[ -f '" + canonPath + "' ] && [ ! -L '" + canonPath + "' ] && rm -f '" + canonPath + "' && test ! -e '" + canonPath + "' && echo __OK");
+                            deleted = out != null && out.contains("__OK");
+                        }
                     }
                     if (deleted) {
                         removed++;
@@ -559,7 +609,7 @@ public class SecurityScanner {
             } else {
                 boolean open = listeningPorts.contains(port);
                 info.status = open ? "LISTENING" : "closed";
-                info.isSafe = false;
+                info.isSafe = !open;
                 if (open) hasThreat = true;
             }
             info.service = getServiceName(port);
@@ -663,7 +713,11 @@ public class SecurityScanner {
         }
 
         if (findings.isEmpty() && openUnsafe.isEmpty()) {
-            report.append("Status: CLEAN\nNo spyware indicators, injected processes, or exposed backdoor ports found.");
+            if (lastMalwareScanRestricted || lastPortScanRestricted) {
+                report.append("Status: PARTIAL (Non-Root)\nNo anomalies found in accessible checks, but some deep scans were restricted without Root.");
+            } else {
+                report.append("Status: CLEAN\nNo spyware indicators, injected processes, or exposed backdoor ports found.");
+            }
             return report.toString();
         }
 

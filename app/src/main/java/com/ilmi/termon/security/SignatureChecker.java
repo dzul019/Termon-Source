@@ -52,36 +52,57 @@ public class SignatureChecker {
         }
         try {
             PackageManager pm = context.getPackageManager();
-            Signature[] signatures = null;
+            Signature activeSignature = null;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                 PackageInfo packageInfo = pm.getPackageInfo(
                     context.getPackageName(),
                     PackageManager.GET_SIGNING_CERTIFICATES
                 );
                 SigningInfo signingInfo = packageInfo.signingInfo;
-                if (signingInfo != null) {
-                    signatures = signingInfo.hasMultipleSigners()
-                        ? signingInfo.getApkContentsSigners()
-                        : signingInfo.getSigningCertificateHistory();
+                if (signingInfo == null || signingInfo.hasMultipleSigners()) {
+                    Logger.add("Signature check failed: missing signingInfo or multiple signers rejected");
+                    isValid = false;
+                    verified = true;
+                    return false;
+                }
+                Signature[] history = signingInfo.getSigningCertificateHistory();
+                if (history != null && history.length > 0) {
+                    activeSignature = history[history.length - 1];
                 }
             } else {
                 PackageInfo packageInfo = pm.getPackageInfo(
                     context.getPackageName(),
                     PackageManager.GET_SIGNATURES
                 );
-                signatures = packageInfo.signatures;
+                Signature[] signatures = packageInfo.signatures;
+                if (signatures == null || signatures.length != 1) {
+                    Logger.add("Signature check failed: multiple or missing signers rejected");
+                    isValid = false;
+                    verified = true;
+                    return false;
+                }
+                activeSignature = signatures[0];
             }
 
-            if (signatures != null && signatures.length > 0 && signatures[0] != null) {
-                String signatureHash = calculateHash(signatures[0].toByteArray());
-                boolean matched = !signatureHash.isEmpty()
+            if (activeSignature != null) {
+                byte[] digest = calculateDigest(activeSignature.toByteArray());
+                String signatureB64 = digest != null ? Base64.encodeToString(digest, Base64.NO_WRAP) : "";
+                String signatureHex = digest != null ? toHexLower(digest) : "";
+                String normalizedExpectedHex = expectedHash.replace(":", "").toLowerCase(java.util.Locale.US);
+                boolean matchedB64 = !signatureB64.isEmpty()
                     && MessageDigest.isEqual(
-                        signatureHash.getBytes(StandardCharsets.UTF_8),
+                        signatureB64.getBytes(StandardCharsets.UTF_8),
                         expectedHash.getBytes(StandardCharsets.UTF_8)
                     );
+                boolean matchedHex = !signatureHex.isEmpty()
+                    && MessageDigest.isEqual(
+                        signatureHex.getBytes(StandardCharsets.UTF_8),
+                        normalizedExpectedHex.getBytes(StandardCharsets.UTF_8)
+                    );
+                boolean matched = matchedB64 || matchedHex;
                 isValid = matched;
                 if (!matched) {
-                    Logger.add("Signature MISMATCH! Expected=" + expectedHash + " Actual=" + signatureHash);
+                    Logger.add("Signature MISMATCH! Expected=" + expectedHash + " Actual=" + signatureB64);
                 }
                 verified = true;
                 return isValid;
@@ -94,14 +115,24 @@ public class SignatureChecker {
         return false;
     }
 
-    private static String calculateHash(byte[] data) {
+    private static byte[] calculateDigest(byte[] data) {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            byte[] hash = md.digest(data);
-            return Base64.encodeToString(hash, Base64.NO_WRAP);
+            return md.digest(data);
         } catch (NoSuchAlgorithmException e) {
-            return "";
+            return null;
         }
+    }
+
+    private static String toHexLower(byte[] bytes) {
+        char[] hex = "0123456789abcdef".toCharArray();
+        char[] out = new char[bytes.length * 2];
+        for (int i = 0; i < bytes.length; i++) {
+            int v = bytes[i] & 0xFF;
+            out[i * 2] = hex[v >>> 4];
+            out[i * 2 + 1] = hex[v & 0x0F];
+        }
+        return new String(out);
     }
 
     public static boolean isAppValid() {

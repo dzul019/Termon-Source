@@ -88,7 +88,7 @@ public class SecurityManager {
     public static String getThermalStatusNative() {
         try {
             return NativeBridge.getThermalStatus();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return "unavailable";
         }
     }
@@ -96,7 +96,7 @@ public class SecurityManager {
     public static String getGpuStatusNative() {
         try {
             return NativeBridge.getGpuStatus();
-        } catch (Exception e) {
+        } catch (Throwable e) {
             return "unavailable";
         }
     }

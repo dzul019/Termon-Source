@@ -61,21 +61,22 @@ public class KernelSecurityAuditor {
         checkNetworkAndProxy(ctx, r);
         checkPrivacyApps(ctx, r);
 
-        if (com.ilmi.termon.core.RootHandler.isRooted()) {
+        if (r.rooted) {
             try {
-                String mods = com.ilmi.termon.core.RootHandler.executeCommand("ls /data/adb/service.d /data/adb/post-fs-data.d 2>/dev/null");
+                String mods = RootHandler.executeCommand("ls /data/adb/service.d /data/adb/post-fs-data.d 2>/dev/null");
                 if (mods != null && !mods.trim().isEmpty()) {
                     r.items.add(new AuditItem("Root Kernel", "Skrip Boot Magisk/KSU", "INFO", "Skrip terdeteksi: " + mods.trim().replace("\n", ", "), 0));
                 } else {
                     r.items.add(new AuditItem("Root Kernel", "Skrip Boot Magisk/KSU", "AMAN", "Tidak ada skrip boot tambahan di service.d/post-fs-data.d", 0));
                 }
-                String ldp = com.ilmi.termon.core.RootHandler.executeCommand("cat /etc/ld.so.preload 2>/dev/null");
+                String ldp = RootHandler.executeCommand("cat /etc/ld.so.preload 2>/dev/null");
                 if (ldp != null && !ldp.trim().isEmpty()) {
+                    r.kernelIssues++;
                     r.items.add(new AuditItem("Root Kernel", "LD_PRELOAD Injection", "WASPADA", "Ditemukan entri preload: " + ldp.trim(), 25));
                 } else {
                     r.items.add(new AuditItem("Root Kernel", "LD_PRELOAD Injection", "AMAN", "Tidak ada injeksi pustaka preload", 0));
                 }
-                String kmods = com.ilmi.termon.core.RootHandler.executeCommand("head -n 8 /proc/modules 2>/dev/null");
+                String kmods = RootHandler.executeCommand("head -n 8 /proc/modules 2>/dev/null");
                 if (kmods != null && !kmods.trim().isEmpty()) {
                     int cnt = kmods.trim().split("\n").length;
                     r.items.add(new AuditItem("Root Kernel", "Modul Kernel (/proc/modules)", "INFO", cnt + " modul kernel aktif terbaca", 0));
@@ -91,6 +92,17 @@ public class KernelSecurityAuditor {
 
     private static void checkKernelHardening(DeepAuditReport r) {
         String selinux = readFirstLine("/sys/fs/selinux/enforce");
+        if (selinux == null && r.rooted) {
+            String raw = RootHandler.executeCommand("getenforce 2>/dev/null || cat /sys/fs/selinux/enforce 2>/dev/null");
+            if (raw != null) {
+                String trimmed = raw.trim();
+                if ("Enforcing".equalsIgnoreCase(trimmed) || "1".equals(trimmed)) {
+                    selinux = "1";
+                } else if ("Permissive".equalsIgnoreCase(trimmed) || "0".equals(trimmed)) {
+                    selinux = "0";
+                }
+            }
+        }
         if ("1".equals(selinux)) {
             r.items.add(new AuditItem("Kernel", "SELinux Enforcing", "AMAN", "/sys/fs/selinux/enforce = 1", 0));
         } else if ("0".equals(selinux)) {

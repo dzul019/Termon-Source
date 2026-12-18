@@ -6,6 +6,7 @@ import android.os.Build;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
 import android.util.Base64;
+import android.util.Log;
 import java.nio.charset.StandardCharsets;
 import java.security.KeyStore;
 import java.security.SecureRandom;
@@ -40,11 +41,14 @@ public class SecurePrefs {
             return;
         }
         String encrypted = encryptKeystore(value);
-        if (encrypted == null) {
+        if (encrypted == null || encrypted.isEmpty()) {
+            Log.w("SecurePrefs", "AndroidKeyStore unavailable, falling back to app-key AES-GCM");
             encrypted = encryptFallbackGcm(value);
         }
         if (encrypted != null && !encrypted.isEmpty()) {
             prefs.edit().putString(KEY_PREFIX + key, encrypted).apply();
+        } else {
+            Log.e("SecurePrefs", "Failed to encrypt preference value");
         }
     }
 
@@ -99,7 +103,15 @@ public class SecurePrefs {
             KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
             ks.load(null);
             if (ks.containsAlias(KS_ALIAS)) {
-                return (SecretKey) ks.getKey(KS_ALIAS, null);
+                try {
+                    SecretKey existing = (SecretKey) ks.getKey(KS_ALIAS, null);
+                    if (existing != null) {
+                        return existing;
+                    }
+                    ks.deleteEntry(KS_ALIAS);
+                } catch (java.security.UnrecoverableKeyException uke) {
+                    ks.deleteEntry(KS_ALIAS);
+                }
             }
             KeyGenerator kg = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore");
             KeyGenParameterSpec spec = new KeyGenParameterSpec.Builder(
@@ -114,6 +126,18 @@ public class SecurePrefs {
             return kg.generateKey();
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    private void resetKeystoreKey() {
+        synchronized (KS_LOCK) {
+            try {
+                KeyStore ks = KeyStore.getInstance("AndroidKeyStore");
+                ks.load(null);
+                if (ks.containsAlias(KS_ALIAS)) {
+                    ks.deleteEntry(KS_ALIAS);
+                }
+            } catch (Throwable ignored) {}
         }
     }
 
@@ -135,6 +159,10 @@ public class SecurePrefs {
     }
 
     private String encryptKeystore(String plain) {
+        return encryptKeystoreInternal(plain, true);
+    }
+
+    private String encryptKeystoreInternal(String plain, boolean allowResetOnInvalidated) {
         try {
             SecretKey key = getOrCreateKeystoreKey();
             if (key == null) return null;
@@ -147,6 +175,12 @@ public class SecurePrefs {
             System.arraycopy(iv, 0, combined, 1, iv.length);
             System.arraycopy(ct, 0, combined, 1 + iv.length, ct.length);
             return KS_PREFIX + Base64.encodeToString(combined, Base64.NO_WRAP);
+        } catch (android.security.keystore.KeyPermanentlyInvalidatedException e) {
+            if (allowResetOnInvalidated) {
+                resetKeystoreKey();
+                return encryptKeystoreInternal(plain, false);
+            }
+            return null;
         } catch (Throwable ignored) {
             return null;
         }
@@ -159,7 +193,7 @@ public class SecurePrefs {
             byte[] combined = Base64.decode(payload, Base64.NO_WRAP);
             if (combined.length < 14) return null;
             int ivLen = combined[0] & 0xFF;
-            if (ivLen < 8 || combined.length <= 1 + ivLen) return null;
+            if (ivLen != GCM_IV_LEN || combined.length <= 1 + ivLen) return null;
             byte[] iv = new byte[ivLen];
             byte[] ct = new byte[combined.length - 1 - ivLen];
             System.arraycopy(combined, 1, iv, 0, ivLen);
