@@ -101,7 +101,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         values.put(COL_CREATED, task.created);
         values.put(COL_STARTED, task.started);
         values.put(COL_COMPLETED, task.completed);
-        values.put(COL_RETRY_COUNT, task.retryCount);
+        values.put(COL_RETRY_COUNT, Math.max(task.retryCount, task.retries));
         values.put(COL_MAX_RETRIES, task.maxRetries);
         values.put(COL_TAGS, task.tags != null ? task.tags.toString() : "");
 
@@ -140,7 +140,14 @@ public class TaskDatabase extends SQLiteOpenHelper {
         List<Task> tasks = new ArrayList<>();
         SQLiteDatabase db = getReadableDatabase();
 
-        try (Cursor cursor = db.query(TABLE_TASKS, null, COL_STATUS + "=?", new String[]{status.name()}, null, null, COL_PRIORITY + " ASC, " + COL_CREATED + " ASC")) {
+        String orderBy = "CASE " + COL_PRIORITY
+            + " WHEN 'CRITICAL' THEN 0"
+            + " WHEN 'HIGH' THEN 1"
+            + " WHEN 'MEDIUM' THEN 2"
+            + " WHEN 'NORMAL' THEN 3"
+            + " WHEN 'LOW' THEN 4"
+            + " ELSE 5 END ASC, " + COL_CREATED + " ASC";
+        try (Cursor cursor = db.query(TABLE_TASKS, null, COL_STATUS + "=?", new String[]{status.name()}, null, null, orderBy)) {
             if (cursor != null) {
                 while (cursor.moveToNext()) {
                     tasks.add(cursorToTask(cursor));
@@ -282,6 +289,8 @@ public class TaskDatabase extends SQLiteOpenHelper {
     }
 
     public synchronized int importFromJson(String json) {
+        SQLiteDatabase db = getWritableDatabase();
+        db.beginTransaction();
         try {
             JSONArray array = new JSONArray(json);
             int imported = 0;
@@ -294,11 +303,14 @@ public class TaskDatabase extends SQLiteOpenHelper {
                     imported++;
                 }
             }
+            db.setTransactionSuccessful();
             Logger.add("[TaskDatabase] Imported " + imported + " tasks");
             return imported;
         } catch (Exception e) {
             Logger.add("[TaskDatabase] Import error: " + e.getMessage());
             return 0;
+        } finally {
+            db.endTransaction();
         }
     }
 
@@ -316,8 +328,18 @@ public class TaskDatabase extends SQLiteOpenHelper {
             cursor.getString(cursor.getColumnIndexOrThrow(COL_TITLE)),
             cursor.getString(cursor.getColumnIndexOrThrow(COL_DESCRIPTION))
         );
-        task.status = Task.Status.valueOf(cursor.getString(cursor.getColumnIndexOrThrow(COL_STATUS)));
-        task.priority = Task.Priority.valueOf(cursor.getString(cursor.getColumnIndexOrThrow(COL_PRIORITY)));
+        try {
+            String statusStr = cursor.getString(cursor.getColumnIndexOrThrow(COL_STATUS));
+            task.status = statusStr != null ? Task.Status.valueOf(statusStr) : Task.Status.PENDING;
+        } catch (Exception e) {
+            task.status = Task.Status.PENDING;
+        }
+        try {
+            String prioStr = cursor.getString(cursor.getColumnIndexOrThrow(COL_PRIORITY));
+            task.priority = prioStr != null ? Task.Priority.valueOf(prioStr) : Task.Priority.NORMAL;
+        } catch (Exception e) {
+            task.priority = Task.Priority.NORMAL;
+        }
 
         String typeStr = cursor.getString(cursor.getColumnIndexOrThrow(COL_TYPE));
         try {
@@ -333,6 +355,7 @@ public class TaskDatabase extends SQLiteOpenHelper {
         task.started = cursor.getLong(cursor.getColumnIndexOrThrow(COL_STARTED));
         task.completed = cursor.getLong(cursor.getColumnIndexOrThrow(COL_COMPLETED));
         task.retryCount = cursor.getInt(cursor.getColumnIndexOrThrow(COL_RETRY_COUNT));
+        task.retries = task.retryCount;
         task.maxRetries = cursor.getInt(cursor.getColumnIndexOrThrow(COL_MAX_RETRIES));
         task.tags = parseTags(cursor.getString(cursor.getColumnIndexOrThrow(COL_TAGS)));
         return task;

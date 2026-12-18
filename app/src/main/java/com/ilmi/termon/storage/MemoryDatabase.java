@@ -79,7 +79,7 @@ public class MemoryDatabase extends SQLiteOpenHelper {
         onCreate(db);
     }
 
-    public long saveMemory(Memory memory) {
+    public synchronized long saveMemory(Memory memory) {
         SQLiteDatabase db = getWritableDatabase();
         ContentValues values = new ContentValues();
         values.put(COL_ID, memory.id);
@@ -175,8 +175,8 @@ public class MemoryDatabase extends SQLiteOpenHelper {
         long now = System.currentTimeMillis();
 
         try (Cursor cursor = db.query(TABLE_MEMORIES, null,
-            COL_TTL + " > 0 AND " + COL_TIMESTAMP + " + " + COL_TTL + " < ?",
-            new String[]{String.valueOf(now)},
+            COL_TTL + " > 0 AND (" + COL_TIMESTAMP + " + " + COL_TTL + ") < ? AND " + COL_TYPE + " NOT IN (?, ?)",
+            new String[]{String.valueOf(now), Memory.Type.PROCEDURAL.name(), Memory.Type.PREFERENCE.name()},
             null, null, null)) {
             if (cursor != null) {
                 while (cursor.moveToNext()) {
@@ -187,24 +187,26 @@ public class MemoryDatabase extends SQLiteOpenHelper {
         return expired;
     }
 
-    public int cleanupExpired() {
+    public synchronized int cleanupExpired() {
         SQLiteDatabase db = getWritableDatabase();
         long now = System.currentTimeMillis();
-        int deleted = db.delete(TABLE_MEMORIES, COL_TTL + " > 0 AND (" + COL_TIMESTAMP + " + " + COL_TTL + ") < ?", new String[]{String.valueOf(now)});
+        int deleted = db.delete(TABLE_MEMORIES,
+            COL_TTL + " > 0 AND (" + COL_TIMESTAMP + " + " + COL_TTL + ") < ? AND " + COL_TYPE + " NOT IN (?, ?)",
+            new String[]{String.valueOf(now), Memory.Type.PROCEDURAL.name(), Memory.Type.PREFERENCE.name()});
         if (deleted > 0) {
             Logger.add("[MemoryDatabase] Cleaned up " + deleted + " expired memories");
         }
         return deleted;
     }
 
-    public int deleteMemory(String id) {
+    public synchronized int deleteMemory(String id) {
         SQLiteDatabase db = getWritableDatabase();
         int deleted = db.delete(TABLE_MEMORIES, COL_ID + "=?", new String[]{id});
         Logger.add("[MemoryDatabase] Deleted memory: " + id);
         return deleted;
     }
 
-    public int clearAll() {
+    public synchronized int clearAll() {
         SQLiteDatabase db = getWritableDatabase();
         int deleted = db.delete(TABLE_MEMORIES, null, null);
         Logger.add("[MemoryDatabase] Cleared all memories");
@@ -257,7 +259,7 @@ public class MemoryDatabase extends SQLiteOpenHelper {
         }
     }
 
-    public int importFromJson(String json) {
+    public synchronized int importFromJson(String json) {
         SQLiteDatabase db = getWritableDatabase();
         db.beginTransaction();
         try {
@@ -305,19 +307,25 @@ public class MemoryDatabase extends SQLiteOpenHelper {
         return importFromJson(json);
     }
 
-    private void incrementAccess(String id) {
+    private synchronized void incrementAccess(String id) {
         SQLiteDatabase db = getWritableDatabase();
-        ContentValues values = new ContentValues();
-        values.put(COL_ACCESS_COUNT, 1);
-        values.put(COL_LAST_ACCESS, System.currentTimeMillis());
         db.execSQL("UPDATE " + TABLE_MEMORIES + " SET " + COL_ACCESS_COUNT + " = " + COL_ACCESS_COUNT + " + 1, " + COL_LAST_ACCESS + " = ? WHERE " + COL_ID + " = ?",
             new Object[]{System.currentTimeMillis(), id});
     }
 
     private Memory cursorToMemory(Cursor cursor) {
+        Memory.Type memType = Memory.Type.EPISODIC;
+        try {
+            String typeStr = cursor.getString(cursor.getColumnIndexOrThrow(COL_TYPE));
+            if (typeStr != null) {
+                memType = Memory.Type.valueOf(typeStr);
+            }
+        } catch (Exception e) {
+            memType = Memory.Type.EPISODIC;
+        }
         Memory memory = new Memory(
             cursor.getString(cursor.getColumnIndexOrThrow(COL_ID)),
-            Memory.Type.valueOf(cursor.getString(cursor.getColumnIndexOrThrow(COL_TYPE))),
+            memType,
             cursor.getString(cursor.getColumnIndexOrThrow(COL_CONTENT))
         );
         memory.tags = parseTags(cursor.getString(cursor.getColumnIndexOrThrow(COL_TAGS)));

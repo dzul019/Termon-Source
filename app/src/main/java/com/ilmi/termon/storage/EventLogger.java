@@ -220,7 +220,7 @@ public class EventLogger extends SQLiteOpenHelper {
             List<EventRecord> all = getRecentEvents(1000);
             JSONArray array = new JSONArray();
             for (EventRecord e : all) {
-                array.put(e.toJson());
+                array.put(new JSONObject(e.toJson()));
             }
             return array.toString();
         } catch (Exception e) {
