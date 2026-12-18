@@ -3,11 +3,9 @@ package com.ilmi.termon.core;
 import android.os.Build;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
-import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.nio.charset.StandardCharsets;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -22,11 +20,7 @@ public class ShellUserService extends IShellUserService.Stub {
         t.setDaemon(true);
         return t;
     });
-    private static final ExecutorService ERR_DRAIN = Executors.newSingleThreadExecutor(r -> {
-        Thread t = new Thread(r, "termon-shz-svc-err");
-        t.setDaemon(true);
-        return t;
-    });
+
 
     private Process proc;
     private BufferedWriter out;
@@ -54,17 +48,10 @@ public class ShellUserService extends IShellUserService.Stub {
             if (alive) return true;
             closeShellLocked();
         }
-        Process p = new ProcessBuilder("sh").start();
+        Process p = new ProcessBuilder("sh").redirectErrorStream(true).start();
         proc = p;
         out = new BufferedWriter(new OutputStreamWriter(p.getOutputStream(), StandardCharsets.UTF_8));
         in = new BufferedReader(new InputStreamReader(p.getInputStream(), StandardCharsets.UTF_8));
-        final Process ref = p;
-        ERR_DRAIN.execute(() -> {
-            try (InputStream es = ref.getErrorStream()) {
-                byte[] buf = new byte[512];
-                while (es.read(buf) != -1) {}
-            } catch (Throwable ignored) {}
-        });
         return true;
     }
 
@@ -78,7 +65,8 @@ public class ShellUserService extends IShellUserService.Stub {
                 if (!ensureShellLocked()) return null;
                 final Process ref = proc;
                 final long id = SEQ.incrementAndGet();
-                final String marker = "__TM_SHZ_SVC_DONE_" + id + "__";
+                final String nonce = java.util.UUID.randomUUID().toString().replace("-", "");
+                final String marker = "__TM_SHZ_SVC_DONE_" + id + "_" + nonce + "__";
                 killer = WATCHDOG.schedule(() -> {
                     try { if (ref != null) ref.destroy(); } catch (Throwable ignored) {}
                     try {
@@ -88,7 +76,7 @@ public class ShellUserService extends IShellUserService.Stub {
                     } catch (Throwable ignored) {}
                 }, waitMs, TimeUnit.MILLISECONDS);
                 out.write(command);
-                out.write("\necho " + marker + "\n");
+                out.write("\nprintf '\\n%s\\n' '" + marker + "'\n");
                 out.flush();
                 StringBuilder sb = new StringBuilder();
                 String line;
@@ -122,7 +110,6 @@ public class ShellUserService extends IShellUserService.Stub {
             closeShellLocked();
         }
         try { WATCHDOG.shutdownNow(); } catch (Throwable ignored) {}
-        try { ERR_DRAIN.shutdownNow(); } catch (Throwable ignored) {}
         System.exit(0);
     }
 }

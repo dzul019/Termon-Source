@@ -22,6 +22,7 @@ import androidx.core.app.NotificationCompat;
 import com.ilmi.termon.R;
 import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.security.SecurityToolkit;
+import com.ilmi.termon.utils.Lang;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -122,8 +123,7 @@ public class DailyPerfEngine {
     }
 
     public static boolean isAppFrozen(Context ctx, String pkg) {
-        if (pkg == null) return false;
-        if (!isRootAvailableSafe() && !ShizukuBridge.isReady()) return false;
+        if (ctx == null || pkg == null) return false;
         return getFrozenApps(ctx).contains(pkg);
     }
 
@@ -142,11 +142,8 @@ public class DailyPerfEngine {
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return false;
 
-        Set<String> set = getFrozenApps(ctx);
-        if (freeze) set.add(pkg);
-        else set.remove(pkg);
-        prefs(ctx).edit().putStringSet(KEY_FROZEN_APPS, set).apply();
-        String cmd = freeze
+        final Context app = ctx.getApplicationContext();
+        final String cmd = freeze
             ? ("am set-standby-bucket " + pkg + " restricted 2>/dev/null; "
                 + "cmd appops set " + pkg + " RUN_IN_BACKGROUND ignore 2>/dev/null; "
                 + "cmd appops set " + pkg + " RUN_ANY_IN_BACKGROUND ignore 2>/dev/null; "
@@ -158,12 +155,24 @@ public class DailyPerfEngine {
                 + "cmd appops set " + pkg + " WAKE_LOCK allow 2>/dev/null; true");
         if (Looper.myLooper() == Looper.getMainLooper()) {
             BG_EXEC.execute(() -> {
-                if (rooted) SecurityToolkit.runRootCmd(cmd);
-                else ShizukuBridge.exec(cmd);
+                boolean ok = rooted ? (SecurityToolkit.runRootCmd(cmd) != null) : (ShizukuBridge.exec(cmd) != null);
+                if (ok) {
+                    Set<String> set = getFrozenApps(app);
+                    if (freeze) set.add(pkg);
+                    else set.remove(pkg);
+                    prefs(app).edit().putStringSet(KEY_FROZEN_APPS, set).apply();
+                }
             });
             return true;
         }
-        return rooted ? (SecurityToolkit.runRootCmd(cmd) != null) : (ShizukuBridge.exec(cmd) != null);
+        boolean ok = rooted ? (SecurityToolkit.runRootCmd(cmd) != null) : (ShizukuBridge.exec(cmd) != null);
+        if (ok) {
+            Set<String> set = getFrozenApps(app);
+            if (freeze) set.add(pkg);
+            else set.remove(pkg);
+            prefs(app).edit().putStringSet(KEY_FROZEN_APPS, set).apply();
+        }
+        return ok;
     }
 
     public static void applyPerAppRefreshIfConfigured(Context ctx, String fgPkg) {
@@ -193,7 +202,7 @@ public class DailyPerfEngine {
     }
 
     public static String forceCooldownNow(Context ctx) {
-        if (ctx == null) return "Context tidak tersedia";
+        if (ctx == null) return Lang.t("Context unavailable", "Context tidak tersedia");
         ProfileState.setSmartModeEnabled(ctx, false);
         ProfileState.setMode(ctx, ProfileState.MODE_COOL);
         ProfileState.setGamingBoostEnabled(ctx, false);
@@ -201,8 +210,8 @@ public class DailyPerfEngine {
 
         int maxHz = ShizukuBridge.getPanelMaxRefreshHz(ctx);
         if (maxHz > 65) {
-            AdaptiveRefresh.setRate(60);
             ctx.getSharedPreferences("termon_hz_prefs", Context.MODE_PRIVATE).edit().putInt("refresh_hz", 60).apply();
+            BG_EXEC.execute(() -> AdaptiveRefresh.setRate(60));
         }
 
         boolean rooted = isRootAvailableSafe();
@@ -219,7 +228,7 @@ public class DailyPerfEngine {
                 try { GPUManager.cool(); } catch (Throwable ignored) {}
                 SecurityToolkit.runRootCmd("settings put global disable_window_blurs 1 2>/dev/null; sync 2>/dev/null; true");
             }
-            return "Pendinginan Paksa aktif (Mode Hemat + 60Hz + Trim Background)";
+            return Lang.t(ctx, "Force Cooldown active (Cooling Mode + 60Hz + Background Trim)", "Pendinginan Paksa aktif (Mode Cooling + 60Hz + Trim Background)");
         } else if (shz) {
             if (Looper.myLooper() == Looper.getMainLooper()) {
                 BG_EXEC.execute(() -> {
@@ -230,9 +239,9 @@ public class DailyPerfEngine {
                 ShizukuBridge.applyTurboShizuku(false, "");
                 ShizukuBridge.exec("settings put global disable_window_blurs 1 2>/dev/null; true");
             }
-            return "Pendinginan Paksa aktif via Shizuku (Mode Hemat + 60Hz + Trim Background)";
+            return Lang.t(ctx, "Force Cooldown active via Shizuku (Cooling Mode + 60Hz + Background Trim)", "Pendinginan Paksa aktif via Shizuku (Mode Cooling + 60Hz + Trim Background)");
         }
-        return "Mode Hemat diaktifkan (aktifkan Shizuku/Root untuk trim & 60Hz otomatis)";
+        return Lang.t(ctx, "Cooling Mode enabled (enable Shizuku/Root for auto trim & 60Hz)", "Mode Cooling diaktifkan (aktifkan Shizuku/Root untuk trim & 60Hz otomatis)");
     }
 
     public static void checkChargingAndThermalGuard(Context ctx, int batPct, int batTempC, boolean isCharging, int cpuTempC, boolean inGame) {
@@ -251,8 +260,8 @@ public class DailyPerfEngine {
                 chargeAlarmFiredThisCycle = true;
                 lastChargeAlarmMs = now;
                 fireGuardAlert(ctx, 9101,
-                    "Batas Cas Sehat (" + batPct + "%)",
-                    "Baterai sudah mencapai target " + limitPct + "%. Cabut charger sekarang untuk menjaga kesehatan baterai.",
+                    Lang.t(ctx, "Healthy Charge Limit (" + batPct + "%)", "Batas Cas Sehat (" + batPct + "%)"),
+                    Lang.t(ctx, "Battery reached target " + limitPct + "%. Unplug the charger now to protect battery health.", "Baterai sudah mencapai target " + limitPct + "%. Cabut charger sekarang untuk menjaga kesehatan baterai."),
                     true);
             }
         }
@@ -261,12 +270,12 @@ public class DailyPerfEngine {
             int limitC = getThermalLimitC(ctx);
             int effectiveBatLimit = inGame ? Math.max(46, limitC + 4) : limitC;
             boolean hot = (batTempC >= effectiveBatLimit) || (!inGame && isCharging && cpuTempC >= limitC + 14);
-            if (hot && (now - lastThermalCooldownMs) > 180_000L) {
+            if (hot && (lastThermalCooldownMs == 0L || (now - lastThermalCooldownMs) > 180_000L)) {
                 lastThermalCooldownMs = now;
                 String coolRes = forceCooldownNow(ctx);
-                String tLabel = batTempC >= effectiveBatLimit ? ("Baterai " + batTempC + "°C") : ("CPU " + cpuTempC + "°C");
+                String tLabel = batTempC >= effectiveBatLimit ? (Lang.t(ctx, "Battery ", "Baterai ") + batTempC + "°C") : ("CPU " + cpuTempC + "°C");
                 fireGuardAlert(ctx, 9102,
-                    "Suhu Tinggi (" + tLabel + ")",
+                    Lang.t(ctx, "High Temperature (" + tLabel + ")", "Suhu Tinggi (" + tLabel + ")"),
                     coolRes,
                     isCharging);
             }
@@ -279,7 +288,7 @@ public class DailyPerfEngine {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    NotificationChannel ch = new NotificationChannel(CH_GUARD, "Peringatan Cas & Suhu", NotificationManager.IMPORTANCE_HIGH);
+                    NotificationChannel ch = new NotificationChannel(CH_GUARD, Lang.t(ctx, "Charge & Thermal Alerts", "Peringatan Cas & Suhu"), NotificationManager.IMPORTANCE_HIGH);
                     ch.enableVibration(true);
                     nm.createNotificationChannel(ch);
                 }
@@ -348,10 +357,10 @@ public class DailyPerfEngine {
     }
 
     public static String compileDailyApps(Context ctx) {
-        if (ctx == null) return "Gagal: context kosong";
+        if (ctx == null) return Lang.t("Failed: context unavailable", "Gagal: context kosong");
         boolean rooted = isRootAvailableSafe();
         boolean shz = !rooted && ShizukuBridge.isReady();
-        if (!rooted && !shz) return "Memerlukan Shizuku atau Root untuk kompilasi aplikasi";
+        if (!rooted && !shz) return Lang.t(ctx, "Requires Shizuku or Root to compile apps", "Memerlukan Shizuku atau Root untuk kompilasi aplikasi");
 
         PackageManager pm = ctx.getPackageManager();
         List<String> targets = new ArrayList<>();
@@ -361,7 +370,7 @@ public class DailyPerfEngine {
         long[] ramInfo = AntiFpsDropEngine.readRamInfo(ctx);
         boolean lowRam = ramInfo.length >= 2 && ramInfo[1] > 0L && ramInfo[1] <= 3200L;
         if (lowRam && plugged == 0) {
-            return "Colok pengisi daya dulu untuk kompilasi aman di RAM 3 GB";
+            return Lang.t(ctx, "Plug in charger first for safe compilation on 3 GB RAM", "Colok charger dulu untuk kompilasi aman di RAM 3 GB");
         }
         int maxTargets = lowRam ? 5 : 10;
         String fgPkg = GameDetector.getForegroundPackage(ctx);
@@ -377,14 +386,14 @@ public class DailyPerfEngine {
             targets.add(ai.packageName);
             if (targets.size() >= maxTargets) break;
         }
-        if (targets.isEmpty()) return "Tidak ada aplikasi harian ditemukan";
+        if (targets.isEmpty()) return Lang.t(ctx, "No daily apps found", "Tidak ada aplikasi harian ditemukan");
         int ok = 0;
         for (String pkg : targets) {
             String cmd = "cmd package compile -m speed-profile -f " + pkg + " >/dev/null 2>&1; true";
             String res = rooted ? SecurityToolkit.runRootCmd(cmd) : ShizukuBridge.exec(cmd);
             if (res != null) ok++;
         }
-        return "Kompilasi speed-profile selesai untuk " + ok + " aplikasi harian";
+        return Lang.t(ctx, "speed-profile compilation completed for " + ok + " daily apps", "Kompilasi speed-profile selesai untuk " + ok + " aplikasi harian");
     }
 
     public static class AppDrainItem {
@@ -475,13 +484,13 @@ public class DailyPerfEngine {
     }
 
     public static String runPanicFreezeForFrozenList(Context ctx, String protectFgPkg) {
-        if (ctx == null) return "Context tidak tersedia";
+        if (ctx == null) return Lang.t("Context unavailable", "Context tidak tersedia");
         boolean rooted = isRootAvailableSafe();
         boolean shz = !rooted && ShizukuBridge.isReady();
-        if (!rooted && !shz) return "Memerlukan Shizuku atau Root";
+        if (!rooted && !shz) return Lang.t(ctx, "Requires Shizuku or Root", "Memerlukan Shizuku atau Root");
         Set<String> frozen = getFrozenApps(ctx);
         if (frozen.isEmpty()) {
-            return "Daftar Batasi kosong; tidak ada aplikasi yang dibekukan";
+            return Lang.t(ctx, "Restricted list is empty; no apps frozen", "Daftar Batasi kosong; tidak ada aplikasi yang dibekukan");
         }
         StringBuilder sb = new StringBuilder();
         sb.append("device_config put activity_manager_native_boot use_freezer true 2>/dev/null; ");
@@ -498,19 +507,23 @@ public class DailyPerfEngine {
             if (count >= 25) break;
         }
         if (count == 0) {
-            return "Daftar Batasi kosong; tidak ada aplikasi yang dibekukan";
+            return Lang.t(ctx, "Restricted list is empty; no apps frozen", "Daftar Batasi kosong; tidak ada aplikasi yang dibekukan");
         }
         sb.append("true");
         String cmd = sb.toString();
+        boolean ok;
         if (rooted) {
-            SecurityToolkit.runRootCmd(cmd);
-            if (protectFgPkg != null && protectFgPkg.matches("^[a-zA-Z0-9._]+$")) {
+            ok = SecurityToolkit.runRootCmd(cmd) != null;
+            if (ok && protectFgPkg != null && protectFgPkg.matches("^[a-zA-Z0-9._]+$")) {
                 SecurityToolkit.runRootCmd("for p in $(pidof " + protectFgPkg + " 2>/dev/null); do [ -w /proc/$p/oom_score_adj ] && echo -200 > /proc/$p/oom_score_adj 2>/dev/null; done; true");
             }
         } else {
-            ShizukuBridge.exec(cmd);
+            ok = ShizukuBridge.exec(cmd) != null;
         }
-        return "Panic Freeze selesai: " + count + " app dibekukan + RAM dilegakan";
+        if (!ok) {
+            return Lang.t(ctx, "Failed to run Panic Freeze (Shizuku/Root not responding)", "Gagal menjalankan Panic Freeze (Shizuku/Root tidak merespons)");
+        }
+        return Lang.t(ctx, "Panic Freeze done: " + count + " apps frozen + RAM freed", "Panic Freeze selesai: " + count + " app dibekukan + RAM dilegakan");
     }
 
     private static void runNonDestructiveRamTrim(Context ctx, String protectFgPkg, boolean rooted) {
@@ -554,7 +567,7 @@ public class DailyPerfEngine {
             }
 
             if (!screenInteractive || !prefs(app).getBoolean(KEY_ANTI_FC_ON, true)) return;
-            if ((now - lastAntiFcMs) < RAM_TRIM_COOLDOWN_MS) return;
+            if (lastAntiFcMs != 0L && (now - lastAntiFcMs) < RAM_TRIM_COOLDOWN_MS) return;
             long[] ram = AntiFpsDropEngine.readRamInfo(app);
             int ramPct = (int) ram[2];
             if (ramPct >= getRamThresholdPct(app)) {

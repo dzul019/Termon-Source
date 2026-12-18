@@ -47,6 +47,7 @@ import com.ilmi.termon.BuildConfig;
 import com.ilmi.termon.core.AntiFpsDropEngine;
 import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.core.ShizukuBridge;
+import com.ilmi.termon.utils.Lang;
 import com.ilmi.termon.utils.HapticFeedback;
 import java.util.Locale;
 import java.util.concurrent.ExecutorService;
@@ -73,28 +74,31 @@ public class VirtualPopupWindow {
     private int winW;
     private int winH;
 
-    private LinearLayout rootCard;
-    private TextureView textureView;
+    private volatile LinearLayout rootCard;
+    private volatile TextureView textureView;
     private float mapScale = 1f;
     private float mapOffX = 0f;
     private float mapOffY = 0f;
     private WindowManager.LayoutParams wmParams;
-    private VirtualDisplay localVirtualDisplay;
-    private Surface renderSurface;
-    private IPopupUserService remoteService;
+    private volatile boolean windowAdded = false;
+    private volatile VirtualDisplay localVirtualDisplay;
+    private volatile Surface renderSurface;
+    private volatile IPopupUserService remoteService;
     private Shizuku.UserServiceArgs userServiceArgs;
-    private boolean boundRemote = false;
-    private int displayId = -1;
-    private boolean closed = false;
+    private volatile boolean boundRemote = false;
+    private volatile int displayId = -1;
+    private volatile boolean closed = false;
     private long touchDownUptime = 0L;
+    private static final java.util.concurrent.atomic.AtomicLong OPEN_GEN = new java.util.concurrent.atomic.AtomicLong(0L);
 
     public static boolean open(Context ctx, WindowManager wm, String pkg, String label, Rect bounds, int overlayType) {
         if (ctx == null || wm == null || pkg == null || pkg.isEmpty()) return false;
         dismiss();
+        final long gen = OPEN_GEN.incrementAndGet();
         boolean canPriv = RootHandler.isRooted() || ShizukuBridge.isReady();
         final Context appCtx = ctx.getApplicationContext();
         if (!canPriv) {
-            STATIC_MAIN_HANDLER.post(() -> Toast.makeText(appCtx, "Aktifkan Shizuku atau Root untuk membuka aplikasi pop-up", Toast.LENGTH_SHORT).show());
+            STATIC_MAIN_HANDLER.post(() -> Toast.makeText(appCtx, Lang.t(appCtx, "Enable Shizuku or Root to open pop-up apps", "Aktifkan Shizuku atau Root untuk membuka aplikasi pop-up"), Toast.LENGTH_SHORT).show());
             return AntiFpsDropEngine.launchFullscreenApp(ctx, pkg);
         }
         new Thread(() -> AntiFpsDropEngine.onActiveAppOpened(appCtx, pkg)).start();
@@ -104,6 +108,7 @@ public class VirtualPopupWindow {
                 boolean ok = AntiFpsDropEngine.launchFreeformApp(appCtx, pkg, targetBounds);
                 if (!ok) {
                     STATIC_MAIN_HANDLER.post(() -> {
+                        if (OPEN_GEN.get() != gen) return;
                         VirtualPopupWindow popup = new VirtualPopupWindow(appCtx, wm, pkg, label);
                         VirtualPopupWindow prev;
                         synchronized (POPUP_LOCK) {
@@ -128,6 +133,7 @@ public class VirtualPopupWindow {
             return popup.show(overlayType);
         }
         STATIC_MAIN_HANDLER.post(() -> {
+            if (OPEN_GEN.get() != gen) return;
             VirtualPopupWindow popup = new VirtualPopupWindow(appCtx, wm, pkg, label);
             VirtualPopupWindow prev;
             synchronized (POPUP_LOCK) {
@@ -141,6 +147,7 @@ public class VirtualPopupWindow {
     }
 
     public static void dismiss() {
+        OPEN_GEN.incrementAndGet();
         VirtualPopupWindow cur;
         synchronized (POPUP_LOCK) {
             cur = activePopup;
@@ -226,8 +233,8 @@ public class VirtualPopupWindow {
             targetContentW = minW;
             targetContentH = Math.round(targetContentW / windowAspect);
         }
-        this.winW = Math.min(sw - dp(16), targetContentW);
-        this.winH = Math.min(sh - dp(48), targetContentH + chromeH);
+        this.winW = Math.max(dp(120), Math.min(sw - dp(16), targetContentW));
+        this.winH = Math.max(dp(120), Math.min(sh - dp(48), targetContentH + chromeH));
     }
 
     private int dp(float v) {
@@ -294,6 +301,12 @@ public class VirtualPopupWindow {
                 canvas.drawLine(cx - d, cy - d, cx + d, cy + d, iconPaint);
                 canvas.drawLine(cx + d, cy - d, cx - d, cy + d, iconPaint);
             }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            try { animate().cancel(); } catch (Throwable ignored) {}
+            super.onDetachedFromWindow();
         }
     }
 
@@ -366,6 +379,15 @@ public class VirtualPopupWindow {
                 arcRect.set(pad, h - pad - r * 2f, pad + r * 2f, h - pad);
                 canvas.drawArc(arcRect, 98f, 74f, false, paint);
             }
+        }
+
+        @Override
+        protected void onDetachedFromWindow() {
+            if (activeAnim != null) {
+                activeAnim.cancel();
+                activeAnim = null;
+            }
+            super.onDetachedFromWindow();
         }
     }
 
@@ -476,7 +498,7 @@ public class VirtualPopupWindow {
         TextView titleTv = new TextView(ctx);
         titleTv.setText(label);
         titleTv.setTextColor(0xFFF4F6F9);
-        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f);
+        titleTv.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 12f);
         titleTv.setTypeface(null, Typeface.BOLD);
         titleTv.setSingleLine(true);
         titleTv.setEllipsize(TextUtils.TruncateAt.END);
@@ -674,6 +696,7 @@ public class VirtualPopupWindow {
         if (Looper.myLooper() == Looper.getMainLooper()) {
             try {
                 wm.addView(rootCard, wmParams);
+                windowAdded = true;
                 rootCard.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).setInterpolator(ENTER_SPRING).start();
                 return true;
             } catch (Throwable ignored) {
@@ -687,6 +710,7 @@ public class VirtualPopupWindow {
             if (closed || cardToAdd == null || lpToAdd == null) return;
             try {
                 wm.addView(cardToAdd, lpToAdd);
+                windowAdded = true;
                 cardToAdd.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(180L).setInterpolator(ENTER_SPRING).start();
             } catch (Throwable ignored) {
                 closeInternal();
@@ -752,10 +776,19 @@ public class VirtualPopupWindow {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
             if (closed || binder == null || renderSurface == null) return;
-            remoteService = IPopupUserService.Stub.asInterface(binder);
+            final IPopupUserService svcRef = IPopupUserService.Stub.asInterface(binder);
+            remoteService = svcRef;
             runIo(() -> {
                 try {
-                    int id = remoteService.createDisplay(renderSurface, vdW, vdH, vdDpi);
+                    Surface sRef = renderSurface;
+                    if (closed || svcRef == null || sRef == null) return;
+                    int id = svcRef.createDisplay(sRef, vdW, vdH, vdDpi);
+                    if (closed) {
+                        if (id > 0) {
+                            try { svcRef.releaseDisplay(); } catch (Throwable ignored2) {}
+                        }
+                        return;
+                    }
                     if (id > 0) {
                         displayId = id;
                         launchTargetOnActiveDisplay();
@@ -763,7 +796,9 @@ public class VirtualPopupWindow {
                         mainHandler.post(VirtualPopupWindow.this::startLocalVirtualDisplayFallback);
                     }
                 } catch (Throwable ignored) {
-                    mainHandler.post(VirtualPopupWindow.this::startLocalVirtualDisplayFallback);
+                    if (!closed) {
+                        mainHandler.post(VirtualPopupWindow.this::startLocalVirtualDisplayFallback);
+                    }
                 }
             });
         }
@@ -771,6 +806,16 @@ public class VirtualPopupWindow {
         @Override
         public void onServiceDisconnected(ComponentName name) {
             remoteService = null;
+            displayId = -1;
+            if (!closed) {
+                mainHandler.post(() -> {
+                    if (closed) return;
+                    try {
+                        Toast.makeText(ctx, Lang.t(ctx, "Shizuku disconnected, pop-up window closed", "Shizuku terputus, jendela pop-up ditutup"), Toast.LENGTH_SHORT).show();
+                    } catch (Throwable ignored) {}
+                    closeInternal();
+                });
+            }
         }
     };
 
@@ -784,6 +829,14 @@ public class VirtualPopupWindow {
                     .version(BuildConfig.VERSION_CODE);
                 Shizuku.bindUserService(userServiceArgs, remoteConn);
                 boundRemote = true;
+                mainHandler.postDelayed(() -> {
+                    if (!closed && displayId <= 0 && remoteService == null && localVirtualDisplay == null) {
+                        try {
+                            Toast.makeText(ctx, Lang.t(ctx, "Failed to connect pop-up window", "Gagal menghubungkan jendela pop-up"), Toast.LENGTH_SHORT).show();
+                        } catch (Throwable ignored) {}
+                        closeInternal();
+                    }
+                }, 4500L);
                 return;
             } catch (Throwable ignored) {}
         }
@@ -794,17 +847,28 @@ public class VirtualPopupWindow {
         if (closed || renderSurface == null) return;
         try {
             DisplayManager dm = (DisplayManager) ctx.getSystemService(Context.DISPLAY_SERVICE);
-            if (dm == null) return;
-            int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
-                | DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
-                | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
-                | (1 << 8);
-            localVirtualDisplay = dm.createVirtualDisplay("TermonPopup", vdW, vdH, vdDpi, renderSurface, flags);
-            if (localVirtualDisplay != null && localVirtualDisplay.getDisplay() != null) {
-                displayId = localVirtualDisplay.getDisplay().getDisplayId();
-                launchTargetOnActiveDisplay();
+            if (dm != null) {
+                int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
+                    | DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION
+                    | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
+                    | (1 << 8);
+                localVirtualDisplay = dm.createVirtualDisplay("TermonPopup", vdW, vdH, vdDpi, renderSurface, flags);
+                if (localVirtualDisplay != null && localVirtualDisplay.getDisplay() != null) {
+                    displayId = localVirtualDisplay.getDisplay().getDisplayId();
+                    launchTargetOnActiveDisplay();
+                    return;
+                }
             }
         } catch (Throwable ignored) {}
+        if (!closed) {
+            mainHandler.post(() -> {
+                if (closed) return;
+                try {
+                    Toast.makeText(ctx, Lang.t(ctx, "Device does not support pop-up without Shizuku", "Perangkat tidak mendukung pop-up tanpa Shizuku"), Toast.LENGTH_SHORT).show();
+                } catch (Throwable ignored) {}
+                closeInternal();
+            });
+        }
     }
 
     private void launchTargetOnActiveDisplay() {
@@ -852,9 +916,11 @@ public class VirtualPopupWindow {
         rootCard = null;
         if (cardToRemove != null) {
             Runnable removeTask = () -> {
+                if (!windowAdded) return;
+                windowAdded = false;
                 try {
+                    cardToRemove.animate().cancel();
                     if (cardToRemove.isAttachedToWindow()) {
-                        cardToRemove.animate().cancel();
                         cardToRemove.animate()
                             .alpha(0f)
                             .scaleX(0.92f)
@@ -862,20 +928,14 @@ public class VirtualPopupWindow {
                             .setDuration(140L)
                             .setInterpolator(EXIT_EASE)
                             .withEndAction(() -> {
-                                try {
-                                    if (cardToRemove.isAttachedToWindow()) {
-                                        wm.removeView(cardToRemove);
-                                    }
-                                } catch (Throwable ignored) {}
+                                try { wm.removeViewImmediate(cardToRemove); } catch (Throwable ignored) {}
                             })
                             .start();
+                    } else {
+                        wm.removeViewImmediate(cardToRemove);
                     }
                 } catch (Throwable ignored) {
-                    try {
-                        if (cardToRemove.isAttachedToWindow()) {
-                            wm.removeView(cardToRemove);
-                        }
-                    } catch (Throwable ignored2) {}
+                    try { wm.removeViewImmediate(cardToRemove); } catch (Throwable ignored2) {}
                 }
             };
             if (Looper.myLooper() == Looper.getMainLooper()) {

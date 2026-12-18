@@ -29,6 +29,7 @@ import android.widget.LinearLayout;
 import android.widget.TextView;
 import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.core.ShizukuBridge;
+import com.ilmi.termon.utils.Lang;
 import java.util.Locale;
 
 public class GameLaunchBannerOverlay {
@@ -114,8 +115,8 @@ public class GameLaunchBannerOverlay {
 
             final int accent = ProfileState.getModeOverlayAccentColor(modeSlot);
             final String modeName = modeSlot == ProfileState.SLOT_TURBO ? "TURBO"
-                : (modeSlot == ProfileState.SLOT_COOL ? "HEMAT"
-                : (modeSlot == ProfileState.SLOT_BALANCED ? "SEIMBANG" : "SMART"));
+                : (modeSlot == ProfileState.SLOT_COOL ? Lang.t(ctx, "ECO", "HEMAT")
+                : (modeSlot == ProfileState.SLOT_BALANCED ? Lang.t(ctx, "BALANCED", "SEIMBANG") : "SMART"));
             float savedRes = ShizukuBridge.getSavedGameResolution(ctx, pkg);
             int savedHz = ShizukuBridge.getSavedGameTargetHz(ctx, pkg);
             String badgeTxt = savedRes < 0.99f
@@ -149,7 +150,13 @@ public class GameLaunchBannerOverlay {
                         sweepFrac = (float) a.getAnimatedValue();
                         invalidate();
                     });
-                    shimmerAnim.start();
+                }
+                @Override
+                protected void onAttachedToWindow() {
+                    super.onAttachedToWindow();
+                    if (shimmerAnim != null && !shimmerAnim.isStarted()) {
+                        shimmerAnim.start();
+                    }
                 }
                 @Override
                 protected void onSizeChanged(int w, int h, int oldw, int oldh) {
@@ -184,6 +191,15 @@ public class GameLaunchBannerOverlay {
                     canvas.drawLine(0, cut, cut, 0, edgeP);
                     canvas.drawLine(w - cut, h, w, h - cut, edgeP);
                 }
+                @Override
+                protected void onDetachedFromWindow() {
+                    if (shimmerAnim != null) {
+                        try { shimmerAnim.cancel(); } catch (Throwable ignored) {}
+                        shimmerAnim = null;
+                    }
+                    try { animate().cancel(); } catch (Throwable ignored) {}
+                    super.onDetachedFromWindow();
+                }
             };
             capsule.setOrientation(LinearLayout.HORIZONTAL);
             capsule.setGravity(Gravity.CENTER_VERTICAL);
@@ -210,7 +226,7 @@ public class GameLaunchBannerOverlay {
             col.addView(tag);
 
             TextView title = new TextView(ctx);
-            title.setText(appName + " · Siap");
+            title.setText(appName + " · " + Lang.t(ctx, "Ready", "Siap"));
             title.setTextColor(0xFFFAFAFA);
             title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             title.setTypeface(null, Typeface.BOLD);
@@ -234,8 +250,10 @@ public class GameLaunchBannerOverlay {
             pill.setLayoutParams(plp);
             capsule.addView(pill);
 
+            android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            int cardW = Math.min(dp(264), Math.max(dp(180), dm.widthPixels - dp(24)));
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                dp(264),
+                cardW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 overlayType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
@@ -269,6 +287,12 @@ public class GameLaunchBannerOverlay {
                 }
             };
             mainHandler.postDelayed(autoDismissTask, 2200L);
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+            if (shimmerAnim != null) {
+                try { shimmerAnim.cancel(); } catch (Throwable t) {}
+                shimmerAnim = null;
+            }
+            bannerView = null;
+        }
     }
 }

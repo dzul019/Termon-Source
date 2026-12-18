@@ -19,26 +19,30 @@ public class SensorFusion {
     private Sensor proximitySensor;
     private Sensor barometer;
 
-    private float[] accelValues = new float[3];
-    private float[] gyroValues = new float[3];
-    private float[] magValues = new float[3];
-    private float lightValue = -1;
-    private float proximityValue = -1;
-    private float pressureValue = -1;
+    private final Object sensorLock = new Object();
+    private final float[] accelValues = new float[3];
+    private final float[] gyroValues = new float[3];
+    private final float[] magValues = new float[3];
+    private volatile float lightValue = -1;
+    private volatile float proximityValue = -1;
+    private volatile float pressureValue = -1;
 
-    private boolean hasAccel = false;
-    private boolean hasGyro = false;
-    private boolean hasMag = false;
-    private boolean hasLight = false;
-    private boolean hasProximity = false;
-    private boolean hasBarometer = false;
+    private volatile boolean hasAccel = false;
+    private volatile boolean hasGyro = false;
+    private volatile boolean hasMag = false;
+    private volatile boolean hasLight = false;
+    private volatile boolean hasProximity = false;
+    private volatile boolean hasBarometer = false;
 
-    private boolean isListening = false;
+    private volatile boolean isListening = false;
 
     private SensorEventListener accelListener = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent event) {
-            System.arraycopy(event.values, 0, accelValues, 0, 3);
+            if (event == null || event.values == null || event.values.length < 3) return;
+            synchronized (sensorLock) {
+                System.arraycopy(event.values, 0, accelValues, 0, 3);
+            }
             hasAccel = true;
         }
         @Override
@@ -48,7 +52,10 @@ public class SensorFusion {
     private SensorEventListener gyroListener = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent event) {
-            System.arraycopy(event.values, 0, gyroValues, 0, 3);
+            if (event == null || event.values == null || event.values.length < 3) return;
+            synchronized (sensorLock) {
+                System.arraycopy(event.values, 0, gyroValues, 0, 3);
+            }
             hasGyro = true;
         }
         @Override
@@ -58,7 +65,10 @@ public class SensorFusion {
     private SensorEventListener magListener = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent event) {
-            System.arraycopy(event.values, 0, magValues, 0, 3);
+            if (event == null || event.values == null || event.values.length < 3) return;
+            synchronized (sensorLock) {
+                System.arraycopy(event.values, 0, magValues, 0, 3);
+            }
             hasMag = true;
         }
         @Override
@@ -68,6 +78,7 @@ public class SensorFusion {
     private SensorEventListener lightListener = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent event) {
+            if (event == null || event.values == null || event.values.length < 1) return;
             lightValue = event.values[0];
             hasLight = true;
         }
@@ -78,6 +89,7 @@ public class SensorFusion {
     private SensorEventListener proximityListener = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent event) {
+            if (event == null || event.values == null || event.values.length < 1) return;
             proximityValue = event.values[0];
             hasProximity = true;
         }
@@ -88,6 +100,7 @@ public class SensorFusion {
     private SensorEventListener baroListener = new SensorEventListener() {
         @Override
         public void onSensorChanged(SensorEvent event) {
+            if (event == null || event.values == null || event.values.length < 1) return;
             pressureValue = event.values[0];
             hasBarometer = true;
         }
@@ -147,25 +160,44 @@ public class SensorFusion {
         sb.append("=== SENSOR STATE ===\n\n");
 
         if (hasAccel) {
+            float ax, ay, az;
+            synchronized (sensorLock) {
+                ax = accelValues[0];
+                ay = accelValues[1];
+                az = accelValues[2];
+            }
+            float mag = (float) Math.sqrt(ax * ax + ay * ay + az * az);
             sb.append("Accelerometer:\n");
-            sb.append("  X: ").append(String.format("%.2f", accelValues[0])).append(" m/s²\n");
-            sb.append("  Y: ").append(String.format("%.2f", accelValues[1])).append(" m/s²\n");
-            sb.append("  Z: ").append(String.format("%.2f", accelValues[2])).append(" m/s²\n");
-            sb.append("  Magnitude: ").append(String.format("%.2f", getAccelMagnitude())).append(" m/s²\n\n");
+            sb.append("  X: ").append(String.format("%.2f", ax)).append(" m/s²\n");
+            sb.append("  Y: ").append(String.format("%.2f", ay)).append(" m/s²\n");
+            sb.append("  Z: ").append(String.format("%.2f", az)).append(" m/s²\n");
+            sb.append("  Magnitude: ").append(String.format("%.2f", mag)).append(" m/s²\n\n");
         }
 
         if (hasGyro) {
+            float gx, gy, gz;
+            synchronized (sensorLock) {
+                gx = gyroValues[0];
+                gy = gyroValues[1];
+                gz = gyroValues[2];
+            }
             sb.append("Gyroscope:\n");
-            sb.append("  X: ").append(String.format("%.2f", gyroValues[0])).append(" rad/s\n");
-            sb.append("  Y: ").append(String.format("%.2f", gyroValues[1])).append(" rad/s\n");
-            sb.append("  Z: ").append(String.format("%.2f", gyroValues[2])).append(" rad/s\n\n");
+            sb.append("  X: ").append(String.format("%.2f", gx)).append(" rad/s\n");
+            sb.append("  Y: ").append(String.format("%.2f", gy)).append(" rad/s\n");
+            sb.append("  Z: ").append(String.format("%.2f", gz)).append(" rad/s\n\n");
         }
 
         if (hasMag) {
+            float mx, my, mz;
+            synchronized (sensorLock) {
+                mx = magValues[0];
+                my = magValues[1];
+                mz = magValues[2];
+            }
             sb.append("Magnetometer:\n");
-            sb.append("  X: ").append(String.format("%.2f", magValues[0])).append(" μT\n");
-            sb.append("  Y: ").append(String.format("%.2f", magValues[1])).append(" μT\n");
-            sb.append("  Z: ").append(String.format("%.2f", magValues[2])).append(" μT\n\n");
+            sb.append("  X: ").append(String.format("%.2f", mx)).append(" μT\n");
+            sb.append("  Y: ").append(String.format("%.2f", my)).append(" μT\n");
+            sb.append("  Z: ").append(String.format("%.2f", mz)).append(" μT\n\n");
         }
 
         if (hasLight) {
@@ -184,11 +216,13 @@ public class SensorFusion {
     }
 
     public float getAccelMagnitude() {
-        return (float) Math.sqrt(
-            accelValues[0] * accelValues[0] +
-            accelValues[1] * accelValues[1] +
-            accelValues[2] * accelValues[2]
-        );
+        float x, y, z;
+        synchronized (sensorLock) {
+            x = accelValues[0];
+            y = accelValues[1];
+            z = accelValues[2];
+        }
+        return (float) Math.sqrt(x * x + y * y + z * z);
     }
 
     public boolean isDeviceMoving() {
@@ -215,9 +249,12 @@ public class SensorFusion {
 
     public float getTiltAngle() {
         if (!hasAccel) return 0;
-        float x = accelValues[0];
-        float y = accelValues[1];
-        float z = accelValues[2];
+        float x, y, z;
+        synchronized (sensorLock) {
+            x = accelValues[0];
+            y = accelValues[1];
+            z = accelValues[2];
+        }
         return (float) Math.toDegrees(Math.atan2(x, Math.sqrt(y * y + z * z)));
     }
 
@@ -232,10 +269,16 @@ public class SensorFusion {
 
     public String toJson() {
         try {
+            float ax, ay, az;
+            synchronized (sensorLock) {
+                ax = accelValues[0];
+                ay = accelValues[1];
+                az = accelValues[2];
+            }
             JSONObject obj = new JSONObject();
-            obj.put("accelX", accelValues[0]);
-            obj.put("accelY", accelValues[1]);
-            obj.put("accelZ", accelValues[2]);
+            obj.put("accelX", ax);
+            obj.put("accelY", ay);
+            obj.put("accelZ", az);
             obj.put("moving", isDeviceMoving());
             obj.put("shaking", isDeviceShaking());
             obj.put("faceNear", isFaceNear());

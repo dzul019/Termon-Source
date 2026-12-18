@@ -7,6 +7,7 @@ import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.os.Build;
+import com.ilmi.termon.utils.Lang;
 import java.util.List;
 import java.util.Locale;
 
@@ -17,6 +18,7 @@ public class BatteryDrainTracker {
     private static final String KEY_LAST_CHG = "last_chg";
     private static final String KEY_RATE_HISTORY = "rate_hist";
     private static final String KEY_TOP_APP_CACHE = "top_app_cache";
+    private static final String KEY_TOP_APP_LANG = "top_app_lang";
     private static final String KEY_TOP_APP_TS = "top_app_ts";
 
     public static synchronized void recordSample(Context ctx, int pct, boolean charging) {
@@ -139,7 +141,8 @@ public class BatteryDrainTracker {
         SharedPreferences sp = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         long now = System.currentTimeMillis();
         long cachedTs = sp.getLong(KEY_TOP_APP_TS, 0L);
-        if (now - cachedTs < 90000L) {
+        String curLang = Lang.isIndonesian(ctx) ? "id" : "en";
+        if (now - cachedTs < 90000L && curLang.equals(sp.getString(KEY_TOP_APP_LANG, ""))) {
             return sp.getString(KEY_TOP_APP_CACHE, "");
         }
         String result = "";
@@ -170,12 +173,12 @@ public class BatteryDrainTracker {
                             if (cs != null && cs.length() > 0) appName = cs.toString();
                         } catch (Throwable ignored) {}
                         long mins = Math.max(1L, topMs / 60000L);
-                        result = "Teraktif: " + appName + " (" + mins + "m)";
+                        result = Lang.t(ctx, "Most active: ", "Teraktif: ") + appName + " (" + mins + "m)";
                     }
                 }
             }
         } catch (Throwable ignored) {}
-        sp.edit().putString(KEY_TOP_APP_CACHE, result).putLong(KEY_TOP_APP_TS, now).apply();
+        sp.edit().putString(KEY_TOP_APP_CACHE, result).putString(KEY_TOP_APP_LANG, curLang).putLong(KEY_TOP_APP_TS, now).apply();
         return result;
     }
 }

@@ -23,6 +23,7 @@ import android.view.animation.PathInterpolator;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import com.ilmi.termon.utils.Lang;
 import java.util.Locale;
 
 public class GameSessionSummaryOverlay {
@@ -123,7 +124,8 @@ public class GameSessionSummaryOverlay {
             long totalSec = Math.max(1L, durationMs / 1000L);
             long mins = totalSec / 60L;
             long secs = totalSec % 60L;
-            String durTxt = mins > 0 ? String.format(Locale.US, "%dm %02dd", mins, secs) : (secs + "d");
+            String secUnit = Lang.t(ctx, "s", "d");
+            String durTxt = mins > 0 ? String.format(Locale.US, "%dm %02d%s", mins, secs, secUnit) : (secs + secUnit);
 
             final LinearLayout card = new LinearLayout(ctx) {
                 private final Path clipP = new Path();
@@ -187,7 +189,7 @@ public class GameSessionSummaryOverlay {
             titleCol.setOrientation(LinearLayout.VERTICAL);
             titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
             TextView tag = new TextView(ctx);
-            tag.setText("RINGKASAN SESI · " + durTxt);
+            tag.setText(Lang.t(ctx, "SESSION SUMMARY · ", "RINGKASAN SESI · ") + durTxt);
             tag.setTextColor(ACCENT);
             tag.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
             tag.setTypeface(null, Typeface.BOLD);
@@ -226,15 +228,17 @@ public class GameSessionSummaryOverlay {
 
             addMetric(grid, "AVG FPS", avgFps > 0 ? String.valueOf(avgFps) : "--", ACCENT);
             addMetric(grid, "1% LOW", minLow1 > 0 ? String.valueOf(minLow1) : "--", 0xFFF59E0B);
-            addMetric(grid, "PUNCAK", (peakCpuC > 0 ? peakCpuC + "°" : "--") + "/" + (peakBatC > 0 ? peakBatC + "°" : "--"), 0xFFFAFAFA);
+            addMetric(grid, Lang.t(ctx, "PEAK", "PUNCAK"), (peakCpuC > 0 ? peakCpuC + "°" : "--") + "/" + (peakBatC > 0 ? peakBatC + "°" : "--"), 0xFFFAFAFA);
             String bStr = batDeltaPct > 0 ? ("-" + batDeltaPct + "%") : (batDeltaPct < 0 ? ("+" + (-batDeltaPct) + "%") : "0%");
-            addMetric(grid, "BATERAI", bStr, 0xFF38BDF8);
+            addMetric(grid, Lang.t(ctx, "BATTERY", "BATERAI"), bStr, 0xFF38BDF8);
             card.addView(grid);
 
             card.setOnClickListener(v -> dismissAnimated());
 
+            android.util.DisplayMetrics dm = ctx.getResources().getDisplayMetrics();
+            int cardW = Math.min(dp(304), Math.max(dp(200), dm.widthPixels - dp(24)));
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
-                dp(304),
+                cardW,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 overlayType,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
@@ -248,8 +252,8 @@ public class GameSessionSummaryOverlay {
 
             card.setAlpha(0f);
             card.setTranslationY(-dp(20));
-            cardView = card;
             wm.addView(card, lp);
+            cardView = card;
             card.animate().alpha(1f).translationY(0f).setDuration(220L).setInterpolator(SPRING).start();
             autoDismissTask = () -> {
                 if (cardView == card) {

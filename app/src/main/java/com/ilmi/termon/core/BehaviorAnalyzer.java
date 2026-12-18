@@ -18,11 +18,17 @@ public class BehaviorAnalyzer {
         return state;
     }
 
+    private static volatile long prevCpuTotal = -1L;
+    private static volatile long prevCpuActive = -1L;
+
     private static int readTemp() {
         try (BufferedReader br = new BufferedReader(new FileReader("/sys/class/thermal/thermal_zone0/temp"))) {
             String line = br.readLine();
             if (line == null) return 35;
-            return Integer.parseInt(line.trim()) / 1000;
+            int raw = Integer.parseInt(line.trim());
+            if (raw > 1000) return raw / 1000;
+            if (raw > 120) return raw / 10;
+            return raw;
         } catch (Exception e) {
             return 35;
         }
@@ -38,6 +44,7 @@ public class BehaviorAnalyzer {
                 String line = br.readLine();
                 if (line == null) continue;
                 int raw = Integer.parseInt(line.trim());
+                if (raw > 1000) return raw / 1000;
                 if (raw > 100) return raw / 10;
                 return raw;
             } catch (Exception ignored) {}
@@ -65,9 +72,23 @@ public class BehaviorAnalyzer {
             long nice = Long.parseLong(parts[2]);
             long system = Long.parseLong(parts[3]);
             long idle = Long.parseLong(parts[4]);
-            long total = user + nice + system + idle;
+            long iowait = parts.length > 5 ? Long.parseLong(parts[5]) : 0L;
+            long irq = parts.length > 6 ? Long.parseLong(parts[6]) : 0L;
+            long softirq = parts.length > 7 ? Long.parseLong(parts[7]) : 0L;
+            long steal = parts.length > 8 ? Long.parseLong(parts[8]) : 0L;
+            long active = user + nice + system + irq + softirq + steal;
+            long total = active + idle + iowait;
             if (total == 0) return 0.3f;
-            return (float) (user + system) / total;
+            long pTotal = prevCpuTotal;
+            long pActive = prevCpuActive;
+            prevCpuTotal = total;
+            prevCpuActive = active;
+            if (pTotal >= 0L && total > pTotal) {
+                long dTotal = total - pTotal;
+                long dActive = Math.max(0L, active - pActive);
+                return Math.max(0f, Math.min(1f, (float) dActive / dTotal));
+            }
+            return Math.max(0f, Math.min(1f, (float) active / total));
         } catch (Exception e) {
             return 0.3f;
         }

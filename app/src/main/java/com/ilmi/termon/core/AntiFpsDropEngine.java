@@ -8,6 +8,7 @@ import android.graphics.Rect;
 import android.util.DisplayMetrics;
 import com.ilmi.termon.security.SecurityToolkit;
 import com.ilmi.termon.ui.FreeformLaunchActivity;
+import com.ilmi.termon.utils.Lang;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileReader;
@@ -17,11 +18,15 @@ import java.util.Locale;
 
 public class AntiFpsDropEngine {
 
+    private static boolean isRootReady() {
+        return com.ilmi.termon.core.RootHandler.isRooted() || SecurityToolkit.isRootAvailable();
+    }
+
     public static boolean applyGameStability(Context ctx, boolean enable) {
         if (!enable) {
             restoreAfterGameExit(ctx);
         }
-        if (!SecurityToolkit.isRootAvailable()) {
+        if (!isRootReady()) {
             if (!ShizukuBridge.isReady()) return false;
             boolean applied = ShizukuBridge.applyFixedPerformance(enable);
             if (!applied && ShizukuBridge.pingAndRecover()) {
@@ -43,7 +48,7 @@ public class AntiFpsDropEngine {
                .append("[ -w /proc/sys/vm/page-cluster ] && sysctl -w vm.page-cluster=0 2>/dev/null; ")
                .append("true");
         } else {
-            cmd.append("[ -f \"$BACKUP\" ] && . \"$BACKUP\"; orig_sw=\"${ORIG_SWAPPINESS:-60}\"; ")
+            cmd.append(TermonModuleManager.buildSafeReadBackupSnippet()).append("orig_sw=\"${ORIG_SWAPPINESS:-60}\"; ")
                .append("for p in /sys/devices/system/cpu/cpufreq/policy*; do ")
                .append("minf=$(cat $p/cpuinfo_min_freq 2>/dev/null); ")
                .append("if [ -n \"$minf\" ]; then echo $minf > $p/scaling_min_freq 2>/dev/null; fi; ")
@@ -70,7 +75,7 @@ public class AntiFpsDropEngine {
     public static String runQuickMemoryAndTrim(Context ctx, boolean includeCacheTrim) {
         long beforeAvail = readAvailMb(ctx);
         if (includeCacheTrim) {
-            boolean rooted = SecurityToolkit.isRootAvailable();
+            boolean rooted = isRootReady();
             String trimCmd = "pm trim-caches 512M 2>/dev/null; true";
             if (rooted) {
                 SecurityToolkit.runRootCmd(trimCmd);
@@ -116,9 +121,13 @@ public class AntiFpsDropEngine {
         long afterAvail = readAvailMb(ctx);
         long freed = Math.max(0L, afterAvail - beforeAvail);
         if (freed >= 15L) {
-            return "RAM lega +" + freed + " MB (" + afterAvail + " MB tersedia)";
+            return Lang.t(ctx,
+                "RAM freed +" + freed + " MB (" + afterAvail + " MB available)",
+                "RAM lega +" + freed + " MB (" + afterAvail + " MB tersedia)");
         }
-        return "Optimasi selesai (" + afterAvail + " MB tersedia)";
+        return Lang.t(ctx,
+            "Optimization done (" + afterAvail + " MB available)",
+            "Optimasi selesai (" + afterAvail + " MB tersedia)");
     }
 
     public static long[] readRamInfo(Context ctx) {
@@ -218,7 +227,7 @@ public class AntiFpsDropEngine {
         String low = pkg.toLowerCase(Locale.US);
         if (low.contains("launcher") || low.contains("trebuchet") || low.contains("systemui")
                 || low.contains("inputmethod") || low.contains("keyboard") || low.contains("shizuku")) return;
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootReady();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return;
 
@@ -286,7 +295,7 @@ public class AntiFpsDropEngine {
 
     public static boolean trimAndRestrictAppRam(Context ctx, String pkg, boolean hardRestrict) {
         if (pkg == null || !pkg.matches("^[a-zA-Z0-9._]+$")) return false;
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootReady();
         if (!rooted && !ShizukuBridge.isReady()) return false;
         StringBuilder cmd = new StringBuilder();
         cmd.append("am send-trim-memory ").append(pkg).append(" RUNNING_CRITICAL 2>/dev/null; ");
@@ -306,27 +315,41 @@ public class AntiFpsDropEngine {
             if (target == null) return false;
 
             if (pkgName == null || !pkgName.matches("^[a-zA-Z0-9._]+$")) return false;
-            boolean canPriv = SecurityToolkit.isRootAvailable() || ShizukuBridge.isReady();
+            boolean canPriv = isRootReady() || ShizukuBridge.isReady();
             if (canPriv && target.getComponent() != null) {
                 String comp = target.getComponent().flattenToShortString();
                 if (comp.matches("^[a-zA-Z0-9._/$]+$")) {
-                    Rect b = bounds != null ? bounds : computeFreeformBounds(ctx);
-                    String boundsArg = b.left + "," + b.top + "," + b.right + "," + b.bottom;
+                    boolean validInputBounds = bounds != null
+                        && bounds.width() >= 120
+                        && bounds.height() >= 120
+                        && bounds.left >= 0
+                        && bounds.top >= 0;
+                    Rect b = validInputBounds ? bounds : computeFreeformBounds(ctx);
+                    boolean validBounds = b != null
+                        && b.width() >= 120
+                        && b.height() >= 120
+                        && b.left >= 0
+                        && b.top >= 0;
+                    String boundsFlag = validBounds
+                        ? ("--bounds " + b.left + "," + b.top + "," + b.right + "," + b.bottom + " ")
+                        : "";
+                    String resizeTail = validBounds
+                        ? ("; sleep 0.25; "
+                            + "TID=$(dumpsys activity activities 2>/dev/null | grep -i '" + pkgName + "' | awk '{if(match($0,/taskId=[0-9]+/)){print substr($0,RSTART+7,RLENGTH-7); exit} if(match($0,/#[0-9]+/)){print substr($0,RSTART+1,RLENGTH-1); exit}}'); "
+                            + "[ -n \"$TID\" ] && (am task resize $TID " + b.left + " " + b.top + " " + b.right + " " + b.bottom
+                            + " 2>/dev/null || cmd activity task resize $TID " + b.left + " " + b.top + " " + b.right + " " + b.bottom + " 2>/dev/null)")
+                        : "";
                     String cmd = "settings put global enable_freeform_support 1 2>/dev/null; "
                         + "settings put global force_resizable_activities 1 2>/dev/null; "
                         + "settings put global enable_non_resizable_multi_window 1 2>/dev/null; "
-                        + "(cmd activity start-activity --windowingMode 5 --bounds " + boundsArg + " -n '" + comp + "'"
-                        + " 2>/dev/null || am start --windowingMode 5 -f 0x30020000 -n '" + comp + "'"
-                        + " 2>/dev/null || am start --windowingMode 5 -n '" + comp + "' 2>/dev/null); "
-                        + "sleep 0.25; "
-                        + "TID=$(dumpsys activity activities 2>/dev/null | grep -i '" + pkgName + "' | awk '{if(match($0,/taskId=[0-9]+/)){print substr($0,RSTART+7,RLENGTH-7); exit} if(match($0,/#[0-9]+/)){print substr($0,RSTART+1,RLENGTH-1); exit}}'); "
-                        + "[ -n \"$TID\" ] && (am task resize $TID " + b.left + " " + b.top + " " + b.right + " " + b.bottom + " 2>/dev/null || cmd activity task resize $TID " + b.left + " " + b.top + " " + b.right + " " + b.bottom + " 2>/dev/null); true";
-                    String out = SecurityToolkit.isRootAvailable()
+                        + "(cmd activity start-activity --windowingMode 5 " + boundsFlag + "-n '" + comp + "' 2>/dev/null"
+                        + " || am start --windowingMode 5 -f 0x30020000 -n '" + comp + "' 2>/dev/null"
+                        + " || am start --windowingMode 5 -n '" + comp + "' 2>/dev/null)"
+                        + " && echo __TERMON_FF_OK__" + resizeTail;
+                    String out = isRootReady()
                         ? SecurityToolkit.runRootCmd(cmd)
                         : ShizukuBridge.exec(cmd);
-                    if (out != null && !out.toLowerCase(Locale.US).contains("error")) {
-                        return true;
-                    }
+                    return out != null && out.contains("__TERMON_FF_OK__");
                 }
             }
 
@@ -381,7 +404,7 @@ public class AntiFpsDropEngine {
             + "settings put system user_refresh_rate " + v + " 2>/dev/null; "
             + "settings get system peak_refresh_rate 2>/dev/null";
         String out = null;
-        if (SecurityToolkit.isRootAvailable()) {
+        if (isRootReady()) {
             out = SecurityToolkit.runRootCmd(cmd);
         } else if (ShizukuBridge.isReady()) {
             out = ShizukuBridge.exec(cmd);
@@ -402,7 +425,7 @@ public class AntiFpsDropEngine {
     public static boolean setHeadsUpBlocked(boolean block) {
         String cmd = "settings put global heads_up_notifications_enabled " + (block ? "0" : "1") + " 2>/dev/null; "
             + "cmd notification set_dnd " + (block ? "priority" : "off") + " 2>/dev/null; true";
-        if (SecurityToolkit.isRootAvailable()) return SecurityToolkit.runRootCmd(cmd) != null;
+        if (isRootReady()) return SecurityToolkit.runRootCmd(cmd) != null;
         if (ShizukuBridge.isReady()) return ShizukuBridge.exec(cmd) != null;
         return false;
     }
@@ -410,29 +433,30 @@ public class AntiFpsDropEngine {
     public static boolean setBrightnessRoot(int level0to255) {
         int clamped = Math.max(10, Math.min(255, level0to255));
         String cmd = "settings put system screen_brightness " + clamped + "; true";
-        if (SecurityToolkit.isRootAvailable()) return SecurityToolkit.runRootCmd(cmd) != null;
+        if (isRootReady()) return SecurityToolkit.runRootCmd(cmd) != null;
         if (ShizukuBridge.isReady()) return ShizukuBridge.exec(cmd) != null;
         return false;
     }
 
     public static boolean setAutoBrightnessLocked(boolean lockManual) {
         String cmd = "settings put system screen_brightness_mode " + (lockManual ? "0" : "1") + "; true";
-        if (SecurityToolkit.isRootAvailable()) return SecurityToolkit.runRootCmd(cmd) != null;
+        if (isRootReady()) return SecurityToolkit.runRootCmd(cmd) != null;
         if (ShizukuBridge.isReady()) return ShizukuBridge.exec(cmd) != null;
         return false;
     }
 
     public static String takeScreenshotRoot() {
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootReady();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return null;
         String ts = new SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(new Date());
         String name = "Termon_" + ts + ".png";
         String path = "/sdcard/Pictures/Screenshots/" + name;
         String cmd = "mkdir -p /sdcard/Pictures/Screenshots && screencap -p " + path
-            + " && am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://" + path + " 2>/dev/null; true";
+            + " && (am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://" + path + " 2>/dev/null || true)"
+            + " && [ -s " + path + " ] && echo __OK__";
         String out = rooted ? SecurityToolkit.runRootCmd(cmd) : ShizukuBridge.exec(cmd);
-        return out != null ? name : null;
+        return (out != null && out.contains("__OK__")) ? name : null;
     }
 
     public static int[] readCpuFreqKhz() {
@@ -520,7 +544,7 @@ public class AntiFpsDropEngine {
     private static volatile int cachedShzCpuPct = -1;
 
     public static void applyForegroundGamePriority(String pkg, boolean enable) {
-        if (!SecurityToolkit.isRootAvailable() || pkg == null || !pkg.matches("^[a-zA-Z0-9._]+$")) return;
+        if (!isRootReady() || pkg == null || !pkg.matches("^[a-zA-Z0-9._]+$")) return;
         String cmd = enable
             ? "p=$(pidof " + pkg + " 2>/dev/null | awk '{print $1}'); "
               + "if [ -n \"$p\" ]; then renice -n -10 -p $p 2>/dev/null; "
@@ -593,7 +617,7 @@ public class AntiFpsDropEngine {
         return cachedCpuPct;
     }
 
-    private static int parseProcStatLine(String line) {
+    private static synchronized int parseProcStatLine(String line) {
         if (line == null || !line.startsWith("cpu ")) return -1;
         String[] parts = line.trim().split("\\s+");
         if (parts.length < 5) return -1;
@@ -645,7 +669,7 @@ public class AntiFpsDropEngine {
         }
         try {
             String statLine = null;
-            if (SecurityToolkit.isRootAvailable()) {
+            if (isRootReady()) {
                 statLine = SecurityToolkit.runRootCmd("head -n 1 /proc/stat 2>/dev/null");
             } else if (ShizukuBridge.isReady()) {
                 long nowCpu = System.currentTimeMillis();
@@ -838,7 +862,7 @@ public class AntiFpsDropEngine {
 
     public static int[] readRealForegroundFpsStats(Context ctx, String fgPkg) {
         int panelCapHz = ShizukuBridge.getPanelMaxRefreshHz(ctx);
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootReady();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return new int[]{-1, -1};
         String safePkg = (fgPkg != null && fgPkg.matches("^[a-zA-Z0-9._]+$")) ? fgPkg : "";
@@ -976,7 +1000,7 @@ public class AntiFpsDropEngine {
 
     public static void applyFrameAwareTick(Context ctx, String fgPkg, int avgFps, int low1Pct, int cpuTempC) {
         if (ctx == null) return;
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootReady();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return;
         boolean inGame = fgPkg != null && GameDetector.isGamePackage(ctx, fgPkg);
@@ -1076,7 +1100,7 @@ public class AntiFpsDropEngine {
         long now = System.currentTimeMillis();
         if (now - lastAppBoostMs < 8000L) return;
         if (GameDetector.isGamePackage(ctx, fgPkg)) return;
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootReady();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return;
         lastBoostedAppPkg = fgPkg;
@@ -1084,7 +1108,7 @@ public class AntiFpsDropEngine {
         if (rooted) {
             SecurityToolkit.runRootCmd(
                 "device_config put activity_manager_native_boot use_freezer true 2>/dev/null; "
-                + "[ -w /dev/cpuctl/top-app/cpu.uclamp.min ] && (echo 35 > /dev/cpuctl/top-app/cpu.uclamp.min 2>/dev/null; sleep 1.4; echo 0 > /dev/cpuctl/top-app/cpu.uclamp.min 2>/dev/null) & true"
+                + "[ -w /dev/cpuctl/top-app/cpu.uclamp.min ] && (echo 35 > /dev/cpuctl/top-app/cpu.uclamp.min 2>/dev/null; sleep 1.4; echo 0 > /dev/cpuctl/top-app/cpu.uclamp.min 2>/dev/null) </dev/null >/dev/null 2>&1 & true"
             );
         } else {
             ShizukuBridge.exec("device_config put activity_manager_native_boot use_freezer true 2>/dev/null; true");
@@ -1095,7 +1119,7 @@ public class AntiFpsDropEngine {
         if (ctx == null || pkg == null || !pkg.matches("^[a-zA-Z0-9._]+$")) return false;
         android.content.SharedPreferences sp = ctx.getSharedPreferences("termon_compiled_games", Context.MODE_PRIVATE);
         if (sp.getBoolean("c_" + pkg, false) || compiledPackages.contains(pkg)) return true;
-        boolean rooted = SecurityToolkit.isRootAvailable();
+        boolean rooted = isRootReady();
         boolean shz = !rooted && ShizukuBridge.isReady();
         if (!rooted && !shz) return false;
         compiledPackages.add(pkg);
@@ -1105,15 +1129,15 @@ public class AntiFpsDropEngine {
     }
 
     public static void restoreAfterGameExit(Context ctx) {
+        boolean rooted = isRootReady();
+        boolean shz = !rooted && ShizukuBridge.isReady();
+        if (!rooted && !shz) return;
         String prevPkg = activeFasGamePkg;
         activeFasGamePkg = "";
         lastUclampVal = -1;
-        boolean rooted = SecurityToolkit.isRootAvailable();
-        boolean shz = !rooted && ShizukuBridge.isReady();
-        if (!rooted && !shz) return;
         ShizukuBridge.applyRatio43(ctx, false);
         ShizukuBridge.applyAutoGameBackgroundRestrict(ctx, false, prevPkg);
-        boolean autoExitSmart = ctx != null && ctx.getSharedPreferences("termon_gaming_prefs", Context.MODE_PRIVATE).getBoolean("auto_exit_smart", true);
+        boolean autoExitSmart = ctx != null && ctx.getSharedPreferences("termon_gaming_prefs", Context.MODE_PRIVATE).getBoolean("auto_exit_smart", false);
         if (autoExitSmart && prevPkg != null && !prevPkg.isEmpty()) {
             setRefreshRateRoot(60);
             ctx.getSharedPreferences("termon_hz_prefs", Context.MODE_PRIVATE).edit().putInt("refresh_hz", 60).apply();
@@ -1162,6 +1186,8 @@ public class AntiFpsDropEngine {
             String out = ShizukuBridge.exec("dumpsys thermalservice 2>/dev/null; for z in /sys/class/thermal/thermal_zone*; do [ -r \"$z/type\" ] && [ -r \"$z/temp\" ] && echo \"TZ:$(cat $z/type 2>/dev/null)=$(cat $z/temp 2>/dev/null)\"; done");
             if (out == null || out.isEmpty()) return;
             java.util.regex.Pattern pVal = java.util.regex.Pattern.compile("mValue=([0-9]+(?:\\.[0-9]+)?)");
+            int foundCpu = 0;
+            int foundGpu = 0;
             for (String ln : out.split("\r?\n")) {
                 String low = ln.toLowerCase(Locale.US);
                 if (ln.contains("mValue=")) {
@@ -1172,9 +1198,9 @@ public class AntiFpsDropEngine {
                         int c = Math.round(v);
                         if (c >= 18 && c <= 98) {
                             if (low.contains("mtype=0") || low.contains("cpu") || low.contains("soc") || low.contains("ap_")) {
-                                cachedShzCpuTemp = c;
+                                foundCpu = c;
                             } else if (low.contains("mtype=1") || low.contains("gpu") || low.contains("mali")) {
-                                cachedShzGpuTemp = c;
+                                foundGpu = c;
                             }
                         }
                     }
@@ -1188,16 +1214,18 @@ public class AntiFpsDropEngine {
                         else if (v > 120f) v = v / 10f;
                         int c = Math.round(v);
                         if (c >= 18 && c <= 98) {
-                            if (cachedShzCpuTemp <= 0 && (tName.contains("cpu") || tName.contains("soc") || tName.contains("tsens") || tName.contains("thmzone") || tName.contains("ap_"))) {
-                                cachedShzCpuTemp = c;
+                            if (foundCpu <= 0 && (tName.contains("cpu") || tName.contains("soc") || tName.contains("tsens") || tName.contains("thmzone") || tName.contains("ap_"))) {
+                                foundCpu = c;
                             }
-                            if (cachedShzGpuTemp <= 0 && (tName.contains("gpu") || tName.contains("mali") || tName.contains("g3d") || tName.contains("rgx") || tName.contains("pvr"))) {
-                                cachedShzGpuTemp = c;
+                            if (foundGpu <= 0 && (tName.contains("gpu") || tName.contains("mali") || tName.contains("g3d") || tName.contains("rgx") || tName.contains("pvr"))) {
+                                foundGpu = c;
                             }
                         }
                     }
                 }
             }
+            if (foundCpu > 0) cachedShzCpuTemp = foundCpu;
+            if (foundGpu > 0) cachedShzGpuTemp = foundGpu;
         } catch (Throwable ignored) {}
     }
 

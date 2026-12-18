@@ -81,8 +81,8 @@ public class GPUManager {
             + "done; done; ";
     }
 
-    private static boolean shouldSkipMode(String mode) {
-        long now = System.currentTimeMillis();
+    private static synchronized boolean shouldSkipMode(String mode) {
+        long now = android.os.SystemClock.elapsedRealtime();
         if (mode.equals(lastAppliedMode) && (now - lastAppliedMs) < MODE_REAPPLY_MS) {
             return true;
         }
@@ -138,10 +138,10 @@ public class GPUManager {
               + "[ -w \"$d/min_freq\" ] && [ -r \"$d/max_freq\" ] || continue; "
               + "maxf=$(cat \"$d/max_freq\" 2>/dev/null); "
               + "if [ -n \"$maxf\" ] && [ \"$maxf\" -gt 0 ] 2>/dev/null; then "
-              + "floor=$((maxf * 45 / 100)); echo \"$floor\" > \"$d/min_freq\" 2>/dev/null; fi; done; true"
+              + "floor=$(((maxf / 100) * 45)); echo \"$floor\" > \"$d/min_freq\" 2>/dev/null; fi; done; true"
             : "for d in " + targets + "; do "
               + "[ -w \"$d/min_freq\" ] || continue; "
-              + "lowf=$(tr ' ' '\\n' < \"$d/available_frequencies\" 2>/dev/null | sort -n | head -n 1); "
+              + "lowf=$(tr ' ' '\\n' < \"$d/available_frequencies\" 2>/dev/null | grep -E '^[0-9]+$' | sort -n | head -n 1); "
               + "if [ -n \"$lowf\" ]; then echo \"$lowf\" > \"$d/min_freq\" 2>/dev/null; else echo 0 > \"$d/min_freq\" 2>/dev/null; fi; done; true";
         RootShell.cmd(cmd);
     }

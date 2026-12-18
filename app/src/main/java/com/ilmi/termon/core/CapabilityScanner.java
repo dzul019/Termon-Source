@@ -15,23 +15,53 @@ public class CapabilityScanner {
         "battery_charging_enabled",
         "charge_disable",
         "charger_suspend",
-        "charging_enable",
-        "bypass",
-        "disable"
+        "charging_enable"
     };
 
-    public static void scan() {
-        NodeCapability.loadBypassNode();
-        if (NodeCapability.bypassSupported && !NodeCapability.bypassNode.isEmpty()) {
-            Logger.add("Bypass node loaded from prefs: " + NodeCapability.bypassNode);
-            return;
-        }
+    private static final java.util.concurrent.atomic.AtomicBoolean scanning =
+        new java.util.concurrent.atomic.AtomicBoolean(false);
 
-        ArrayList<String> result = new ArrayList<>();
-        walk(new File("/sys/class/power_supply"), result, 0);
+    public static void scan() {
+        if (!scanning.compareAndSet(false, true)) return;
+        try {
+            NodeCapability.loadBypassNode();
+            if (NodeCapability.bypassSupported && isValidPowerSupplyNode(NodeCapability.bypassNode)) {
+                Logger.add("Bypass node loaded from prefs: " + NodeCapability.bypassNode);
+                return;
+            }
+
+            ArrayList<String> result = new ArrayList<>();
+            walk(new File("/sys/class/power_supply"), result, 0);
+            boolean rootScanned = false;
+            if (result.isEmpty() && RootHandler.isRooted()) {
+                scanPowerSupplyRoot(result);
+                rootScanned = true;
+            }
+            String bestNode = pickBestNode(result);
+            if (bestNode == null && !rootScanned && RootHandler.isRooted()) {
+                ArrayList<String> rootResult = new ArrayList<>();
+                scanPowerSupplyRoot(rootResult);
+                bestNode = pickBestNode(rootResult);
+            }
+
+            if (bestNode != null) {
+                NodeCapability.bypassNode = bestNode;
+                NodeCapability.bypassSupported = true;
+                NodeCapability.saveBypassNode();
+                ChargingManager.prewarmVerifiedBypassNode(bestNode);
+                Logger.add("Bypass node detected (read-only): " + NodeCapability.bypassNode);
+            } else {
+                Logger.add("No bypass charging node detected");
+            }
+        } finally {
+            scanning.set(false);
+        }
+    }
+
+    private static String pickBestNode(ArrayList<String> candidates) {
         String bestNode = null;
         int bestPriority = Integer.MAX_VALUE;
-        for (String node : result) {
+        for (String node : candidates) {
             if (!isValidPowerSupplyNode(node)) continue;
             int prio = matchHintPriority(node);
             if (prio >= 0 && prio < bestPriority && probeReadOnly(node)) {
@@ -40,26 +70,33 @@ public class CapabilityScanner {
                 if (bestPriority == 0) break;
             }
         }
+        return bestNode;
+    }
 
-        if (bestNode != null) {
-            NodeCapability.bypassNode = bestNode;
-            NodeCapability.bypassSupported = true;
-            NodeCapability.saveBypassNode();
-            Logger.add("Bypass node detected (read-only): " + NodeCapability.bypassNode);
-        } else {
-            Logger.add("No bypass charging node detected");
+    private static void scanPowerSupplyRoot(ArrayList<String> out) {
+        String cmd = "out=$(find -L /sys/class/power_supply -maxdepth 2 -type f 2>/dev/null); "
+            + "if [ -n \"$out\" ]; then printf '%s\\n' \"$out\"; "
+            + "else for d in /sys/class/power_supply/*; do [ -d \"$d\" ] && for f in \"$d\"/*; do [ -f \"$f\" ] && echo \"$f\"; done; done 2>/dev/null; fi";
+        String raw = RootHandler.executeCommand(cmd);
+        if (raw == null || raw.trim().isEmpty()) return;
+        for (String line : raw.split("\\r?\\n")) {
+            if (out.size() >= 512) break;
+            String trimmed = line.trim();
+            if (isValidPowerSupplyNode(trimmed) && matchHintPriority(trimmed) >= 0 && !out.contains(trimmed)) {
+                out.add(trimmed);
+            }
         }
     }
 
     private static boolean isValidPowerSupplyNode(String node) {
-        return node != null && node.matches("^/sys/class/power_supply/[a-zA-Z0-9._/-]+$");
+        return node != null && !node.contains("..") && node.matches("^/sys/class/power_supply/[a-zA-Z0-9._/-]+$");
     }
 
     private static int matchHintPriority(String node) {
         int slash = node.lastIndexOf('/');
         String base = (slash >= 0 ? node.substring(slash + 1) : node).toLowerCase(Locale.US);
         for (int i = 0; i < bypassHints.length; i++) {
-            if (base.equals(bypassHints[i]) || base.contains(bypassHints[i])) {
+            if (base.equals(bypassHints[i])) {
                 return i;
             }
         }
@@ -94,11 +131,12 @@ public class CapabilityScanner {
     private static boolean probeReadOnly(String node) {
         try {
             File f = new File(node);
-            if (!f.exists() || !f.isFile()) return false;
-            String val = readNode(node);
-            if (!val.isEmpty()) {
-                return val.equals("0") || val.equals("1")
-                    || val.equalsIgnoreCase("enabled") || val.equalsIgnoreCase("disabled");
+            if (f.exists() && f.isFile()) {
+                String val = readNode(node);
+                if (!val.isEmpty() && f.canWrite()) {
+                    return val.equals("0") || val.equals("1")
+                        || val.equalsIgnoreCase("enabled") || val.equalsIgnoreCase("disabled");
+                }
             }
             if (RootHandler.isRooted()) {
                 String out = RootHandler.executeCommand("[ -f '" + node + "' ] && [ -w '" + node + "' ] && cat '" + node + "' 2>/dev/null");

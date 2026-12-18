@@ -73,6 +73,7 @@ import androidx.dynamicanimation.animation.SpringAnimation;
 import androidx.dynamicanimation.animation.SpringForce;
 import com.ilmi.termon.NativeBridge;
 import com.ilmi.termon.R;
+import com.ilmi.termon.utils.Lang;
 import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.core.BatteryDrainTracker;
 import com.ilmi.termon.core.RootHandler;
@@ -95,6 +96,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class FloatingMonitorService extends Service {
     public static final String EXTRA_SHOW_HUD = "show_hud";
@@ -118,7 +120,7 @@ public class FloatingMonitorService extends Service {
     private static final String SIDEBAR_PREFS = "termon_sidebar_prefs";
     private static final String KEY_PINNED_APPS = "pinned_popup_apps";
     private static final int NOTIF_ID = 9003;
-    private static final int THERMAL_ALERT_NOTIF_ID = 9004;
+    private static final int THERMAL_ALERT_NOTIF_ID = 9005;
     private static final PathInterpolator MAC_SPRING = new PathInterpolator(0.22f, 1f, 0.36f, 1f);
     private static final PathInterpolator MAC_CLOSE_EASE = new PathInterpolator(0.16f, 1.0f, 0.30f, 1.0f);
 
@@ -156,6 +158,7 @@ public class FloatingMonitorService extends Service {
     private FrameLayout modeTrack;
     private View modeIndicator;
     private ObjectAnimator modeIndicatorAnim;
+    private ValueAnimator accentTransitionAnim;
     private GradientDrawable modeIndicatorBg;
     private TextView sbModeSmart, sbModeEco, sbModeBal, sbModeTurbo;
     private LinearLayout brightnessPopup;
@@ -166,7 +169,7 @@ public class FloatingMonitorService extends Service {
     private long lastSidebarBrightWriteMs = 0L;
     private android.database.ContentObserver brightnessObserver;
     private long lastSmartRamTrimMs = 0L;
-    private boolean smartThermalActive = false;
+    private volatile boolean smartThermalActive = false;
     private ChamferedRailContainer floatingAppRail;
     private int maxDeviceBrightness = 255;
     private Runnable afkDimBackRunnable;
@@ -251,12 +254,17 @@ public class FloatingMonitorService extends Service {
     private FrameLayout afkOverlayView;
     private View closingAfkOverlayView;
     private View closingSidebarScrimView;
+    private View closingSidebarBladeView;
+    private final java.util.concurrent.atomic.AtomicLong modeSwitchGen = new java.util.concurrent.atomic.AtomicLong(0L);
+    private final java.util.concurrent.atomic.AtomicBoolean resToggleInFlight = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final AtomicBoolean bypassToggleInFlight = new AtomicBoolean(false);
+    private Runnable sidebarReopenRunnable;
     private View screenshotFlashView;
     private TextView afkClockView, afkBatView;
 
     private LinearLayout winBarView;
     private boolean winBarMini = false;
-    private String activeFloatingPkg = "";
+    private volatile String activeFloatingPkg = "";
     private volatile String lastGameBannerPkg = "";
     private volatile int bannerNonGameTicks = 0;
     private volatile long lastGameBannerShownMs = 0L;
@@ -273,20 +281,21 @@ public class FloatingMonitorService extends Service {
     private volatile int sessionPeakCpu = 0;
     private volatile int sessionPeakBat = 0;
     private boolean handleDraggedByUser = false;
-    private boolean resDownscaled = false;
-    private boolean bgFrozen = false;
+    private volatile boolean resDownscaled = false;
+    private volatile boolean bgFrozen = false;
 
-    private boolean wantHud = false;
-    private boolean wantSidebar = false;
-    private boolean sidebarOpen = false;
+    private volatile boolean wantHud = false;
+    private volatile boolean wantSidebar = false;
+    private volatile boolean sidebarOpen = false;
     private boolean dockRight = false;
-    private boolean dndBlocked = false;
-    private boolean brightLocked = false;
-    private boolean fpsStabilityOn = false;
+    private volatile boolean dndBlocked = false;
+    private volatile boolean brightLocked = false;
+    private volatile boolean fpsStabilityOn = false;
     private boolean brightnessOpen = false;
     private boolean appTrayOpen = false;
     private boolean appPickerMode = false;
-    private boolean fpsTrackingActive = false;
+    private volatile boolean fpsTrackingActive = false;
+    private volatile boolean fgStarted = false;
     private volatile boolean isRooted = false;
     private volatile boolean rootProbeSettled = false;
     private int currentAccentColor = COL_ACCENT_BAL;
@@ -479,10 +488,17 @@ public class FloatingMonitorService extends Service {
     public void onCreate() {
         super.onCreate();
         createChannel();
-        if (android.os.Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIF_ID, buildNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-        } else {
-            startForeground(NOTIF_ID, buildNotification());
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIF_ID, buildNotification(), android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(NOTIF_ID, buildNotification());
+            }
+            fgStarted = true;
+        } catch (Throwable t) {
+            fgStarted = false;
+            stopSelf();
+            return;
         }
         activeInstance = this;
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
@@ -494,12 +510,28 @@ public class FloatingMonitorService extends Service {
         dockRight = sp.getBoolean("dock_right", false);
         dndBlocked = sp.getBoolean("dnd_blocked", false);
         brightLocked = sp.getBoolean("bright_locked", false);
+        bgFrozen = sp.getBoolean("bg_frozen", false);
         crosshairMode = Math.max(0, Math.min(5, sp.getInt("crosshair_mode", 0)));
         crosshairColorIdx = Math.max(0, Math.min(CROSSHAIR_COLORS.length - 1, sp.getInt("crosshair_color", 0)));
         crosshairSizeIdx = Math.max(0, Math.min(CROSSHAIR_SCALES.length - 1, sp.getInt("crosshair_size", 1)));
         crosshairOffX = Math.max(-20, Math.min(20, sp.getInt("crosshair_off_x", 0)));
         crosshairOffY = Math.max(-20, Math.min(20, sp.getInt("crosshair_off_y", 0)));
         if (crosshairMode > 0) handler.post(this::ensureCrosshairOverlay);
+        audioEqMode = Math.max(0, Math.min(AUDIO_EQ_NAMES.length - 1, sp.getInt("audio_eq_mode", 0)));
+        visualFilterMode = Math.max(0, Math.min(VISUAL_FILTER_COLORS.length - 1, sp.getInt("visual_filter_mode", 0)));
+        edgeGuardMode = Math.max(0, Math.min(EDGE_GUARD_DP.length - 1, sp.getInt("edge_guard_mode", 0)));
+        if (audioEqMode > 0) {
+            final int savedEq = audioEqMode;
+            handler.post(() -> { if (!serviceDestroyed) applyAudioEqMode(savedEq); });
+        }
+        if (visualFilterMode > 0) {
+            final int savedFilter = visualFilterMode;
+            handler.post(() -> { if (!serviceDestroyed) applyVisualFilterMode(savedFilter); });
+        }
+        if (edgeGuardMode > 0) {
+            final int savedEdge = edgeGuardMode;
+            handler.post(() -> { if (!serviceDestroyed) applyEdgeGuardMode(savedEdge); });
+        }
         fpsStabilityOn = ProfileState.isAllCoresEnabled(this);
         try {
             int maxPanel = com.ilmi.termon.core.ShizukuBridge.getPanelMaxRefreshHz(this);
@@ -536,6 +568,14 @@ public class FloatingMonitorService extends Service {
                 registerReceiver(surfaceSyncReceiver, sf);
             }
         } catch (Throwable ignored) {}
+        try {
+            android.content.IntentFilter scrFilter = new android.content.IntentFilter(Intent.ACTION_SCREEN_ON);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                registerReceiver(screenOnReceiver, scrFilter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                registerReceiver(screenOnReceiver, scrFilter);
+            }
+        } catch (Throwable ignored) {}
         if (bgHandler != null) {
             postBg(() -> {
                 if (RootHandler.isRooted() || com.ilmi.termon.core.ShizukuBridge.isReady()) {
@@ -550,11 +590,26 @@ public class FloatingMonitorService extends Service {
         @Override
         public void onReceive(Context context, Intent intent) {
             handler.post(() -> {
+                if (serviceDestroyed) return;
                 int slot = activeModeSlot();
                 positionModeIndicator(slot, true);
                 animateAccentTransition(accentForSlot(slot));
                 syncWheelStates();
             });
+        }
+    };
+
+    private volatile Runnable telemetryTickRunnable;
+    private final android.content.BroadcastReceiver screenOnReceiver = new android.content.BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (serviceDestroyed) return;
+            Handler h = bgHandler;
+            Runnable r = telemetryTickRunnable;
+            if (h != null && r != null) {
+                h.removeCallbacks(r);
+                h.post(r);
+            }
         }
     };
 
@@ -571,6 +626,10 @@ public class FloatingMonitorService extends Service {
 
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
+        if (!fgStarted) {
+            stopSelf();
+            return START_NOT_STICKY;
+        }
         if (intent != null) {
             if (intent.hasExtra(EXTRA_SHOW_HUD)) wantHud = intent.getBooleanExtra(EXTRA_SHOW_HUD, false);
             if (intent.hasExtra(EXTRA_SHOW_SIDEBAR)) {
@@ -594,10 +653,12 @@ public class FloatingMonitorService extends Service {
         updateFpsTrackingState();
         ProfileState.syncAllSurfaces(this);
 
+        bgFrozen = getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("bg_frozen", false);
         boolean keepBgGuard = com.ilmi.termon.core.DailyPerfEngine.isChargeAlarmEnabled(this)
             || com.ilmi.termon.core.DailyPerfEngine.isThermalGuardEnabled(this)
             || com.ilmi.termon.core.DailyPerfEngine.isAntiFcEnabled(this)
-            || getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("ratio43_active", false);
+            || getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("ratio43_active", false)
+            || bgFrozen;
         if (!wantHud && !wantSidebar && !keepBgGuard) {
             stopSelf();
             return START_NOT_STICKY;
@@ -652,7 +713,7 @@ public class FloatingMonitorService extends Service {
     private void createChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             NotificationChannel ch = new NotificationChannel(CHANNEL_ID, "Termon Overlay", NotificationManager.IMPORTANCE_LOW);
-            NotificationChannel alertCh = new NotificationChannel(THERMAL_ALERT_CHANNEL_ID, "Peringatan Suhu Termon", NotificationManager.IMPORTANCE_HIGH);
+            NotificationChannel alertCh = new NotificationChannel(THERMAL_ALERT_CHANNEL_ID, Lang.t(this, "Termon Thermal Alerts", "Peringatan Suhu Termon"), NotificationManager.IMPORTANCE_HIGH);
             NotificationManager nm = getSystemService(NotificationManager.class);
             if (nm != null) {
                 nm.createNotificationChannel(ch);
@@ -676,8 +737,8 @@ public class FloatingMonitorService extends Service {
             NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
             if (nm != null) {
                 Notification n = new NotificationCompat.Builder(this, THERMAL_ALERT_CHANNEL_ID)
-                    .setContentTitle("Peringatan Suhu CPU " + cpuTemp + "°C")
-                    .setContentText("Suhu melebihi batas " + limit + "°C. Pertimbangkan turunkan beban atau aktifkan Mode Hemat.")
+                    .setContentTitle(Lang.t(this, "CPU Thermal Alert " + cpuTemp + "°C", "Peringatan Suhu CPU " + cpuTemp + "°C"))
+                    .setContentText(Lang.t(this, "Temperature exceeded " + limit + "°C limit. Consider reducing load or enabling Cooling Mode.", "Suhu melebihi batas " + limit + "°C. Pertimbangkan turunkan beban atau aktifkan Mode Cooling."))
                     .setSmallIcon(R.drawable.ic_notif_termon)
                     .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setAutoCancel(true)
@@ -689,8 +750,8 @@ public class FloatingMonitorService extends Service {
 
     private Notification buildNotification() {
         return new NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Panel Pintasan Game aktif")
-            .setContentText("HUD FPS dan pintasan layar berjalan di latar belakang")
+            .setContentTitle(Lang.t(this, "Game Sidebar active", "Panel Pintasan Game aktif"))
+            .setContentText(Lang.t(this, "FPS HUD and screen shortcuts are running in the background", "HUD FPS dan pintasan layar berjalan di latar belakang"))
             .setSmallIcon(R.drawable.ic_notif_termon)
             .setOngoing(true)
             .build();
@@ -975,14 +1036,14 @@ public class FloatingMonitorService extends Service {
 
     private void clampHudCoords() {
         if (hudParams == null) return;
-        android.util.DisplayMetrics dm = getResources().getDisplayMetrics();
+        int[] realSz = getRealScreenSize();
         int[] safeIns = getSafeOverlayInsets();
         int w = (hudView != null && hudView.getWidth() > 0) ? hudView.getWidth() : dp(120);
         int h = (hudView != null && hudView.getHeight() > 0) ? hudView.getHeight() : dp(30);
         int minX = Math.max(dp(6), safeIns[0] + dp(4));
-        int maxX = Math.max(minX, dm.widthPixels - safeIns[2] - w - dp(6));
+        int maxX = Math.max(minX, realSz[0] - safeIns[2] - w - dp(6));
         int minY = Math.max(dp(6), safeIns[1] + dp(4));
-        int maxY = Math.max(minY, dm.heightPixels - safeIns[3] - h - dp(6));
+        int maxY = Math.max(minY, realSz[1] - safeIns[3] - h - dp(6));
         hudParams.x = Math.max(minX, Math.min(maxX, hudParams.x));
         hudParams.y = Math.max(minY, Math.min(maxY, hudParams.y));
     }
@@ -1184,6 +1245,12 @@ public class FloatingMonitorService extends Service {
     @Override
     public void onConfigurationChanged(android.content.res.Configuration newConfig) {
         super.onConfigurationChanged(newConfig);
+        if (fgStarted && !serviceDestroyed) {
+            try {
+                NotificationManager nm = getSystemService(NotificationManager.class);
+                if (nm != null) nm.notify(NOTIF_ID, buildNotification());
+            } catch (Throwable ignored) {}
+        }
         handler.post(() -> {
             if (edgeGuardMode > 0) {
                 removeEdgeGuardOverlays();
@@ -1196,7 +1263,14 @@ public class FloatingMonitorService extends Service {
             updateHandleGravity();
             if (sidebarOpen) {
                 closeGameSidebarPanel();
-                handler.postDelayed(this::openGameSidebarPanel, 120L);
+                if (sidebarReopenRunnable != null) {
+                    handler.removeCallbacks(sidebarReopenRunnable);
+                }
+                sidebarReopenRunnable = () -> {
+                    sidebarReopenRunnable = null;
+                    if (!serviceDestroyed) openGameSidebarPanel();
+                };
+                handler.postDelayed(sidebarReopenRunnable, 120L);
             } else if (edgeHandlePill != null) {
                 edgeHandlePill.setAlpha(0.68f);
             }
@@ -1295,7 +1369,7 @@ public class FloatingMonitorService extends Service {
         TextView tvTitle = new TextView(this);
         tvTitle.setText(appLabel);
         tvTitle.setTextColor(COL_TEXT_PRI);
-        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
+        tvTitle.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 11f);
         tvTitle.setTypeface(null, Typeface.BOLD);
         tvTitle.setMaxLines(1);
         tvTitle.setEllipsize(TextUtils.TruncateAt.END);
@@ -1305,7 +1379,7 @@ public class FloatingMonitorService extends Service {
         TextView grip = new TextView(this);
         grip.setText("⠿");
         grip.setTextColor(0x8094A3B8);
-        grip.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
+        grip.setTextSize(TypedValue.COMPLEX_UNIT_DIP, 13f);
         grip.setTag("win_bar_grip");
         winBarView.addView(grip);
 
@@ -1404,7 +1478,7 @@ public class FloatingMonitorService extends Service {
     }
 
     private void showCyberGameLaunchBanner(final String pkg, final int cpuPctNow, final int ramPctNow) {
-        if (windowManager == null) return;
+        if (serviceDestroyed || windowManager == null) return;
         if (gameLaunchBanner == null) {
             gameLaunchBanner = new GameLaunchBannerOverlay(this, windowManager, handler);
         }
@@ -1728,7 +1802,7 @@ public class FloatingMonitorService extends Service {
         for (int i = 0; i < CROSSHAIR_STYLE_NAMES.length; i++) {
             final int idx = i;
             TextView b = new TextView(this);
-            b.setText(CROSSHAIR_STYLE_NAMES[i]);
+            b.setText(i == 0 ? Lang.t(this, "Off", "Mati") : CROSSHAIR_STYLE_NAMES[i]);
             b.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
             b.setTypeface(Typeface.DEFAULT_BOLD);
             b.setGravity(Gravity.CENTER);
@@ -1780,7 +1854,7 @@ public class FloatingMonitorService extends Service {
         }
         pop.addView(colorRow);
 
-        String[] sizeLabels = {"Kecil", "Sedang", "Besar"};
+        String[] sizeLabels = {Lang.t(this, "Small", "Kecil"), Lang.t(this, "Medium", "Sedang"), Lang.t(this, "Large", "Besar")};
         final TextView[] sizeBtns = new TextView[3];
         LinearLayout sizeRow = new LinearLayout(this);
         sizeRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -1876,20 +1950,18 @@ public class FloatingMonitorService extends Service {
     }
 
     private void releaseAudioEq() {
-        try {
-            if (gameEqualizer != null) {
-                gameEqualizer.setEnabled(false);
-                gameEqualizer.release();
-                gameEqualizer = null;
-            }
-        } catch (Throwable ignored) {}
-        try {
-            if (gameLoudness != null) {
-                gameLoudness.setEnabled(false);
-                gameLoudness.release();
-                gameLoudness = null;
-            }
-        } catch (Throwable ignored) {}
+        android.media.audiofx.Equalizer eq = gameEqualizer;
+        gameEqualizer = null;
+        if (eq != null) {
+            try { eq.setEnabled(false); } catch (Throwable ignored) {}
+            try { eq.release(); } catch (Throwable ignored) {}
+        }
+        android.media.audiofx.LoudnessEnhancer le = gameLoudness;
+        gameLoudness = null;
+        if (le != null) {
+            try { le.setEnabled(false); } catch (Throwable ignored) {}
+            try { le.release(); } catch (Throwable ignored) {}
+        }
     }
 
     private void applyAudioEqMode(int mode) {
@@ -1950,7 +2022,7 @@ public class FloatingMonitorService extends Service {
         if (!applied) {
             audioEqMode = 0;
             getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).edit().putInt("audio_eq_mode", 0).apply();
-            android.widget.Toast.makeText(this, "Audio EQ global tidak didukung ROM ini", android.widget.Toast.LENGTH_SHORT).show();
+            android.widget.Toast.makeText(this, Lang.t(this, "Global Audio Equalizer is not supported on this ROM", "Audio Equalizer global tidak didukung ROM ini"), android.widget.Toast.LENGTH_SHORT).show();
         }
         syncWheelStates();
     }
@@ -1977,7 +2049,7 @@ public class FloatingMonitorService extends Service {
         pop.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Perjelas suara langkah kaki, tembakan, atau komunikasi tim");
+        sub.setText(Lang.t(this, "Enhance footsteps, gunshots, or team voice clarity", "Perjelas suara langkah kaki, tembakan, atau komunikasi tim"));
         sub.setTextColor(0xFF94A3B8);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1987,10 +2059,10 @@ public class FloatingMonitorService extends Service {
         pop.addView(sub);
 
         final String[][] items = {
-            {"Normal (Mati)", "Audio asli tanpa boost"},
-            {"Footstep FPS", "Naikkan 2-8 kHz untuk langkah & tembakan"},
-            {"Bass Boost", "Suara ledakan & efek lebih tebal"},
-            {"Vokal & Tim", "Suara mic & obrolan tim lebih jernih"}
+            {Lang.t(this, "Normal (Off)", "Normal (Mati)"), Lang.t(this, "Original audio without boost", "Audio asli tanpa boost")},
+            {"Footstep FPS", Lang.t(this, "Boost 2-8 kHz for footsteps & gunshots", "Naikkan 2-8 kHz untuk langkah & tembakan")},
+            {"Bass Boost", Lang.t(this, "Fuller explosions & punchy effects", "Suara ledakan & efek lebih tebal")},
+            {Lang.t(this, "Vocal & Team", "Vokal & Tim"), Lang.t(this, "Clearer mic & team voice chat", "Suara mic & obrolan tim lebih jernih")}
         };
         for (int i = 0; i < items.length; i++) {
             final int idx = i;
@@ -2104,14 +2176,14 @@ public class FloatingMonitorService extends Service {
         pop.setLayoutParams(plp);
 
         TextView title = new TextView(this);
-        title.setText("Filter Layar");
+        title.setText(Lang.t(this, "Screen Filter", "Filter Layar"));
         title.setTextColor(0xFFF8FAFC);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         pop.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Kurangi silau layar tanpa kabut warna");
+        sub.setText(Lang.t(this, "Reduce screen glare without color washout", "Kurangi silau layar tanpa kabut warna"));
         sub.setTextColor(0xFF94A3B8);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2121,10 +2193,10 @@ public class FloatingMonitorService extends Service {
         pop.addView(sub);
 
         final String[][] items = {
-            {"Mati", "Tampilan layar bawaan tanpa lapisan"},
-            {"Hangat Tipis", "Redam cahaya biru secara halus saat main lama"},
-            {"Redup Ringan", "Turunkan silau layar 15% di ruang redup"},
-            {"Redup Malam", "Peredup ekstra untuk main di ruangan gelap"}
+            {Lang.t(this, "Off", "Mati"), Lang.t(this, "Default screen without overlay", "Tampilan layar bawaan tanpa lapisan")},
+            {Lang.t(this, "Subtle Warm", "Hangat Tipis"), Lang.t(this, "Softly reduce blue light for long sessions", "Redam cahaya biru secara halus saat main lama")},
+            {Lang.t(this, "Light Dim", "Redup Ringan"), Lang.t(this, "Lower screen glare by 15% in dim rooms", "Turunkan silau layar 15% di ruang redup")},
+            {Lang.t(this, "Night Dim", "Redup Malam"), Lang.t(this, "Extra dimming for dark rooms", "Peredup ekstra untuk main di ruangan gelap")}
         };
         for (int i = 0; i < items.length; i++) {
             final int idx = i;
@@ -2424,14 +2496,14 @@ public class FloatingMonitorService extends Service {
         pop.setLayoutParams(plp);
 
         TextView title = new TextView(this);
-        title.setText("Kunci Tepi · Anti-Mistouch");
+        title.setText(Lang.t(this, "Edge Guard · Anti-Mistouch", "Edge Guard · Anti-Mistouch"));
         title.setTextColor(0xFFF8FAFC);
         title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         pop.addView(title);
 
         TextView sub = new TextView(this);
-        sub.setText("Blokir sentuhan telapak tangan & geser back tak sengaja di tepi layar");
+        sub.setText(Lang.t(this, "Block accidental palm touches & back swipes at screen edges", "Blokir sentuhan telapak tangan & geser back tak sengaja di tepi layar"));
         sub.setTextColor(0xFF94A3B8);
         sub.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -2441,10 +2513,10 @@ public class FloatingMonitorService extends Service {
         pop.addView(sub);
 
         final String[][] items = {
-            {"Mati", "Tepi layar normal tanpa proteksi"},
-            {"Tipis (12dp)", "Perlindungan ringan untuk bezel tipis"},
-            {"Sedang (20dp)", "Seimbang untuk pegangan landscape"},
-            {"Tebal (28dp)", "Proteksi maksimal dari telapak tangan"}
+            {Lang.t(this, "Off", "Mati"), Lang.t(this, "Normal screen edges without protection", "Tepi layar normal tanpa proteksi")},
+            {Lang.t(this, "Thin (12dp)", "Tipis (12dp)"), Lang.t(this, "Light protection for thin bezels", "Perlindungan ringan untuk bezel tipis")},
+            {Lang.t(this, "Medium (20dp)", "Sedang (20dp)"), Lang.t(this, "Balanced for landscape grip", "Seimbang untuk pegangan landscape")},
+            {Lang.t(this, "Thick (28dp)", "Tebal (28dp)"), Lang.t(this, "Maximum palm-touch protection", "Proteksi maksimal dari telapak tangan")}
         };
         for (int i = 0; i < items.length; i++) {
             final int idx = i;
@@ -2544,13 +2616,13 @@ public class FloatingMonitorService extends Service {
         titleCol.setOrientation(LinearLayout.VERTICAL);
         titleCol.setLayoutParams(new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         TextView ttl = new TextView(this);
-        ttl.setText("Rekam Layar");
+        ttl.setText(Lang.t(this, "Screen Record", "Rekam Layar"));
         ttl.setTextColor(COL_TEXT_PRI);
         ttl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f);
         ttl.setTypeface(null, Typeface.BOLD);
         titleCol.addView(ttl);
         TextView subTtl = new TextView(this);
-        subTtl.setText("Pilih sumber audio");
+        subTtl.setText(Lang.t(this, "Choose audio source", "Pilih sumber audio"));
         subTtl.setTextColor(COL_TEXT_SEC);
         subTtl.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         titleCol.addView(subTtl);
@@ -2581,8 +2653,8 @@ public class FloatingMonitorService extends Service {
         div.setLayoutParams(dlp);
         audioPick.addView(div);
 
-        String[] labels = {"Audio Internal", "Mikrofon", "Bisu"};
-        String[] descs = {"Suara game dan sistem", "Suara mic & Voice Changer", "Rekam video tanpa suara"};
+        String[] labels = {Lang.t(this, "Internal Audio", "Audio Internal"), Lang.t(this, "Microphone", "Mikrofon"), Lang.t(this, "Muted", "Bisu")};
+        String[] descs = {Lang.t(this, "Game and system audio", "Suara game dan sistem"), Lang.t(this, "Mic audio & Voice Changer", "Suara mic & Voice Changer"), Lang.t(this, "Record video without audio", "Rekam video tanpa suara")};
         int[] icons = {R.drawable.ic_gs_speaker, R.drawable.ic_gs_voice, R.drawable.ic_gs_dnd};
         int[] cols = {0xFF38BDF8, 0xFF2DD4BF, 0xFF94A3B8};
         int[] modes = {ScreenRecordService.AUDIO_INTERNAL, ScreenRecordService.AUDIO_MIC, ScreenRecordService.AUDIO_OFF};
@@ -2748,7 +2820,7 @@ public class FloatingMonitorService extends Service {
         } catch (Throwable ignored) {}
         handler.post(() -> {
             if (savedPath == null || savedPath.isEmpty()) {
-                android.widget.Toast.makeText(this, "Gagal mengambil screenshot", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, Lang.t(this, "Failed to take Screenshot", "Gagal mengambil Screenshot"), android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }
             try {
@@ -2802,7 +2874,7 @@ public class FloatingMonitorService extends Service {
                     }).start();
                 }
             } catch (Throwable ignored) {}
-            android.widget.Toast.makeText(this, "Screenshot tersimpan di Galeri", android.widget.Toast.LENGTH_SHORT).show();
+            android.widget.Toast.makeText(this, Lang.t(this, "Screenshot saved to Gallery", "Screenshot tersimpan di Galeri"), android.widget.Toast.LENGTH_SHORT).show();
         });
     }
 
@@ -2820,7 +2892,7 @@ public class FloatingMonitorService extends Service {
             handler.postDelayed(() -> {
                 boolean ok = TermonAccessibilityService.takeScreenshot();
                 if (!ok) {
-                    android.widget.Toast.makeText(this, "Gagal mengambil screenshot", android.widget.Toast.LENGTH_SHORT).show();
+                    android.widget.Toast.makeText(this, Lang.t(this, "Failed to take Screenshot", "Gagal mengambil Screenshot"), android.widget.Toast.LENGTH_SHORT).show();
                 }
             }, 260L);
             return;
@@ -2836,12 +2908,12 @@ public class FloatingMonitorService extends Service {
 
     private void buildWheelActions() {
         wheelActions.clear();
-        wheelActions.add(new WheelAction("ram", "Bersihkan RAM", R.drawable.ic_gs_ram, 0, "Siap", () -> {
-            setActionSubtitle("ram", "Proses...");
+        wheelActions.add(new WheelAction("ram", Lang.t(this, "Clean RAM", "Bersihkan RAM"), R.drawable.ic_gs_ram, 0, Lang.t(this, "Ready", "Siap"), () -> {
+            setActionSubtitle("ram", Lang.t(this, "Working...", "Proses..."));
             postBg(() -> {
                 String res = AntiFpsDropEngine.runQuickMemoryAndTrim(this);
                 int ramPct = AntiFpsDropEngine.readRamUsedPercent(this);
-                String ramSub = "Sudah optimal";
+                String ramSub = Lang.t(this, "Already optimal", "Sudah optimal");
                 if (res != null) {
                     java.util.regex.Matcher m = java.util.regex.Pattern.compile("\\+(\\d+)\\s*MB").matcher(res);
                     if (m.find()) {
@@ -2855,20 +2927,20 @@ public class FloatingMonitorService extends Service {
                 });
             });
         }));
-        wheelActions.add(new WheelAction("dnd", "Blokir Notif", R.drawable.ic_gs_dnd, 0, "Mati", this::toggleDndMode));
+        wheelActions.add(new WheelAction("dnd", Lang.t(this, "Block Notifs", "Blokir Notif"), R.drawable.ic_gs_dnd, 0, Lang.t(this, "Off", "Mati"), this::toggleDndMode));
         wheelActions.add(new WheelAction("shot", "Screenshot", R.drawable.ic_gs_shot, 0, "", this::triggerScreenshot));
-        WheelAction recAct = new WheelAction("rec", "Rekam Layar", R.drawable.ic_gs_rec, 0xFFEF4444, "Siap", this::toggleScreenRecord);
+        WheelAction recAct = new WheelAction("rec", Lang.t(this, "Screen Record", "Rekam Layar"), R.drawable.ic_gs_rec, 0xFFEF4444, Lang.t(this, "Ready", "Siap"), this::toggleScreenRecord);
         recAct.onLongClick = this::openAudioSourcePicker;
         wheelActions.add(recAct);
-        wheelActions.add(new WheelAction("crosshair", "Crosshair", R.drawable.ic_gs_crosshair, 0, "Mati", this::openCrosshairPicker));
-        wheelActions.add(new WheelAction("afk", "Mode AFK", R.drawable.ic_gs_afk, 0, "Kunci Layar", () -> {
+        wheelActions.add(new WheelAction("crosshair", "Crosshair", R.drawable.ic_gs_crosshair, 0, Lang.t(this, "Off", "Mati"), this::openCrosshairPicker));
+        wheelActions.add(new WheelAction("afk", Lang.t(this, "AFK Mode", "Mode AFK"), R.drawable.ic_gs_afk, 0, Lang.t(this, "Screen Lock", "Kunci Layar"), () -> {
             closeGameSidebarPanel();
             handler.postDelayed(this::openAfkOverlay, 170L);
         }));
-        wheelActions.add(new WheelAction("fps", "Stabilitas FPS", R.drawable.ic_gs_fps, 0, "Mati", () -> {
+        wheelActions.add(new WheelAction("fps", Lang.t(this, "FPS Stability", "Stabilitas FPS"), R.drawable.ic_gs_fps, 0, Lang.t(this, "Off", "Mati"), () -> {
             boolean canPriv = isRooted || com.ilmi.termon.core.ShizukuBridge.isReady();
             if (!canPriv) {
-                android.widget.Toast.makeText(this, "Aktifkan Shizuku (Manajer Modul) atau Root untuk Stabilitas FPS", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root for FPS Stability", "Aktifkan Shizuku atau Root untuk Stabilitas FPS"), android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }
             boolean next = !ProfileState.isAllCoresEnabled(this);
@@ -2894,51 +2966,58 @@ public class FloatingMonitorService extends Service {
                 handler.post(this::syncWheelStates);
             });
         }));
-        wheelActions.add(new WheelAction("bypass", "Bypass Cas", R.drawable.ic_gs_bypass, 0, "Mati", () -> {
+        wheelActions.add(new WheelAction("bypass", "Bypass Charging", R.drawable.ic_gs_bypass, 0, Lang.t(this, "Off", "Mati"), () -> {
             if (!isRooted) {
-                android.widget.Toast.makeText(this, "Bypass Cas memerlukan akses Root", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, Lang.t(this, "Bypass Charging requires Root access", "Bypass Charging memerlukan akses Root"), android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }
-            boolean next = !ProfileState.isBypassEnabled(this);
+            if (!bypassToggleInFlight.compareAndSet(false, true)) return;
             postBg(() -> {
-                NodeCapability.loadBypassNode();
-                String node = NodeCapability.bypassNode;
-                if (node == null || !node.matches("^/sys/class/power_supply/[a-zA-Z0-9._/-]+$")) {
-                    node = "/sys/class/power_supply/battery/bypass_charging";
-                }
-                boolean supported = NodeCapability.bypassSupported;
-                if (!supported) {
-                    String chk = RootHandler.executeCommand("test -w '" + node + "' && echo 1 || echo 0");
-                    supported = chk != null && chk.trim().equals("1");
-                }
-                if (!supported && next) {
-                    ProfileState.setBypassEnabled(this, false);
-                    handler.post(() -> {
-                        android.widget.Toast.makeText(this, "Perangkat ini tidak mendukung Bypass Cas", android.widget.Toast.LENGTH_SHORT).show();
-                        syncWheelStates();
-                    });
-                    return;
-                }
                 try {
-                    ChargingManager.bypass(next);
-                    ProfileState.setBypassEnabled(this, next);
-                } catch (Throwable ignored) {
-                    ProfileState.setBypassEnabled(this, false);
+                    boolean next = !ProfileState.isBypassEnabled(this);
+                    if (next) {
+                        boolean ok = false;
+                        try {
+                            ok = ChargingManager.isBypassSupported(true) && ChargingManager.bypass(true);
+                        } catch (Throwable ignored) {
+                            ok = false;
+                        }
+                        if (!ok) {
+                            ProfileState.setBypassEnabled(this, false);
+                            ProfileState.syncAllSurfaces(this);
+                            handler.post(() -> {
+                                android.widget.Toast.makeText(this, Lang.t(this, "This device does not support Bypass Charging", "Perangkat ini tidak mendukung Bypass Charging"), android.widget.Toast.LENGTH_SHORT).show();
+                                syncWheelStates();
+                            });
+                            return;
+                        }
+                        ProfileState.setBypassEnabled(this, true);
+                        ProfileState.syncAllSurfaces(this);
+                        handler.post(this::syncWheelStates);
+                    } else {
+                        try {
+                            ChargingManager.bypass(false);
+                        } catch (Throwable ignored) {}
+                        ProfileState.setBypassEnabled(this, false);
+                        ProfileState.syncAllSurfaces(this);
+                        handler.post(this::syncWheelStates);
+                    }
+                } finally {
+                    bypassToggleInFlight.set(false);
                 }
-                handler.post(this::syncWheelStates);
             });
         }));
         wheelActions.add(new WheelAction("hz", "Refresh Rate", R.drawable.ic_gs_hz, 0, "60 Hz", () -> {
             boolean canPriv = isRooted || com.ilmi.termon.core.ShizukuBridge.isReady();
             if (!canPriv) {
-                android.widget.Toast.makeText(this, "Aktifkan Shizuku (Manajer Modul) atau Root untuk Refresh Rate", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root for Refresh Rate", "Aktifkan Shizuku atau Root untuk Refresh Rate"), android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }
             int maxPanel = com.ilmi.termon.core.ShizukuBridge.getPanelMaxRefreshHz(this);
             SharedPreferences hsp = getSharedPreferences("termon_hz_prefs", MODE_PRIVATE);
             if (maxPanel <= 65) {
                 hsp.edit().putInt("refresh_hz", 60).apply();
-                android.widget.Toast.makeText(this, "Layar perangkat ini maksimal 60 Hz", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, Lang.t(this, "This device display maxes out at 60 Hz", "Layar perangkat ini maksimal 60 Hz"), android.widget.Toast.LENGTH_SHORT).show();
                 syncWheelStates();
                 return;
             }
@@ -2952,6 +3031,8 @@ public class FloatingMonitorService extends Service {
                 nextHz = 90;
             } else if (curHz < 115 && maxPanel >= 115) {
                 nextHz = 120;
+            } else if (curHz < maxPanel - 5 && maxPanel > 125) {
+                nextHz = maxPanel;
             } else if (curHz < 65 && maxPanel > 65) {
                 nextHz = maxPanel;
             } else {
@@ -2969,14 +3050,14 @@ public class FloatingMonitorService extends Service {
             });
         }));
         wheelActions.add(new WheelAction("eq", "Audio EQ", R.drawable.ic_gs_speaker, 0, "Normal", this::openAudioEqPicker));
-        wheelActions.add(new WheelAction("vfilter", "Filter Layar", R.drawable.ic_gs_sun, 0, "Mati", this::openVisualFilterPicker));
-        WheelAction edgeAct = new WheelAction("edgeguard", "Kunci Tepi", R.drawable.ic_gs_lock, 0, "Mati", this::toggleEdgeGuard);
+        wheelActions.add(new WheelAction("vfilter", Lang.t(this, "Screen Filter", "Filter Layar"), R.drawable.ic_gs_sun, 0, Lang.t(this, "Off", "Mati"), this::openVisualFilterPicker));
+        WheelAction edgeAct = new WheelAction("edgeguard", "Edge Guard", R.drawable.ic_gs_lock, 0, Lang.t(this, "Off", "Mati"), this::toggleEdgeGuard);
         edgeAct.onLongClick = this::openEdgeGuardPicker;
         wheelActions.add(edgeAct);
-        wheelActions.add(new WheelAction("hud", "Pill FPS", R.drawable.ic_hud_fps, 0, "Mati", () -> {
+        wheelActions.add(new WheelAction("hud", Lang.t(this, "FPS HUD", "HUD FPS"), R.drawable.ic_hud_fps, 0, Lang.t(this, "Off", "Mati"), () -> {
             boolean canFps = isRooted || com.ilmi.termon.core.ShizukuBridge.isReady();
             if (!wantHud && !canFps) {
-                android.widget.Toast.makeText(this, "Aktifkan Shizuku atau Root untuk pembaca FPS layar asli", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root for real display FPS reader", "Aktifkan Shizuku atau Root untuk pembaca FPS layar asli"), android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }
             wantHud = !wantHud;
@@ -2988,27 +3069,32 @@ public class FloatingMonitorService extends Service {
             ProfileState.syncAllSurfaces(this);
             syncWheelStates();
         }));
-        wheelActions.add(new WheelAction("res", "Resolusi", R.drawable.ic_game_res, 0, "Bawaan", () -> {
+        wheelActions.add(new WheelAction("res", Lang.t(this, "Resolution", "Resolusi"), R.drawable.ic_game_res, 0, Lang.t(this, "Default", "Bawaan"), () -> {
             boolean canPriv = isRooted || com.ilmi.termon.core.ShizukuBridge.isReady();
             if (!canPriv) {
-                android.widget.Toast.makeText(this, "Aktifkan Shizuku atau Root untuk Resolusi", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, Lang.t(this, "Enable Shizuku or Root for Resolution", "Aktifkan Shizuku atau Root untuk Resolusi"), android.widget.Toast.LENGTH_SHORT).show();
                 return;
             }
             if (!resDownscaled && !com.ilmi.termon.core.ShizukuBridge.isResolutionSafeToDownscale(this)) {
-                android.widget.Toast.makeText(this, "Resolusi sudah mentok, tidak bisa diturunkan lagi", android.widget.Toast.LENGTH_SHORT).show();
+                android.widget.Toast.makeText(this, Lang.t(this, "Resolution is already at minimum safe limit", "Resolusi sudah mentok, tidak bisa diturunkan lagi"), android.widget.Toast.LENGTH_SHORT).show();
                 syncWheelStates();
                 return;
             }
+            if (!resToggleInFlight.compareAndSet(false, true)) return;
             boolean next = !resDownscaled;
             postBg(() -> {
-                String msg = com.ilmi.termon.core.ShizukuBridge.applySafeResolutionDownscale(this, next);
-                resDownscaled = getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("res_downscaled", false);
-                handler.post(() -> {
-                    if (msg != null && (msg.startsWith("Gagal") || msg.startsWith("Butuh"))) {
-                        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
-                    }
-                    syncWheelStates();
-                });
+                try {
+                    String msg = com.ilmi.termon.core.ShizukuBridge.applySafeResolutionDownscale(this, next);
+                    resDownscaled = getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("res_downscaled", false);
+                    handler.post(() -> {
+                        if (msg != null && (msg.startsWith("Gagal") || msg.startsWith("Butuh") || msg.startsWith("Failed") || msg.startsWith("Requires"))) {
+                            android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_SHORT).show();
+                        }
+                        syncWheelStates();
+                    });
+                } finally {
+                    resToggleInFlight.set(false);
+                }
             });
         }));
 
@@ -3054,7 +3140,7 @@ public class FloatingMonitorService extends Service {
             if ("ram".equals(a.id)) {
                 a.needRoot = false;
                 a.partialMode = !isRooted;
-                a.subtitle = isRooted ? "Siap" : (shzReady ? "Shizuku" : "Cache");
+                a.subtitle = isRooted ? Lang.t(this, "Ready", "Siap") : (shzReady ? "Shizuku" : "Cache");
             } else if ("dnd".equals(a.id)) {
                 android.app.NotificationManager nm = (android.app.NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 boolean hasDndPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.M
@@ -3063,73 +3149,76 @@ public class FloatingMonitorService extends Service {
                 a.needRoot = !canDnd;
                 a.active = canDnd && dndBlocked;
                 a.partialMode = false;
-                a.subtitle = !canDnd ? "Izin" : (dndBlocked ? "Aktif" : "Mati");
+                a.subtitle = !canDnd ? Lang.t(this, "Permission", "Izin") : (dndBlocked ? Lang.t(this, "On", "Aktif") : Lang.t(this, "Off", "Mati"));
             } else if ("shot".equals(a.id)) {
                 a.active = false;
                 a.needRoot = false;
                 a.partialMode = !isRooted;
-                a.subtitle = (isRooted || shzReady || TermonAccessibilityService.isReady()) ? "Siap" : "Izin";
+                a.subtitle = (isRooted || shzReady || TermonAccessibilityService.isReady()) ? Lang.t(this, "Ready", "Siap") : Lang.t(this, "Permission", "Izin");
             } else if ("rec".equals(a.id)) {
                 boolean recOn = ScreenRecordService.isRecording;
                 a.active = recOn;
                 a.needRoot = false;
                 a.partialMode = false;
-                a.subtitle = recOn ? ScreenRecordService.getElapsedFormatted() : "Siap";
+                a.subtitle = recOn ? ScreenRecordService.getElapsedFormatted() : Lang.t(this, "Ready", "Siap");
             } else if ("crosshair".equals(a.id)) {
                 a.active = crosshairMode > 0;
-                a.subtitle = CROSSHAIR_STYLE_NAMES[Math.max(0, Math.min(CROSSHAIR_STYLE_NAMES.length - 1, crosshairMode))];
+                int chIdx = Math.max(0, Math.min(CROSSHAIR_STYLE_NAMES.length - 1, crosshairMode));
+                a.subtitle = chIdx == 0 ? Lang.t(this, "Off", "Mati") : CROSSHAIR_STYLE_NAMES[chIdx];
             } else if ("afk".equals(a.id)) {
                 a.active = false;
                 a.needRoot = false;
                 a.partialMode = false;
-                a.subtitle = "Kunci Layar";
+                a.subtitle = Lang.t(this, "Screen Lock", "Kunci Layar");
             } else if ("fps".equals(a.id)) {
                 boolean needPriv = needRoot && !shzReady;
                 a.needRoot = needPriv;
                 a.active = !needPriv && fpsStabilityOn;
                 a.partialMode = partialPriv;
-                a.subtitle = needPriv ? "Perlu Shizuku" : (fpsStabilityOn ? "Aktif" : "Mati");
+                a.subtitle = needPriv ? Lang.t(this, "Needs Shizuku", "Perlu Shizuku") : (fpsStabilityOn ? Lang.t(this, "On", "Aktif") : Lang.t(this, "Off", "Mati"));
             } else if ("bypass".equals(a.id)) {
                 a.needRoot = needRoot;
                 a.partialMode = false;
                 a.active = !needRoot && bypass;
-                a.subtitle = needRoot ? "Perlu Root" : (bypass ? "Aktif" : "Mati");
+                a.subtitle = needRoot ? Lang.t(this, "Needs Root", "Perlu Root") : (bypass ? Lang.t(this, "On", "Aktif") : Lang.t(this, "Off", "Mati"));
             } else if ("hz".equals(a.id)) {
                 boolean needPriv = needRoot && !shzReady;
                 int maxPanel = com.ilmi.termon.core.ShizukuBridge.getPanelMaxRefreshHz(this);
                 a.needRoot = needPriv;
                 a.partialMode = partialPriv;
                 a.active = !needPriv && maxPanel > 65 && hz > 60;
-                a.subtitle = needPriv ? "Perlu Shizuku" : (maxPanel <= 65 ? "60 Hz · Maks" : (hz + " Hz"));
+                a.subtitle = needPriv ? Lang.t(this, "Needs Shizuku", "Perlu Shizuku") : (maxPanel <= 65 ? Lang.t(this, "60 Hz · Max", "60 Hz · Maks") : (hz + " Hz"));
             } else if ("eq".equals(a.id)) {
                 a.needRoot = false;
                 a.partialMode = false;
                 a.active = audioEqMode > 0;
-                a.subtitle = AUDIO_EQ_NAMES[Math.max(0, Math.min(AUDIO_EQ_NAMES.length - 1, audioEqMode))];
+                int eqIdx = Math.max(0, Math.min(AUDIO_EQ_NAMES.length - 1, audioEqMode));
+                a.subtitle = eqIdx == 3 ? Lang.t(this, "Vocal", "Vokal") : AUDIO_EQ_NAMES[eqIdx];
             } else if ("vfilter".equals(a.id)) {
                 a.needRoot = false;
                 a.partialMode = false;
                 a.active = visualFilterMode > 0;
-                a.subtitle = VISUAL_FILTER_NAMES[Math.max(0, Math.min(VISUAL_FILTER_NAMES.length - 1, visualFilterMode))];
+                int vfIdx = Math.max(0, Math.min(VISUAL_FILTER_NAMES.length - 1, visualFilterMode));
+                a.subtitle = vfIdx == 0 ? Lang.t(this, "Off", "Mati") : (vfIdx == 1 ? Lang.t(this, "Warm", "Hangat") : (vfIdx == 2 ? Lang.t(this, "Dim", "Redup") : Lang.t(this, "Dark", "Gelap")));
             } else if ("edgeguard".equals(a.id)) {
                 a.needRoot = false;
                 a.partialMode = false;
                 a.active = edgeGuardMode > 0;
-                a.subtitle = edgeGuardMode > 0 ? "Aktif" : "Mati";
+                a.subtitle = edgeGuardMode > 0 ? Lang.t(this, "On", "Aktif") : Lang.t(this, "Off", "Mati");
             } else if ("hud".equals(a.id)) {
                 boolean needPriv = !isRooted && !shzReady;
                 boolean hudLive = hudRunning;
                 a.needRoot = needPriv;
                 a.partialMode = partialPriv;
                 a.active = !needPriv && hudLive;
-                a.subtitle = needPriv ? "Perlu Izin" : (hudLive ? "Aktif" : "Mati");
+                a.subtitle = needPriv ? Lang.t(this, "Needs Permission", "Perlu Izin") : (hudLive ? Lang.t(this, "On", "Aktif") : Lang.t(this, "Off", "Mati"));
             } else if ("res".equals(a.id)) {
                 boolean needPriv = needRoot && !shzReady;
                 boolean safeRes = com.ilmi.termon.core.ShizukuBridge.isResolutionSafeToDownscale(this);
                 a.needRoot = needPriv;
                 a.partialMode = partialPriv;
                 a.active = !needPriv && resDownscaled;
-                a.subtitle = needPriv ? "Perlu Shizuku" : (!safeRes ? "720p Mentok" : (resDownscaled ? "Turun · Aman" : "Bawaan"));
+                a.subtitle = needPriv ? Lang.t(this, "Needs Shizuku", "Perlu Shizuku") : (!safeRes ? Lang.t(this, "720p Max", "720p Mentok") : (resDownscaled ? Lang.t(this, "Down · Safe", "Turun · Aman") : Lang.t(this, "Default", "Bawaan")));
 
             }
         }
@@ -3436,10 +3525,10 @@ public class FloatingMonitorService extends Service {
         List<String> pinned = loadPinnedApps();
 
         if (appTrayTitle != null) {
-            appTrayTitle.setText(appPickerMode ? "Pilih Aplikasi" : ("Aplikasi Ngambang (" + pinned.size() + ")"));
+            appTrayTitle.setText(appPickerMode ? Lang.t(this, "Select Apps", "Pilih Aplikasi") : (Lang.t(this, "Floating Apps (", "Aplikasi Ngambang (") + pinned.size() + ")"));
         }
         if (appTrayAddBtn != null) {
-            appTrayAddBtn.setText(appPickerMode ? "Selesai" : "+ Tambah");
+            appTrayAddBtn.setText(appPickerMode ? Lang.t(this, "Done", "Selesai") : Lang.t(this, "+ Add", "+ Tambah"));
         }
         if (appSearchBar != null) {
             appSearchBar.setVisibility(appPickerMode ? View.VISIBLE : View.GONE);
@@ -3455,7 +3544,7 @@ public class FloatingMonitorService extends Service {
         if (!appPickerMode) {
             if (pinned.isEmpty()) {
                 TextView empty = new TextView(this);
-                empty.setText("Belum ada aplikasi terpasang.\nKetuk + Tambah untuk memilih WhatsApp, Discord, atau aplikasi lain.");
+                empty.setText(Lang.t(this, "No floating apps pinned yet.\nTap + Add to pick WhatsApp, Discord, or other apps.", "Belum ada aplikasi terpasang.\nKetuk + Tambah untuk memilih WhatsApp, Discord, atau aplikasi lain."));
                 empty.setTextColor(COL_TEXT_SEC);
                 empty.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
                 empty.setGravity(Gravity.CENTER);
@@ -3542,7 +3631,7 @@ public class FloatingMonitorService extends Service {
                 }
             }
             TextView hint = new TextView(this);
-            hint.setText("Ketuk untuk buka · Tekan lama ikon untuk hapus");
+            hint.setText(Lang.t(this, "Tap to open · Long-press icon to remove", "Ketuk untuk buka · Tekan lama ikon untuk hapus"));
             hint.setTextColor(COL_TEXT_DIM);
             hint.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.2f);
             hint.setGravity(Gravity.CENTER);
@@ -3555,7 +3644,7 @@ public class FloatingMonitorService extends Service {
 
         if (cachedAllApps == null) {
             TextView loading = new TextView(this);
-            loading.setText("Memuat daftar aplikasi...");
+            loading.setText(Lang.t(this, "Loading app list...", "Memuat daftar aplikasi..."));
             loading.setTextColor(COL_TEXT_SEC);
             loading.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             loading.setGravity(Gravity.CENTER);
@@ -3608,7 +3697,7 @@ public class FloatingMonitorService extends Service {
 
         if (allApps.isEmpty()) {
             TextView none = new TextView(this);
-            none.setText("Aplikasi tidak ditemukan.");
+            none.setText(Lang.t(this, "No apps found.", "Aplikasi tidak ditemukan."));
             none.setTextColor(COL_TEXT_SEC);
             none.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f);
             none.setGravity(Gravity.CENTER);
@@ -3692,6 +3781,17 @@ public class FloatingMonitorService extends Service {
     @SuppressLint("ClickableViewAccessibility")
     private void openGameSidebarPanel() {
         if (sidebarOpen || sidebarScrimView != null || !canDrawOverlayNow()) return;
+        View lingeringScrim = closingSidebarScrimView;
+        View lingeringBlade = closingSidebarBladeView;
+        closingSidebarScrimView = null;
+        closingSidebarBladeView = null;
+        if (lingeringBlade != null) {
+            try { lingeringBlade.animate().cancel(); } catch (Throwable ignored) {}
+        }
+        if (lingeringScrim != null) {
+            try { lingeringScrim.animate().cancel(); } catch (Throwable ignored) {}
+            try { if (windowManager != null && lingeringScrim.isAttachedToWindow()) windowManager.removeView(lingeringScrim); } catch (Throwable ignored) {}
+        }
         removeMacWindowBar();
         sidebarOpen = true;
         brightnessOpen = false;
@@ -3743,16 +3843,18 @@ public class FloatingMonitorService extends Service {
         int[] cutoutIns = getDisplayCutoutInsets();
         int edgeCutout = landscape ? (dockRight ? cutoutIns[2] : cutoutIns[0]) : 0;
         int edgeMargin = edgeCutout > 0 ? Math.max(dp(6), Math.min(edgeCutout, dp(10))) : dp(6);
-        int vMargin = landscape ? dp(6) : 0;
+        boolean tightLand = landscape && screenH < dp(360);
+        int vMargin = tightLand ? dp(2) : (landscape ? dp(6) : 0);
         int bladeW = landscape
             ? Math.min(dp(264), Math.max(dp(248), Math.round(screenW * 0.34f)))
             : Math.min(dp(260), Math.max(dp(240), Math.round(screenW * 0.68f)));
+        bladeW = Math.min(bladeW, Math.max(dp(180), screenW - dp(16)));
         int bladeH = landscape
             ? ViewGroup.LayoutParams.MATCH_PARENT
-            : Math.min(dp(440), Math.round(screenH * 0.62f));
+            : Math.min(dp(440), Math.max(dp(280), Math.round(screenH * 0.62f)));
 
-        int safeTop = dp(11);
-        int safeBottom = dp(11);
+        int safeTop = tightLand ? dp(6) : dp(11);
+        int safeBottom = tightLand ? dp(6) : dp(11);
 
         bladeRoot = new BeveledBladeContainer(this, dockRight);
         bladeRoot.setAccentColor(currentAccentColor);
@@ -3879,8 +3981,8 @@ public class FloatingMonitorService extends Service {
         modeRow.setOrientation(LinearLayout.HORIZONTAL);
         modeRow.setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         sbModeSmart = buildModeSegment("Smart", 0);
-        sbModeEco = buildModeSegment("Hemat", 1);
-        sbModeBal = buildModeSegment("Seimbang", 2);
+        sbModeEco = buildModeSegment(Lang.t(this, "Cooling", "Cooling"), 1);
+        sbModeBal = buildModeSegment(Lang.t(this, "Balanced", "Balanced"), 2);
         sbModeTurbo = buildModeSegment("Turbo", 3);
         modeRow.addView(sbModeSmart);
         modeRow.addView(sbModeEco);
@@ -4049,6 +4151,7 @@ public class FloatingMonitorService extends Service {
         GameSpaceAudio.preload(this);
         rotaryWheel = new MedallionWheelView(this, dockRight);
         rotaryWheel.setAccentColor(currentAccentColor);
+        rotaryWheel.setMinimumHeight(dp(110));
         rotaryWheel.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
         stack.addView(rotaryWheel);
 
@@ -4148,7 +4251,7 @@ public class FloatingMonitorService extends Service {
         trayHeader.addView(appBadge);
 
         appTrayTitle = new TextView(this);
-        appTrayTitle.setText("Pilih Aplikasi");
+        appTrayTitle.setText(Lang.t(this, "Select Apps", "Pilih Aplikasi"));
         appTrayTitle.setTextColor(COL_TEXT_PRI);
         appTrayTitle.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
         appTrayTitle.setTypeface(null, Typeface.BOLD);
@@ -4156,7 +4259,7 @@ public class FloatingMonitorService extends Service {
         trayHeader.addView(appTrayTitle);
 
         appTrayAddBtn = new TextView(this);
-        appTrayAddBtn.setText("Selesai");
+        appTrayAddBtn.setText(Lang.t(this, "Done", "Selesai"));
         appTrayAddBtn.setTextColor(currentAccentColor);
         appTrayAddBtn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 10.5f);
         appTrayAddBtn.setTypeface(null, Typeface.BOLD);
@@ -4214,7 +4317,7 @@ public class FloatingMonitorService extends Service {
         appSearchBar.addView(searchIc);
 
         appSearchInput = new EditText(this);
-        appSearchInput.setHint("Cari aplikasi...");
+        appSearchInput.setHint(Lang.t(this, "Search apps...", "Cari aplikasi..."));
         appSearchInput.setHintTextColor(COL_TEXT_DIM);
         appSearchInput.setTextColor(COL_TEXT_PRI);
         appSearchInput.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
@@ -4274,6 +4377,9 @@ public class FloatingMonitorService extends Service {
             unregisterBrightnessObserver();
             clearSidebarPanelRefs();
             sidebarOpen = false;
+            if (edgeHandleView != null) {
+                edgeHandleView.setVisibility(View.VISIBLE);
+            }
             return;
         }
 
@@ -4349,7 +4455,9 @@ public class FloatingMonitorService extends Service {
                 ProfileState.setMode(this, modeVal);
                 ProfileState.setGamingBoostEnabled(this, modeVal == ProfileState.MODE_TURBO);
             }
+            final long gen = modeSwitchGen.incrementAndGet();
             postBg(() -> {
+                if (modeSwitchGen.get() != gen) return;
                 SharedPreferences spEco = getSharedPreferences("termon_eco_prefs", MODE_PRIVATE);
                 if (slotIdx != 1 && spEco.contains("saved_bri")) {
                     int prevB = spEco.getInt("saved_bri", -1);
@@ -4416,9 +4524,11 @@ public class FloatingMonitorService extends Service {
                     long[] r = AntiFpsDropEngine.readRamInfo(this);
                     if (r[2] >= 80L) AntiFpsDropEngine.runQuickMemoryAndTrim(this);
                 }
+                if (modeSwitchGen.get() != gen) return;
                 handler.post(this::syncWheelStates);
             });
             syncModeAndBrightUi(true);
+            ProfileState.syncAllSurfaces(this);
         });
         return tv;
     }
@@ -4452,9 +4562,13 @@ public class FloatingMonitorService extends Service {
         if (newAccent == currentAccentColor) return;
         int oldAccent = currentAccentColor;
         currentAccentColor = newAccent;
-        ValueAnimator va = ValueAnimator.ofObject(new ArgbEvaluator(), oldAccent, newAccent);
-        va.setDuration(260L);
-        va.addUpdateListener(anim -> {
+        if (accentTransitionAnim != null) {
+            accentTransitionAnim.cancel();
+            accentTransitionAnim = null;
+        }
+        accentTransitionAnim = ValueAnimator.ofObject(new ArgbEvaluator(), oldAccent, newAccent);
+        accentTransitionAnim.setDuration(260L);
+        accentTransitionAnim.addUpdateListener(anim -> {
             int col = (int) anim.getAnimatedValue();
             if (bladeRoot != null) bladeRoot.setAccentColor(col);
             if (telemetryView != null) telemetryView.setAccentColor(col);
@@ -4464,7 +4578,7 @@ public class FloatingMonitorService extends Service {
                 modeIndicatorBg.setStroke(dp(1), withAlpha(col, 150));
             }
         });
-        va.start();
+        accentTransitionAnim.start();
         styleEdgeHandlePill();
     }
 
@@ -4487,7 +4601,7 @@ public class FloatingMonitorService extends Service {
 
                 if (sbModeSmart != null) sbModeSmart.setTextColor(slot == 0 ? COL_TEXT_PRI : COL_TEXT_SEC);
         if (sbModeEco != null) {
-            sbModeEco.setText("Hemat");
+            sbModeEco.setText(Lang.t(this, "Cooling", "Cooling"));
             sbModeEco.setTextSize(TypedValue.COMPLEX_UNIT_SP, 9.5f);
             sbModeEco.setTextColor(slot == 1 ? COL_TEXT_PRI : COL_TEXT_SEC);
         }
@@ -4552,9 +4666,7 @@ public class FloatingMonitorService extends Service {
         sbBrightSeek = null;
         telemetryView = null;
         rotaryWheel = null;
-        brightnessPopup = null;
-        appTrayPopup = null;
-        activeAudioPicker = null;
+        clearSidebarPanelRefs();
         if (pop != null && pop.getVisibility() == View.VISIBLE) {
             pop.animate()
                 .alpha(0f)
@@ -4578,6 +4690,7 @@ public class FloatingMonitorService extends Service {
         }
         if (blade != null) {
             closingSidebarScrimView = scrim;
+            closingSidebarBladeView = blade;
             scrim.animate().alpha(0f).setDuration(220L).setInterpolator(new DecelerateInterpolator()).start();
             blade.animate()
                 .translationX(dockRight ? dp(58) : -dp(58))
@@ -4588,8 +4701,9 @@ public class FloatingMonitorService extends Service {
                 .setInterpolator(MAC_CLOSE_EASE)
                 .withEndAction(() -> {
                     if (closingSidebarScrimView == scrim) closingSidebarScrimView = null;
+                    if (closingSidebarBladeView == blade) closingSidebarBladeView = null;
                     try { if (windowManager != null && scrim.isAttachedToWindow()) windowManager.removeView(scrim); } catch (Throwable ignored) {}
-                    if (edgeHandleView != null && wantSidebar && !serviceDestroyed) {
+                    if (edgeHandleView != null && wantSidebar && !serviceDestroyed && !sidebarOpen) {
                         edgeHandleView.setVisibility(View.VISIBLE);
                         updateHandleGravity();
                         scheduleHandleIdleFade();
@@ -4730,10 +4844,19 @@ public class FloatingMonitorService extends Service {
                     c.restore();
                 }
                 c.drawRoundRect(r, rad, rad, strokeP);
-                String lbl = holdProg[0] > 0.05f ? "Membuka..." : "Tahan untuk buka";
+                String lbl = holdProg[0] > 0.05f ? Lang.t(FloatingMonitorService.this, "Unlocking...", "Membuka...") : Lang.t(FloatingMonitorService.this, "Hold to unlock", "Tahan untuk buka");
                 Paint.FontMetrics fm = txtP.getFontMetrics();
                 float ty = h * 0.5f - (fm.ascent + fm.descent) * 0.5f;
                 c.drawText(lbl, w * 0.5f, ty, txtP);
+            }
+            @Override
+            protected void onDetachedFromWindow() {
+                if (holdAnim[0] != null) {
+                    try { holdAnim[0].cancel(); } catch (Throwable ignored) {}
+                    holdAnim[0] = null;
+                }
+                try { animate().cancel(); } catch (Throwable ignored) {}
+                super.onDetachedFromWindow();
             }
         };
         LinearLayout.LayoutParams ulp = new LinearLayout.LayoutParams(dp(236), dp(46));
@@ -4846,6 +4969,14 @@ public class FloatingMonitorService extends Service {
     }
 
     private void clearSidebarPanelRefs() {
+        if (modeIndicatorAnim != null) {
+            try { modeIndicatorAnim.cancel(); } catch (Throwable ignored) {}
+            modeIndicatorAnim = null;
+        }
+        if (accentTransitionAnim != null) {
+            try { accentTransitionAnim.cancel(); } catch (Throwable ignored) {}
+            accentTransitionAnim = null;
+        }
         sidebarScrimView = null;
         bladeRoot = null;
         floatingAppRail = null;
@@ -4857,6 +4988,19 @@ public class FloatingMonitorService extends Service {
         brightnessPopup = null;
         appTrayPopup = null;
         activeAudioPicker = null;
+        modeTrack = null;
+        modeIndicator = null;
+        modeIndicatorBg = null;
+        sbModeSmart = null;
+        sbModeEco = null;
+        sbModeBal = null;
+        sbModeTurbo = null;
+        sbBrightAutoBtn = null;
+        sbBrightLockIcon = null;
+        appSearchBar = null;
+        appTrayTitle = null;
+        appTrayAddBtn = null;
+        appSearchInput = null;
     }
 
     private void closeAfkOverlay() {
@@ -4882,6 +5026,10 @@ public class FloatingMonitorService extends Service {
     }
 
     private void removeSidebarAll() {
+        if (sidebarReopenRunnable != null) {
+            handler.removeCallbacks(sidebarReopenRunnable);
+            sidebarReopenRunnable = null;
+        }
         removeAfkOverlayImmediate();
         removeScreenshotFlashOverlay();
         removeMacWindowBar();
@@ -4894,14 +5042,23 @@ public class FloatingMonitorService extends Service {
             try { if (windowManager != null && scrim.isAttachedToWindow()) windowManager.removeView(scrim); } catch (Throwable ignored) {}
         }
         View closingScrim = closingSidebarScrimView;
+        View closingBlade = closingSidebarBladeView;
         closingSidebarScrimView = null;
+        closingSidebarBladeView = null;
+        if (closingBlade != null) {
+            try { closingBlade.animate().cancel(); } catch (Throwable ignored) {}
+        }
         if (closingScrim != null && closingScrim != scrim) {
             try { closingScrim.animate().cancel(); } catch (Throwable ignored) {}
             try { if (windowManager != null && closingScrim.isAttachedToWindow()) windowManager.removeView(closingScrim); } catch (Throwable ignored) {}
         }
         View eh = edgeHandleView;
+        View ehp = edgeHandlePill;
         edgeHandleView = null;
         edgeHandlePill = null;
+        if (ehp != null) {
+            try { ehp.animate().cancel(); } catch (Throwable ignored) {}
+        }
         if (eh != null) {
             try { eh.animate().cancel(); } catch (Throwable ignored) {}
             try { if (windowManager != null && eh.isAttachedToWindow()) windowManager.removeView(eh); } catch (Throwable ignored) {}
@@ -4919,7 +5076,7 @@ public class FloatingMonitorService extends Service {
 
     private void scheduleTelemetryTick() {
         if (bgHandler == null) return;
-        postBg(new Runnable() {
+        telemetryTickRunnable = new Runnable() {
             @Override
             public void run() {
                 if (winBarView != null && activeFloatingPkg != null && !activeFloatingPkg.isEmpty()
@@ -4996,6 +5153,19 @@ public class FloatingMonitorService extends Service {
                                     com.ilmi.termon.core.ShizukuBridge.applyTurboShizuku(gMode == 3, "");
                                 }
                             }
+                            int savedDisp = com.ilmi.termon.core.ShizukuBridge.getSavedGameDisplayMode(FloatingMonitorService.this, gPkg);
+                            SharedPreferences transSbSp = getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE);
+                            boolean r43 = transSbSp.getBoolean("ratio43_active", false);
+                            boolean wantsSpecialDisp = savedDisp != com.ilmi.termon.core.ShizukuBridge.DISPLAY_MODE_NORMAL;
+                            if (wantsSpecialDisp && !r43) {
+                                com.ilmi.termon.core.ShizukuBridge.applyDisplayMode(FloatingMonitorService.this, savedDisp);
+                            } else if (!wantsSpecialDisp && r43) {
+                                boolean resetOk = com.ilmi.termon.core.ShizukuBridge.applyDisplayMode(FloatingMonitorService.this, com.ilmi.termon.core.ShizukuBridge.DISPLAY_MODE_NORMAL);
+                                if (resetOk) {
+                                    transSbSp.edit().putBoolean("res_downscaled", false).apply();
+                                    resDownscaled = false;
+                                }
+                            }
                             final int bgCpuPct = AntiFpsDropEngine.readCpuUsagePercent();
                             final long[] bgRam = AntiFpsDropEngine.readRamInfo(FloatingMonitorService.this);
                             final int bgRamPct = (int) bgRam[2];
@@ -5015,29 +5185,57 @@ public class FloatingMonitorService extends Service {
                             || lowFg.contains("trebuchet")
                             || lowFg.contains("home");
                         if ((isHomeOrTermon || bannerNonGameTicks >= 2)
-                                && getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("ratio43_active", false)
                                 && !com.ilmi.termon.core.ShizukuBridge.isWithinDisplayGraceWindow(FloatingMonitorService.this)) {
-                            com.ilmi.termon.core.ShizukuBridge.applyDisplayMode(FloatingMonitorService.this, com.ilmi.termon.core.ShizukuBridge.DISPLAY_MODE_NORMAL);
-                        }
-                        if (bannerNonGameTicks >= 10 && !lastGameBannerPkg.isEmpty()) {
-                            final String endedPkg = lastGameBannerPkg;
-                            lastGameBannerPkg = "";
-                            com.ilmi.termon.core.ShizukuBridge.applyDisplayMode(FloatingMonitorService.this, com.ilmi.termon.core.ShizukuBridge.DISPLAY_MODE_NORMAL);
-                            final long durMs = sessionStartMs > 0L ? (android.os.SystemClock.uptimeMillis() - sessionStartMs) : 0L;
-                            if (durMs >= 20_000L && windowManager != null) {
-                                final int fAvg = sessionFpsCount > 0 ? Math.round((float) sessionFpsSum / (float) sessionFpsCount) : 0;
-                                final int fLow = sessionMinLow1;
-                                final int fCpu = sessionPeakCpu;
-                                final int fBat = sessionPeakBat;
-                                final int fBatDelta = (sessionStartBatPct >= 0 && sessionLastBatPct >= 0) ? (sessionStartBatPct - sessionLastBatPct) : 0;
-                                handler.post(() -> {
-                                    if (gameSessionSummary == null) {
-                                        gameSessionSummary = new GameSessionSummaryOverlay(FloatingMonitorService.this, windowManager, handler);
-                                    }
-                                    gameSessionSummary.show(endedPkg, durMs, fAvg, fLow, fCpu, fBat, fBatDelta, overlayType());
-                                });
+                            SharedPreferences exitSbSp = getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE);
+                            if (exitSbSp.getBoolean("ratio43_active", false)) {
+                                com.ilmi.termon.core.ShizukuBridge.applyDisplayMode(FloatingMonitorService.this, com.ilmi.termon.core.ShizukuBridge.DISPLAY_MODE_NORMAL);
                             }
-                            sessionStartMs = 0L;
+                            if (exitSbSp.getBoolean("res_downscaled", false)) {
+                                com.ilmi.termon.core.ShizukuBridge.applySafeResolutionDownscale(getApplicationContext(), false);
+                                resDownscaled = exitSbSp.getBoolean("res_downscaled", false);
+                            }
+                        }
+                        if (bannerNonGameTicks >= 10) {
+                            boolean hadBgFrozen = bgFrozen || getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("bg_frozen", false);
+                            if (hadBgFrozen) {
+                                final Context appCtx = getApplicationContext();
+                                boolean unfrozen = false;
+                                try {
+                                    unfrozen = com.ilmi.termon.core.ShizukuBridge.applyBackgroundFreezeAndAntiStutter(appCtx, false, null);
+                                } catch (Throwable ignored) {}
+                                if (unfrozen) {
+                                    bgFrozen = false;
+                                }
+                                try {
+                                    AntiFpsDropEngine.restoreAfterGameExit(appCtx);
+                                } catch (Throwable ignored) {}
+                            }
+                            if (!lastGameBannerPkg.isEmpty()) {
+                                final String endedPkg = lastGameBannerPkg;
+                                lastGameBannerPkg = "";
+                                com.ilmi.termon.core.ShizukuBridge.applyDisplayMode(FloatingMonitorService.this, com.ilmi.termon.core.ShizukuBridge.DISPLAY_MODE_NORMAL);
+                                if (!hadBgFrozen) {
+                                    try {
+                                        AntiFpsDropEngine.restoreAfterGameExit(getApplicationContext());
+                                    } catch (Throwable ignored) {}
+                                }
+                                final long durMs = sessionStartMs > 0L ? (android.os.SystemClock.uptimeMillis() - sessionStartMs) : 0L;
+                                if (durMs >= 20_000L && windowManager != null) {
+                                    final int fAvg = sessionFpsCount > 0 ? Math.round((float) sessionFpsSum / (float) sessionFpsCount) : 0;
+                                    final int fLow = sessionMinLow1;
+                                    final int fCpu = sessionPeakCpu;
+                                    final int fBat = sessionPeakBat;
+                                    final int fBatDelta = (sessionStartBatPct >= 0 && sessionLastBatPct >= 0) ? (sessionStartBatPct - sessionLastBatPct) : 0;
+                                    handler.post(() -> {
+                                        if (serviceDestroyed || windowManager == null) return;
+                                        if (gameSessionSummary == null) {
+                                            gameSessionSummary = new GameSessionSummaryOverlay(FloatingMonitorService.this, windowManager, handler);
+                                        }
+                                        gameSessionSummary.show(endedPkg, durMs, fAvg, fLow, fCpu, fBat, fBatDelta, overlayType());
+                                    });
+                                }
+                                sessionStartMs = 0L;
+                            }
                         }
                         AntiFpsDropEngine.applyAppLaunchBoost(FloatingMonitorService.this, curFgAny);
                         com.ilmi.termon.core.DailyPerfEngine.applyPerAppRefreshIfConfigured(FloatingMonitorService.this, curFgAny);
@@ -5050,18 +5248,20 @@ public class FloatingMonitorService extends Service {
                     if (pmgr != null) isScrNow = pmgr.isInteractive();
                 } catch (Throwable ignored) {}
                 com.ilmi.termon.core.DailyPerfEngine.checkSmartRamAndAntiFc(FloatingMonitorService.this, curFgAny, isScrNow);
+                Intent batIntent = null;
+                boolean screenIdle = !isScrNow && afkOverlayView == null;
                 try {
-                    Intent bgBi = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-                    if (bgBi != null) {
-                        int bgLv = bgBi.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-                        int bgSc = bgBi.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+                    batIntent = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                    if (batIntent != null) {
+                        int bgLv = batIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                        int bgSc = batIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
                         int bgPct = (bgLv >= 0 && bgSc > 0) ? Math.round((bgLv * 100f) / bgSc) : -1;
-                        int bgTenth = bgBi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
+                        int bgTenth = batIntent.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
                         int bgBatC = bgTenth > 0 ? (bgTenth / 10) : NativeBridge.readBatteryTemp();
-                        int bgSt = bgBi.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+                        int bgSt = batIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
                         boolean bgChg = bgSt == BatteryManager.BATTERY_STATUS_CHARGING || bgSt == BatteryManager.BATTERY_STATUS_FULL;
                         int bgCpuC = ThermalMap.cpuTemp();
-                        boolean inGameNow = (curFgAny != null && com.ilmi.termon.core.GameDetector.isGamePackage(FloatingMonitorService.this, curFgAny)) || (!lastGameBannerPkg.isEmpty() && bannerNonGameTicks < 6);
+                        boolean inGameNow = isScrNow && ((curFgAny != null && com.ilmi.termon.core.GameDetector.isGamePackage(FloatingMonitorService.this, curFgAny)) || (!lastGameBannerPkg.isEmpty() && bannerNonGameTicks < 6));
                         if (inGameNow && !lastGameBannerPkg.isEmpty()) {
                             if (sessionStartBatPct < 0 && bgPct >= 0) sessionStartBatPct = bgPct;
                             if (bgPct >= 0) sessionLastBatPct = bgPct;
@@ -5079,7 +5279,7 @@ public class FloatingMonitorService extends Service {
                             FloatingMonitorService.this, bgPct, bgBatC, bgChg, bgCpuC, inGameNow);
                     }
                 } catch (Throwable ignored) {}
-                boolean activeUi = wantHud || sidebarOpen || afkOverlayView != null;
+                boolean activeUi = (isScrNow && (wantHud || sidebarOpen)) || afkOverlayView != null;
                 if (activeUi) {
                     int kFps = readKernelFpsIfRoot(curFgAny);
                     if (kFps > 0) currentFps = kFps;
@@ -5103,7 +5303,7 @@ public class FloatingMonitorService extends Service {
                     final int gpu = gTemp > 0 ? gTemp : 0;
                     int bat = NativeBridge.readBatteryTemp();
                     int batPct = -1;
-                    Intent bi = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+                    Intent bi = batIntent != null ? batIntent : registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
                     if (bi != null) {
                         if (bat <= 0) {
                             int tenth = bi.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, -1);
@@ -5182,7 +5382,7 @@ public class FloatingMonitorService extends Service {
                     });
                 }
                 int curSlot = activeModeSlot();
-                if (curSlot == 0) {
+                if (curSlot == 0 && !screenIdle) {
                     long nowMs = SystemClock.elapsedRealtime();
                     int hotCpu = ThermalMap.cpuTemp();
                     if (hotCpu <= 0 && com.ilmi.termon.core.ShizukuBridge.isReady()) {
@@ -5218,31 +5418,39 @@ public class FloatingMonitorService extends Service {
                     }
                 }
                 boolean ecoSlow = curSlot == 1 || smartThermalActive;
-                long nextDelay = activeUi ? (ecoSlow ? 3500L : 2000L) : (fpsStabilityOn ? 5000L : 7000L);
+                long nextDelay = screenIdle ? 30000L : (activeUi ? (ecoSlow ? 3500L : 2000L) : (fpsStabilityOn ? 5000L : 7000L));
                 Handler h = bgHandler;
                 if (!serviceDestroyed && h != null) h.postDelayed(this, nextDelay);
             }
-        });
+        };
+        postBg(telemetryTickRunnable);
     }
 
     @Override
     public void onDestroy() {
         try { VirtualPopupWindow.dismiss(); } catch (Throwable ignored) {}
         try { unregisterReceiver(surfaceSyncReceiver); } catch (Throwable ignored) {}
+        try { unregisterReceiver(screenOnReceiver); } catch (Throwable ignored) {}
         final Context appCtx = getApplicationContext();
-        final boolean wasFrozen = bgFrozen;
+        boolean prefsFrozen = false;
+        try { prefsFrozen = getSharedPreferences(SIDEBAR_PREFS, MODE_PRIVATE).getBoolean("bg_frozen", false); } catch (Throwable ignored) {}
+        final boolean wasFrozen = bgFrozen || prefsFrozen;
         Thread svcCleanup = new Thread(() -> {
             try { com.ilmi.termon.core.ShizukuBridge.applyRatio43(appCtx, false); } catch (Throwable ignored) {}
-            try { AntiFpsDropEngine.restoreAfterGameExit(appCtx); } catch (Throwable ignored) {}
             if (wasFrozen) {
                 try { com.ilmi.termon.core.ShizukuBridge.applyBackgroundFreezeAndAntiStutter(appCtx, false, null); } catch (Throwable ignored) {}
             }
+            try { AntiFpsDropEngine.restoreAfterGameExit(appCtx); } catch (Throwable ignored) {}
         }, "termon-svc-cleanup");
         svcCleanup.setDaemon(true);
         svcCleanup.start();
         fpsTrackingActive = false;
-        handler.removeCallbacksAndMessages(null);
         serviceDestroyed = true;
+        if (sidebarReopenRunnable != null) {
+            handler.removeCallbacks(sidebarReopenRunnable);
+            sidebarReopenRunnable = null;
+        }
+        handler.removeCallbacksAndMessages(null);
         Handler hBg = bgHandler;
         bgHandler = null;
         if (hBg != null) hBg.removeCallbacksAndMessages(null);
@@ -5767,6 +5975,15 @@ public class FloatingMonitorService extends Service {
             lerpAnim.start();
         }
 
+        @Override
+        protected void onDetachedFromWindow() {
+            if (lerpAnim != null) {
+                lerpAnim.cancel();
+                lerpAnim = null;
+            }
+            super.onDetachedFromWindow();
+        }
+
         private void drawMeterRow(Canvas canvas, float x, float y, float rw, String label, String val, float ratio, int color) {
             dotPaint.setColor(color);
             canvas.drawCircle(x + dp(2.2f), y - dp(2.8f), dp(2.1f), dotPaint);
@@ -6008,6 +6225,30 @@ public class FloatingMonitorService extends Service {
         }
 
         @Override
+        protected void onDetachedFromWindow() {
+            if (longPressTask != null) {
+                handler.removeCallbacks(longPressTask);
+                longPressTask = null;
+            }
+            cancelScrollAnims();
+            if (pressScaleAnim != null) {
+                pressScaleAnim.cancel();
+                pressScaleAnim = null;
+            }
+            if (itemPopAnim != null) {
+                itemPopAnim.cancel();
+                itemPopAnim = null;
+            }
+            scroller.forceFinished(true);
+            if (velocityTracker != null) {
+                velocityTracker.recycle();
+                velocityTracker = null;
+            }
+            pressedIdx = -1;
+            super.onDetachedFromWindow();
+        }
+
+        @Override
         public void computeScroll() {
             if (scroller.computeScrollOffset()) {
                 float maxS = maxScroll();
@@ -6054,6 +6295,7 @@ public class FloatingMonitorService extends Service {
                     if (pressedIdx >= 0 && pressedIdx < wheelActions.size() && wheelActions.get(pressedIdx).onLongClick != null) {
                         final int lpIdx = pressedIdx;
                         longPressTask = () -> {
+                            if (!isAttachedToWindow() || !sidebarOpen) return;
                             if (pressedIdx == lpIdx && !dragging && lpIdx < wheelActions.size()) {
                                 longPressFired = true;
                                 pressedIdx = -1;

@@ -17,7 +17,8 @@ public class IdleDetector {
                 context.getSystemService(
                     Context.KEYGUARD_SERVICE
                 );
-        return !pm.isInteractive()
-            || km.isKeyguardLocked();
+        boolean screenOff = pm != null && !pm.isInteractive();
+        boolean locked = km != null && km.isKeyguardLocked();
+        return screenOff || locked;
     }
 }

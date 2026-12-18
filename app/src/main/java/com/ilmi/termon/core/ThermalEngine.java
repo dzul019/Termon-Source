@@ -24,6 +24,7 @@ public class ThermalEngine {
             }
             else {
                 GovernorEngine.balanced();
+                GPUManager.balanced();
             }
         }
     }

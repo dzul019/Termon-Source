@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.os.Build;
+import com.ilmi.termon.utils.Lang;
 
 public class TermonReminderReceiver extends BroadcastReceiver {
     public static final String EXTRA_TITLE = "termon_rem_title";
@@ -17,14 +18,14 @@ public class TermonReminderReceiver extends BroadcastReceiver {
         if (context == null || intent == null) return;
         String title = intent.getStringExtra(EXTRA_TITLE);
         String body = intent.getStringExtra(EXTRA_BODY);
-        if (title == null || title.trim().isEmpty()) title = "Pengingat Termon AI";
+        if (title == null || title.trim().isEmpty()) title = Lang.t(context, "Termon AI Reminder", "Pengingat Termon AI");
         if (body == null || body.trim().isEmpty()) body = title;
         try {
             NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             String chId = "termon_ai_reminder";
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                NotificationChannel ch = new NotificationChannel(chId, "Pengingat Termon AI", NotificationManager.IMPORTANCE_HIGH);
+                NotificationChannel ch = new NotificationChannel(chId, Lang.t(context, "Termon AI Reminder", "Pengingat Termon AI"), NotificationManager.IMPORTANCE_HIGH);
                 nm.createNotificationChannel(ch);
             }
             Notification.Builder nb = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O

@@ -132,9 +132,7 @@ public class StealthAdBlocker {
     }
 
     private static boolean isHostsMountOrRuleActive() {
-        boolean mountsRead = false;
         try (BufferedReader br = new BufferedReader(new FileReader("/proc/mounts"))) {
-            mountsRead = true;
             String line;
             while ((line = br.readLine()) != null) {
                 if (line.contains("/system/etc/hosts") || line.contains("termon_hosts")) {
@@ -143,9 +141,7 @@ public class StealthAdBlocker {
             }
         } catch (Throwable ignored) {}
 
-        boolean hostsRead = false;
         try (BufferedReader br = new BufferedReader(new FileReader("/system/etc/hosts"))) {
-            hostsRead = true;
             String line;
             while ((line = br.readLine()) != null) {
                 if (line.contains("0.0.0.0 googleads.g.doubleclick.net")
@@ -155,12 +151,12 @@ public class StealthAdBlocker {
             }
         } catch (Throwable ignored) {}
 
-        if (mountsRead || hostsRead) {
-            return false;
-        }
         if (RootHandler.isRooted()) {
             String out = RootHandler.executeCommand(
-                "(grep -q '/system/etc/hosts' /proc/mounts 2>/dev/null "
+                "(grep -q '/system/etc/hosts' /proc/1/mounts 2>/dev/null "
+                + "|| grep -q 'termon_hosts' /proc/1/mounts 2>/dev/null "
+                + "|| grep -q '/system/etc/hosts' /proc/mounts 2>/dev/null "
+                + "|| (command -v nsenter >/dev/null 2>&1 && nsenter -t 1 -m -- grep -q '0.0.0.0 googleads.g.doubleclick.net' /system/etc/hosts 2>/dev/null) "
                 + "|| grep -q '0.0.0.0 googleads.g.doubleclick.net' /system/etc/hosts 2>/dev/null) "
                 + "&& echo __ACTIVE__"
             );
@@ -251,14 +247,19 @@ public class StealthAdBlocker {
     private static boolean disableHostsBlock() {
         if (!RootHandler.isRooted()) return false;
         try {
-            String cmd = "if [ -f '" + BACKUP_HOSTS + "' ] && [ -d /data/adb/modules/hosts/system/etc ]; then "
-                + "cp '" + BACKUP_HOSTS + "' '" + MAGISK_HOSTS + "' && chmod 644 '" + MAGISK_HOSTS + "'; "
+            String cmd = "ok=0; "
+                + "if [ -d /data/adb/modules/hosts/system/etc ]; then "
+                + "if [ -f '" + BACKUP_HOSTS + "' ]; then "
+                + "cp '" + BACKUP_HOSTS + "' '" + MAGISK_HOSTS + "' && chmod 644 '" + MAGISK_HOSTS + "' && ok=1; "
                 + "fi; "
-                + "if command -v nsenter >/dev/null 2>&1; then "
-                + "nsenter -t 1 -m -- umount /system/etc/hosts 2>/dev/null; "
                 + "else "
-                + "umount /system/etc/hosts 2>/dev/null; "
-                + "fi; echo __OK__";
+                + "if command -v nsenter >/dev/null 2>&1; then "
+                + "nsenter -t 1 -m -- umount /system/etc/hosts 2>/dev/null && ok=1; "
+                + "else "
+                + "umount /system/etc/hosts 2>/dev/null && ok=1; "
+                + "fi; "
+                + "fi; "
+                + "[ \"$ok\" = \"1\" ] && echo __OK__";
             String out = RootHandler.executeCommand(cmd);
             boolean ok = out != null && out.contains("__OK__");
             if (ok) {

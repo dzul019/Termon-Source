@@ -34,11 +34,17 @@ public class ContextProbe {
     }
 
     public void init(Context context) {
+        if (context == null) return;
         this.appContext = context.getApplicationContext();
         this.sensorManager = (SensorManager) appContext.getSystemService(Context.SENSOR_SERVICE);
         this.powerManager = (PowerManager) appContext.getSystemService(Context.POWER_SERVICE);
         this.locationManager = (LocationManager) appContext.getSystemService(Context.LOCATION_SERVICE);
         this.packageManager = appContext.getPackageManager();
+    }
+
+    private Context resolveContext() {
+        if (appContext != null) return appContext;
+        return com.ilmi.termon.App.getAppContext();
     }
 
     public String getFullContext() {
@@ -59,8 +65,9 @@ public class ContextProbe {
         sb.append("  Doze Mode: ").append(isDozeMode()).append("\n\n");
 
         sb.append("BATTERY:\n");
+        Context ctx = resolveContext();
         IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
-        Intent batteryIntent = appContext.registerReceiver(null, filter);
+        Intent batteryIntent = ctx != null ? ctx.registerReceiver(null, filter) : null;
         if (batteryIntent != null) {
             int level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0);
             int scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
@@ -70,10 +77,11 @@ public class ContextProbe {
             int voltage = batteryIntent.getIntExtra(BatteryManager.EXTRA_VOLTAGE, 0);
             String tech = batteryIntent.getStringExtra(BatteryManager.EXTRA_TECHNOLOGY);
             boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;
-            boolean usb = status == BatteryManager.BATTERY_STATUS_CHARGING;
-            boolean ac = status == BatteryManager.BATTERY_STATUS_FULL;
+            int plugged = batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0);
+            boolean usb = plugged == BatteryManager.BATTERY_PLUGGED_USB;
+            boolean ac = plugged == BatteryManager.BATTERY_PLUGGED_AC;
 
-            sb.append("  Level: ").append((level * 100 / scale)).append("%\n");
+            sb.append("  Level: ").append(scale > 0 ? (level * 100 / scale) : 0).append("%\n");
             sb.append("  Charging: ").append(charging).append("\n");
             sb.append("  USB: ").append(usb).append("\n");
             sb.append("  AC: ").append(ac).append("\n");
@@ -115,19 +123,24 @@ public class ContextProbe {
 
         sb.append("INSTALLED APPS:\n");
         if (packageManager != null) {
-            int totalApps = packageManager.getInstalledApplications(0).size();
-            int systemApps = 0;
-            int userApps = 0;
-            for (android.content.pm.ApplicationInfo app : packageManager.getInstalledApplications(0)) {
-                if ((app.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) {
-                    systemApps++;
-                } else {
-                    userApps++;
+            try {
+                java.util.List<android.content.pm.ApplicationInfo> apps = packageManager.getInstalledApplications(0);
+                int totalApps = apps != null ? apps.size() : 0;
+                int systemApps = 0;
+                int userApps = 0;
+                if (apps != null) {
+                    for (android.content.pm.ApplicationInfo app : apps) {
+                        if ((app.flags & android.content.pm.ApplicationInfo.FLAG_SYSTEM) != 0) {
+                            systemApps++;
+                        } else {
+                            userApps++;
+                        }
+                    }
                 }
-            }
-            sb.append("  Total: ").append(totalApps).append("\n");
-            sb.append("  System: ").append(systemApps).append("\n");
-            sb.append("  User: ").append(userApps).append("\n");
+                sb.append("  Total: ").append(totalApps).append("\n");
+                sb.append("  System: ").append(systemApps).append("\n");
+                sb.append("  User: ").append(userApps).append("\n");
+            } catch (RuntimeException ignored) {}
         }
 
         return sb.toString();
@@ -164,17 +177,21 @@ public class ContextProbe {
     }
 
     public int getBatteryLevel() {
+        Context ctx = resolveContext();
+        if (ctx == null) return 0;
         IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
-        Intent batteryIntent = appContext.registerReceiver(null, filter);
+        Intent batteryIntent = ctx.registerReceiver(null, filter);
         if (batteryIntent == null) return 0;
         int level = batteryIntent.getIntExtra(BatteryManager.EXTRA_LEVEL, 0);
         int scale = batteryIntent.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-        return level * 100 / scale;
+        return scale > 0 ? (level * 100 / scale) : 0;
     }
 
     public boolean isCharging() {
+        Context ctx = resolveContext();
+        if (ctx == null) return false;
         IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
-        Intent batteryIntent = appContext.registerReceiver(null, filter);
+        Intent batteryIntent = ctx.registerReceiver(null, filter);
         if (batteryIntent == null) return false;
         int status = batteryIntent.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
         return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;

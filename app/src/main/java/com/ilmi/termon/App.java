@@ -19,7 +19,7 @@ public class App extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
-        try { androidx.appcompat.app.AppCompatDelegate.setDefaultNightMode(androidx.appcompat.app.AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM); } catch (Throwable ignored) {}
+        try { com.ilmi.termon.config.ProfileState.applyTheme(this); } catch (Throwable ignored) {}
         try { instance = this; } catch (Throwable ignored) {}
         try { com.ilmi.termon.ui.widget.AnimatedTermonLogoView.prewarmCache(this); } catch (Throwable ignored) {}
         try { registerAdaptiveUiScaling(); } catch (Throwable ignored) {}
@@ -28,14 +28,15 @@ public class App extends Application {
         try { HapticFeedback.init(this); } catch (Throwable e) { android.util.Log.e("App", "Haptic", e); }
         try { SmartNotifications.init(this); } catch (Throwable e) { android.util.Log.e("App", "SmartNotif", e); }
         try { AppProfileManager.init(this); } catch (Throwable e) { android.util.Log.e("App", "Profile", e); }
-        try { com.ilmi.termon.agent.CortexMemory.init(this); } catch (Throwable ignored) {}
-        try { com.ilmi.termon.agent.SmartMemory.init(this); } catch (Throwable ignored) {}
-        try { com.ilmi.termon.ai.HabitMemory.init(this); } catch (Throwable ignored) {}
-        try { CrashReporter.init(this); } catch (Throwable ignored) {}
+        try { com.ilmi.termon.agent.CortexMemory.init(this); } catch (Throwable e) { android.util.Log.w("App", "CortexMemory", e); }
+        try { com.ilmi.termon.agent.SmartMemory.init(this); } catch (Throwable e) { android.util.Log.w("App", "SmartMemory", e); }
+        try { com.ilmi.termon.ai.HabitMemory.init(this); } catch (Throwable e) { android.util.Log.w("App", "HabitMemory", e); }
+        try { CrashReporter.init(this); } catch (Throwable e) { android.util.Log.w("App", "CrashReporter", e); }
         Thread initThread = new Thread(() -> {
-            try { com.ilmi.termon.core.RootHandler.init(this); } catch (Throwable ignored) {}
+            try { com.ilmi.termon.core.RootHandler.init(this); } catch (Throwable e) { android.util.Log.w("App", "RootHandler", e); }
+            try { com.ilmi.termon.config.ProfileState.syncAllSurfaces(this); } catch (Throwable ignored) {}
             try { CapabilityScanner.scan(); } catch (Throwable e) { android.util.Log.e("App", "CapScan", e); }
-            try { com.ilmi.termon.core.TermonModuleManager.reconcileOnAppLaunch(this); } catch (Throwable ignored) {}
+            try { com.ilmi.termon.core.TermonModuleManager.reconcileOnAppLaunch(this); } catch (Throwable e) { android.util.Log.w("App", "ModuleReconcile", e); }
         }, "termon-app-init");
         initThread.setDaemon(true);
         initThread.start();
@@ -44,6 +45,9 @@ public class App extends Application {
     @Override
     public void onTrimMemory(int level) {
         super.onTrimMemory(level);
+        if (level >= TRIM_MEMORY_UI_HIDDEN) {
+            try { com.ilmi.termon.ui.widget.AnimatedTermonLogoView.clearCache(); } catch (Throwable ignored) {}
+        }
         if (level >= TRIM_MEMORY_RUNNING_LOW) {
             try { com.ilmi.termon.service.TermonAccessibilityService.clearScreenshotCache(); } catch (Throwable ignored) {}
         }

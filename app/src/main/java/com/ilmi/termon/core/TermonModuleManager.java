@@ -1,6 +1,7 @@
 package com.ilmi.termon.core;
 
 import android.content.Context;
+import com.ilmi.termon.utils.Lang;
 import java.io.File;
 import java.util.Locale;
 
@@ -14,6 +15,11 @@ public class TermonModuleManager {
     public static final String KEY_HOSTS = "mod_hosts_adblock";
     public static final String KEY_NET = "mod_net_bbr";
     public static final int MODULE_VERSION = 88;
+    private static final java.util.concurrent.ExecutorService FLAG_EXEC = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+        Thread t = new Thread(r, "termon-mod-flag");
+        t.setDaemon(true);
+        return t;
+    });
 
     private static final String[] DEFAULT_BLOCK_HOSTS = {
         "0.0.0.0 doubleclick.net",
@@ -41,21 +47,34 @@ public class TermonModuleManager {
         "0.0.0.0 sentry.io"
     };
 
+    public static String buildSafeReadBackupSnippet() {
+        return "if [ -f \"$BACKUP\" ]; then while IFS='=' read -r _k _v; do "
+            + "case \"$_v\" in ''|*[!0-9a-zA-Z._-]*) continue ;; esac; "
+            + "case \"$_k\" in "
+            + "ORIG_SWAPPINESS) ORIG_SWAPPINESS=\"$_v\" ;; "
+            + "ORIG_TCP_CC) ORIG_TCP_CC=\"$_v\" ;; "
+            + "ORIG_QDISC) ORIG_QDISC=\"$_v\" ;; "
+            + "ORIG_TFO) ORIG_TFO=\"$_v\" ;; "
+            + "ORIG_MIN_RR) ORIG_MIN_RR=\"$_v\" ;; "
+            + "ORIG_PEAK_RR) ORIG_PEAK_RR=\"$_v\" ;; "
+            + "esac; done < \"$BACKUP\"; fi; ";
+    }
+
     public static String buildAtomicBackupSnippet() {
         return "BACKUP=\"" + BACKUP_CONF + "\"; "
             + "BKLOCK=\"${BACKUP}.lock\"; "
             + "bki=0; while ! mkdir \"$BKLOCK\" 2>/dev/null; do bki=$((bki+1)); [ \"$bki\" -ge 20 ] && break; sleep 0.1; done; "
             + "if [ ! -f \"$BACKUP\" ] || ! grep -q '^ORIG_MIN_RR=' \"$BACKUP\" 2>/dev/null || ! grep -q '^ORIG_PEAK_RR=' \"$BACKUP\" 2>/dev/null || ! grep -q '^ORIG_SWAPPINESS=' \"$BACKUP\" 2>/dev/null; then "
-            + "[ -f \"$BACKUP\" ] && . \"$BACKUP\" 2>/dev/null; "
+            + buildSafeReadBackupSnippet()
             + "BKTMP=\"${BACKUP}.tmp.$$\"; "
             + "{ "
             + "echo \"ORIG_SWAPPINESS=${ORIG_SWAPPINESS:-$(cat /proc/sys/vm/swappiness 2>/dev/null)}\"; "
             + "echo \"ORIG_TCP_CC=${ORIG_TCP_CC:-$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)}\"; "
             + "echo \"ORIG_QDISC=${ORIG_QDISC:-$(cat /proc/sys/net/core/default_qdisc 2>/dev/null)}\"; "
             + "echo \"ORIG_TFO=${ORIG_TFO:-$(cat /proc/sys/net/ipv4/tcp_fastopen 2>/dev/null)}\"; "
-            + "echo \"ORIG_MIN_RR=${ORIG_MIN_RR:-$(settings get system min_refresh_rate 2>/dev/null)}\"; "
-            + "echo \"ORIG_PEAK_RR=${ORIG_PEAK_RR:-$(settings get system peak_refresh_rate 2>/dev/null)}\"; "
-            + "} > \"$BKTMP\" && chmod 644 \"$BKTMP\" 2>/dev/null && mv -f \"$BKTMP\" \"$BACKUP\"; "
+            + "echo \"ORIG_MIN_RR=${ORIG_MIN_RR:-$(settings get system min_refresh_rate 2>/dev/null | tr -cd '0-9a-zA-Z._-')}\"; "
+            + "echo \"ORIG_PEAK_RR=${ORIG_PEAK_RR:-$(settings get system peak_refresh_rate 2>/dev/null | tr -cd '0-9a-zA-Z._-')}\"; "
+            + "} > \"$BKTMP\" && chmod 600 \"$BKTMP\" 2>/dev/null && mv -f \"$BKTMP\" \"$BACKUP\"; "
             + "fi; "
             + "rmdir \"$BKLOCK\" 2>/dev/null; ";
     }
@@ -73,21 +92,23 @@ public class TermonModuleManager {
         if (ctx != null) {
             ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putBoolean(key, val).apply();
         }
-        if (!RootHandler.isRooted() || !isModuleInstalled()) return;
-        String flagName = flagFileForKey(key);
+        final String flagName = flagFileForKey(key);
         if (flagName == null) return;
-        if (val) {
-            RootHandler.executeCommand("echo 1 > " + MOD_DIR + "/flags/" + flagName);
-        } else {
-            RootHandler.executeCommand("rm -f " + MOD_DIR + "/flags/" + flagName);
-        }
-        if (KEY_HOSTS.equals(key)) {
-            RootHandler.executeCommand("sh " + MOD_DIR + "/termon_ctl.sh " + (val ? "hosts_on" : "hosts_off"));
-        } else if (KEY_NET.equals(key)) {
-            synchronized (BACKUP_LOCK) {
-                RootHandler.executeCommand("sh " + MOD_DIR + "/termon_ctl.sh " + (val ? "net_on" : "net_off"));
+        FLAG_EXEC.execute(() -> {
+            if (!RootHandler.isRooted() || !isModuleInstalled()) return;
+            if (val) {
+                RootHandler.executeCommand("echo 1 > " + MOD_DIR + "/flags/" + flagName);
+            } else {
+                RootHandler.executeCommand("rm -f " + MOD_DIR + "/flags/" + flagName);
             }
-        }
+            if (KEY_HOSTS.equals(key)) {
+                RootHandler.executeCommand("sh " + MOD_DIR + "/termon_ctl.sh " + (val ? "hosts_on" : "hosts_off"));
+            } else if (KEY_NET.equals(key)) {
+                synchronized (BACKUP_LOCK) {
+                    RootHandler.executeCommand("sh " + MOD_DIR + "/termon_ctl.sh " + (val ? "net_on" : "net_off"));
+                }
+            }
+        });
     }
 
     private static String flagFileForKey(String key) {
@@ -124,6 +145,7 @@ public class TermonModuleManager {
         cmd.append("cat << 'EOF_HOSTS' > ").append(MOD_DIR).append("/hosts_termon\n");
         cmd.append(hostsBody);
         cmd.append("EOF_HOSTS\n");
+        cmd.append("chmod 644 ").append(MOD_DIR).append("/hosts_termon 2>/dev/null; chcon u:object_r:system_file:s0 ").append(MOD_DIR).append("/hosts_termon 2>/dev/null || true\n");
         cmd.append("cat << 'EOF_CTL' > ").append(MOD_DIR + "/termon_ctl.sh").append("\n");
         cmd.append("#!/system/bin/sh\n");
         cmd.append("MODDIR=\"${0%/*}\"\n");
@@ -134,21 +156,21 @@ public class TermonModuleManager {
         cmd.append("  BKLOCK=\"${BACKUP}.lock\"\n");
         cmd.append("  bki=0; while ! mkdir \"$BKLOCK\" 2>/dev/null; do bki=$((bki+1)); [ \"$bki\" -ge 20 ] && break; sleep 0.1; done\n");
         cmd.append("  if [ ! -f \"$BACKUP\" ] || ! grep -q '^ORIG_MIN_RR=' \"$BACKUP\" 2>/dev/null || ! grep -q '^ORIG_PEAK_RR=' \"$BACKUP\" 2>/dev/null || ! grep -q '^ORIG_SWAPPINESS=' \"$BACKUP\" 2>/dev/null; then\n");
-        cmd.append("    [ -f \"$BACKUP\" ] && . \"$BACKUP\" 2>/dev/null\n");
+        cmd.append("    ").append(buildSafeReadBackupSnippet()).append("\n");
         cmd.append("    BKTMP=\"${BACKUP}.tmp.$$\"\n");
         cmd.append("    {\n");
         cmd.append("      echo \"ORIG_SWAPPINESS=${ORIG_SWAPPINESS:-$(cat /proc/sys/vm/swappiness 2>/dev/null)}\"\n");
         cmd.append("      echo \"ORIG_TCP_CC=${ORIG_TCP_CC:-$(cat /proc/sys/net/ipv4/tcp_congestion_control 2>/dev/null)}\"\n");
         cmd.append("      echo \"ORIG_QDISC=${ORIG_QDISC:-$(cat /proc/sys/net/core/default_qdisc 2>/dev/null)}\"\n");
         cmd.append("      echo \"ORIG_TFO=${ORIG_TFO:-$(cat /proc/sys/net/ipv4/tcp_fastopen 2>/dev/null)}\"\n");
-        cmd.append("      echo \"ORIG_MIN_RR=${ORIG_MIN_RR:-$(settings get system min_refresh_rate 2>/dev/null)}\"\n");
-        cmd.append("      echo \"ORIG_PEAK_RR=${ORIG_PEAK_RR:-$(settings get system peak_refresh_rate 2>/dev/null)}\"\n");
-        cmd.append("    } > \"$BKTMP\" && chmod 644 \"$BKTMP\" 2>/dev/null && mv -f \"$BKTMP\" \"$BACKUP\"\n");
+        cmd.append("      echo \"ORIG_MIN_RR=${ORIG_MIN_RR:-$(settings get system min_refresh_rate 2>/dev/null | tr -cd '0-9a-zA-Z._-')}\"\n");
+        cmd.append("      echo \"ORIG_PEAK_RR=${ORIG_PEAK_RR:-$(settings get system peak_refresh_rate 2>/dev/null | tr -cd '0-9a-zA-Z._-')}\"\n");
+        cmd.append("    } > \"$BKTMP\" && chmod 600 \"$BKTMP\" 2>/dev/null && mv -f \"$BKTMP\" \"$BACKUP\"\n");
         cmd.append("  fi\n");
         cmd.append("  rmdir \"$BKLOCK\" 2>/dev/null\n");
         cmd.append("}\n");
         cmd.append("restore_rr() {\n");
-        cmd.append("  [ -f \"$BACKUP\" ] && . \"$BACKUP\"\n");
+        cmd.append("  ").append(buildSafeReadBackupSnippet()).append("\n");
         cmd.append("  if [ -n \"$ORIG_MIN_RR\" ] && [ \"$ORIG_MIN_RR\" != \"null\" ]; then settings put system min_refresh_rate \"$ORIG_MIN_RR\" 2>/dev/null; else settings delete system min_refresh_rate 2>/dev/null; fi\n");
         cmd.append("  if [ -n \"$ORIG_PEAK_RR\" ] && [ \"$ORIG_PEAK_RR\" != \"null\" ]; then settings put system peak_refresh_rate \"$ORIG_PEAK_RR\" 2>/dev/null; else settings delete system peak_refresh_rate 2>/dev/null; fi\n");
         cmd.append("}\n");
@@ -183,7 +205,7 @@ public class TermonModuleManager {
         cmd.append("    if [ \"$cc\" = \"bbr\" ]; then echo \"BBR aktif\" > \"$MODDIR/last_net\"; else echo \"Standar (${cc:-unknown})\" > \"$MODDIR/last_net\"; fi\n");
         cmd.append("    ;;\n");
         cmd.append("  net_off)\n");
-        cmd.append("    [ -f \"$BACKUP\" ] && . \"$BACKUP\"\n");
+        cmd.append("    ").append(buildSafeReadBackupSnippet()).append("\n");
         cmd.append("    cc=\"${ORIG_TCP_CC:-cubic}\"\n");
         cmd.append("    sysctl -w net.ipv4.tcp_congestion_control=\"$cc\" >/dev/null 2>&1\n");
         cmd.append("    [ -n \"$ORIG_QDISC\" ] && sysctl -w net.core.default_qdisc=\"$ORIG_QDISC\" >/dev/null 2>&1\n");
@@ -191,10 +213,10 @@ public class TermonModuleManager {
         cmd.append("    echo \"Standar ($cc)\" > \"$MODDIR/last_net\"\n");
         cmd.append("    ;;\n");
         cmd.append("  hosts_on)\n");
-        cmd.append("    if [ ! -d /data/adb/modules/hosts ] && [ -s \"$MODDIR/hosts_termon\" ] && grep -q \"127.0.0.1 localhost\" \"$MODDIR/hosts_termon\" 2>/dev/null; then umount /system/etc/hosts 2>/dev/null; mount --bind \"$MODDIR/hosts_termon\" /system/etc/hosts 2>/dev/null; fi\n");
+        cmd.append("    if [ ! -d /data/adb/modules/hosts ] && [ -s \"$MODDIR/hosts_termon\" ] && grep -q \"127.0.0.1 localhost\" \"$MODDIR/hosts_termon\" 2>/dev/null; then chmod 644 \"$MODDIR/hosts_termon\" 2>/dev/null; chcon u:object_r:system_file:s0 \"$MODDIR/hosts_termon\" 2>/dev/null || true; (nsenter -t 1 -m -- umount /system/etc/hosts 2>/dev/null || umount /system/etc/hosts 2>/dev/null); (nsenter -t 1 -m -- mount --bind \"$MODDIR/hosts_termon\" /system/etc/hosts 2>/dev/null || mount --bind \"$MODDIR/hosts_termon\" /system/etc/hosts 2>/dev/null); fi\n");
         cmd.append("    ;;\n");
         cmd.append("  hosts_off)\n");
-        cmd.append("    umount /system/etc/hosts 2>/dev/null\n");
+        cmd.append("    nsenter -t 1 -m -- umount /system/etc/hosts 2>/dev/null || umount /system/etc/hosts 2>/dev/null\n");
         cmd.append("    ;;\n");
         cmd.append("  quarantine_pkg)\n");
         cmd.append("    if [ -n \"$ARG\" ]; then am force-stop \"$ARG\" 2>/dev/null; pm disable-user --user 0 \"$ARG\" 2>&1; fi\n");
@@ -220,6 +242,7 @@ public class TermonModuleManager {
         cmd.append("if ! pm path com.ilmi.termon >/dev/null 2>&1; then\n");
         cmd.append("  sh \"$MODDIR/uninstall.sh\" 2>/dev/null\n");
         cmd.append("  wm size reset 2>/dev/null; wm density reset 2>/dev/null\n");
+        cmd.append("  if [ -f /data/local/tmp/.termon_downscaled_pkgs ]; then while IFS= read -r p; do case \"$p\" in \"\"|*[!a-zA-Z0-9._]*) ;; *) cmd game reset \"$p\" 2>/dev/null; device_config delete game_overlay \"$p\" 2>/dev/null ;; esac; done < /data/local/tmp/.termon_downscaled_pkgs; rm -f /data/local/tmp/.termon_downscaled_pkgs; fi\n");
         cmd.append("  settings delete system min_refresh_rate 2>/dev/null; settings delete system peak_refresh_rate 2>/dev/null; settings delete system user_refresh_rate 2>/dev/null\n");
         cmd.append("  settings put global low_power 0 2>/dev/null; settings put global disable_window_blurs 0 2>/dev/null\n");
         cmd.append("  device_config set_sync_disabled_for_tests none 2>/dev/null\n");
@@ -244,7 +267,7 @@ public class TermonModuleManager {
         cmd.append("  TPID=$(pidof com.ilmi.termon 2>/dev/null); [ -n \"$TPID\" ] && echo -900 > \"/proc/$TPID/oom_score_adj\" 2>/dev/null\n");
         cmd.append("  STATUS=\"$STATUS | Izin & Anti-OOM OK\"\n");
         cmd.append("fi\n");
-        cmd.append("if [ -f \"$MODDIR/flags/hosts_adblock\" ]; then sh \"$MODDIR/termon_ctl.sh\" hosts_on; STATUS=\"$STATUS | Hosts AdBlock OK\"; elif [ -n \"$KEEP_HOSTS\" ] && [ -s /data/adb/termon_hosts ] && [ ! -d /data/adb/modules/hosts ]; then mount -o bind /data/adb/termon_hosts /system/etc/hosts 2>/dev/null && STATUS=\"$STATUS | Stealth AdBlock OK\"; fi\n");
+        cmd.append("if [ -f \"$MODDIR/flags/hosts_adblock\" ]; then sh \"$MODDIR/termon_ctl.sh\" hosts_on; STATUS=\"$STATUS | Hosts AdBlock OK\"; elif [ -n \"$KEEP_HOSTS\" ] && [ -s /data/adb/termon_hosts ] && [ ! -d /data/adb/modules/hosts ]; then chmod 644 /data/adb/termon_hosts 2>/dev/null; chcon u:object_r:system_file:s0 /data/adb/termon_hosts 2>/dev/null || true; (nsenter -t 1 -m -- umount /system/etc/hosts 2>/dev/null || umount /system/etc/hosts 2>/dev/null); (nsenter -t 1 -m -- mount --bind /data/adb/termon_hosts /system/etc/hosts 2>/dev/null || mount --bind /data/adb/termon_hosts /system/etc/hosts 2>/dev/null) && STATUS=\"$STATUS | Stealth AdBlock OK\"; fi\n");
         cmd.append("echo \"$STATUS\" > \"$LOG\"\n");
         cmd.append("rm -f \"$MODDIR/boot_pending\"\n");
         cmd.append("EOF_SVC\n");
@@ -252,8 +275,8 @@ public class TermonModuleManager {
         cmd.append("cat << 'EOF_UN' > ").append(MOD_DIR + "/uninstall.sh").append("\n");
         cmd.append("#!/system/bin/sh\n");
         cmd.append("BACKUP=\"").append(BACKUP_CONF).append("\"\n");
-        cmd.append("[ -f \"$BACKUP\" ] && . \"$BACKUP\"\n");
-        cmd.append("if [ \"$1\" != \"--keep-hosts\" ]; then umount /system/etc/hosts 2>/dev/null; fi\n");
+        cmd.append(buildSafeReadBackupSnippet()).append("\n");
+        cmd.append("if [ \"$1\" != \"--keep-hosts\" ]; then nsenter -t 1 -m -- umount /system/etc/hosts 2>/dev/null || umount /system/etc/hosts 2>/dev/null; fi\n");
         cmd.append("settings put global low_power 0 2>/dev/null\n");
         cmd.append("wm size reset 2>/dev/null; wm density reset 2>/dev/null; cmd netpolicy set restrict-background false 2>/dev/null\n");
         cmd.append("settings put global heads_up_notifications_enabled 1 2>/dev/null; settings put global disable_window_blurs 0 2>/dev/null\n");
@@ -299,29 +322,31 @@ public class TermonModuleManager {
     }
 
     public static String readLastBootLog() {
-        if (!isModuleInstalled()) return "Modul belum terpasang.";
+        if (!isModuleInstalled()) return Lang.t("Module is not installed.", "Modul belum terpasang.");
         String out = RootHandler.executeCommand("cat " + MOD_DIR + "/last_boot.log 2>/dev/null");
-        if (out == null || out.trim().isEmpty()) return "Terpasang · Menunggu sinkronisasi boot berikutnya.";
+        if (out == null || out.trim().isEmpty()) return Lang.t("Installed · Waiting for next boot sync.", "Terpasang · Menunggu sinkronisasi boot berikutnya.");
         return out.trim();
     }
 
     public static void applyPerformanceMode(Context ctx, int slot) {
-        if (!RootHandler.isRooted() || !isModuleInstalled() || !isFlagEnabled(ctx, KEY_PERF, true)) return;
+        if (!isFlagEnabled(ctx, KEY_PERF, true)) return;
         String arg = slot == 0 ? "mode_smart" : (slot == 1 ? "mode_eco" : (slot == 3 ? "mode_turbo" : "mode_bal"));
-        new Thread(() -> {
+        FLAG_EXEC.execute(() -> {
+            if (!RootHandler.isRooted() || !isModuleInstalled()) return;
             synchronized (BACKUP_LOCK) {
                 RootHandler.executeCommand("sh " + MOD_DIR + "/termon_ctl.sh " + arg);
             }
-        }).start();
+        });
     }
 
     public static void applyNetworkBoost(Context ctx, boolean enable) {
-        if (!RootHandler.isRooted() || !isModuleInstalled() || !isFlagEnabled(ctx, KEY_NET, true)) return;
-        new Thread(() -> {
+        if (!isFlagEnabled(ctx, KEY_NET, true)) return;
+        FLAG_EXEC.execute(() -> {
+            if (!RootHandler.isRooted() || !isModuleInstalled()) return;
             synchronized (BACKUP_LOCK) {
                 RootHandler.executeCommand("sh " + MOD_DIR + "/termon_ctl.sh " + (enable ? "net_on" : "net_off"));
             }
-        }).start();
+        });
     }
 
     public static boolean quarantineOrRemoveApp(String pkg, boolean fullUninstall) {
@@ -354,8 +379,8 @@ public class TermonModuleManager {
                 .apply();
         }
         if (RootHandler.isRooted()) {
-            String cmd = "BACKUP=\"" + BACKUP_CONF + "\"; [ -f \"$BACKUP\" ] && . \"$BACKUP\"; "
-                + "umount /system/etc/hosts 2>/dev/null; "
+            String cmd = "BACKUP=\"" + BACKUP_CONF + "\"; " + buildSafeReadBackupSnippet()
+                + "(nsenter -t 1 -m -- umount /system/etc/hosts 2>/dev/null || umount /system/etc/hosts 2>/dev/null); "
                 + "settings put global low_power 0 2>/dev/null; "
                 + "if [ -n \"$ORIG_MIN_RR\" ] && [ \"$ORIG_MIN_RR\" != \"null\" ]; then settings put system min_refresh_rate \"$ORIG_MIN_RR\" 2>/dev/null; else settings delete system min_refresh_rate 2>/dev/null; fi; "
                 + "if [ -n \"$ORIG_PEAK_RR\" ] && [ \"$ORIG_PEAK_RR\" != \"null\" ]; then settings put system peak_refresh_rate \"$ORIG_PEAK_RR\" 2>/dev/null; else settings delete system peak_refresh_rate 2>/dev/null; fi; "
@@ -369,23 +394,24 @@ public class TermonModuleManager {
                 + "cmd power set-fixed-performance-mode-enabled false 2>/dev/null; "
                 + "for p in /sys/devices/system/cpu/cpufreq/policy*; do mn=$(cat \"$p/cpuinfo_min_freq\" 2>/dev/null); mx=$(cat \"$p/cpuinfo_max_freq\" 2>/dev/null); [ -n \"$mn\" ] && echo \"$mn\" > \"$p/scaling_min_freq\" 2>/dev/null; [ -n \"$mx\" ] && echo \"$mx\" > \"$p/scaling_max_freq\" 2>/dev/null; grep -qw schedutil \"$p/scaling_available_governors\" 2>/dev/null && echo schedutil > \"$p/scaling_governor\" 2>/dev/null; done; "
                 + "rm -f " + MOD_DIR + "/last_mode " + MOD_DIR + "/flags/net_bbr " + MOD_DIR + "/flags/hosts_adblock 2>/dev/null; "
-                + "echo 'Reset ke bawaan pabrik selesai' > " + MOD_DIR + "/last_boot.log 2>/dev/null; true";
+                + "([ ! -d " + MOD_DIR + " ] || echo 'Reset ke bawaan pabrik selesai' > " + MOD_DIR + "/last_boot.log 2>/dev/null) && echo __TERMON_RESET_OK__";
+            String out;
             synchronized (BACKUP_LOCK) {
-                RootHandler.executeCommand(cmd);
+                out = RootHandler.executeCommand(cmd);
             }
-            return true;
+            return out != null && !out.startsWith("Error:") && !out.startsWith("Root not available") && out.contains("__TERMON_RESET_OK__");
         }
         if (ShizukuBridge.isReady()) {
-            ShizukuBridge.exec(
+            String out = ShizukuBridge.exec(
                 "settings put global low_power 0 2>/dev/null; "
                 + "settings delete system min_refresh_rate 2>/dev/null; "
                 + "settings delete system peak_refresh_rate 2>/dev/null; "
                 + "wm size reset 2>/dev/null; wm density reset 2>/dev/null; cmd netpolicy set restrict-background false 2>/dev/null; "
                 + "settings put global heads_up_notifications_enabled 1 2>/dev/null; settings put global disable_window_blurs 0 2>/dev/null; "
                 + "settings put global window_animation_scale 1.0 2>/dev/null; settings put global transition_animation_scale 1.0 2>/dev/null; settings put global animator_duration_scale 1.0 2>/dev/null; "
-                + "cmd power set-fixed-performance-mode-enabled false 2>/dev/null; true"
+                + "(cmd power set-fixed-performance-mode-enabled false 2>/dev/null || true) && echo __TERMON_RESET_OK__"
             );
-            return true;
+            return out != null && !out.startsWith("Error:") && out.contains("__TERMON_RESET_OK__");
         }
         return false;
     }

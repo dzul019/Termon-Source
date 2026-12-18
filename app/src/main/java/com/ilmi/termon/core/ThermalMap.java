@@ -123,6 +123,40 @@ public class ThermalMap {
         }
         if (bestCpu == null) bestCpu = firstReadableValid;
 
+        if (bestCpu == null && RootHandler.isRooted()) {
+            String out = RootHandler.executeCommand("for z in /sys/class/thermal/thermal_zone*; do t=$(cat \"$z/type\" 2>/dev/null); v=$(cat \"$z/temp\" 2>/dev/null); [ -n \"$v\" ] && echo \"$z/temp|$t|$v\"; done");
+            if (out != null && !out.isEmpty()) {
+                int bestRootCpuRank = Integer.MAX_VALUE;
+                int bestRootGpuRank = Integer.MAX_VALUE;
+                String firstRootValid = null;
+                for (String ln : out.split("\n")) {
+                    String[] parts = ln.split("\\|", -1);
+                    if (parts.length < 3) continue;
+                    String zp = parts[0].trim();
+                    String zt = parts[1].trim().toLowerCase(Locale.ROOT);
+                    int tv = parseTempC(parts[2].trim());
+                    if (tv <= 0 || zp.contains("..") || !zp.matches("^/sys/[a-zA-Z0-9._/-]+$")) continue;
+                    if (isExcludedZone(zt)) continue;
+                    if (firstRootValid == null) firstRootValid = zp;
+                    for (int i = 0; i < CPU_KEYWORDS.length; i++) {
+                        if (zt.contains(CPU_KEYWORDS[i]) && i < bestRootCpuRank) {
+                            bestRootCpuRank = i;
+                            bestCpu = zp;
+                            break;
+                        }
+                    }
+                    for (int i = 0; i < GPU_KEYWORDS.length; i++) {
+                        if (zt.contains(GPU_KEYWORDS[i]) && i < bestRootGpuRank) {
+                            bestRootGpuRank = i;
+                            bestGpu = zp;
+                            break;
+                        }
+                    }
+                }
+                if (bestCpu == null) bestCpu = firstRootValid;
+            }
+        }
+
         cachedCpuPath = bestCpu;
         cachedGpuPath = bestGpu;
         scanned = (bestCpu != null);
@@ -138,11 +172,13 @@ public class ThermalMap {
         if (path != null) {
             int t = parseTempC(readFirstLine(path));
             if (t > 0) return t;
-            scanned = false;
         }
-        if (RootHandler.isRooted() && path != null && path.matches("^/sys/[a-zA-Z0-9._/-]+$")) {
+        if (RootHandler.isRooted() && path != null && !path.contains("..") && path.matches("^/sys/[a-zA-Z0-9._/-]+$")) {
             int rt = parseTempC(RootHandler.executeCommand("cat '" + path + "' 2>/dev/null"));
             if (rt > 0) return rt;
+        }
+        if (path != null) {
+            scanned = false;
         }
         if (ShizukuBridge.isReady()) {
             int st = AntiFpsDropEngine.readCpuTempViaShizuku();
@@ -157,6 +193,10 @@ public class ThermalMap {
         if (path != null) {
             int t = parseTempC(readFirstLine(path));
             if (t > 0) return t;
+        }
+        if (RootHandler.isRooted() && path != null && !path.contains("..") && path.matches("^/sys/[a-zA-Z0-9._/-]+$")) {
+            int rt = parseTempC(RootHandler.executeCommand("cat '" + path + "' 2>/dev/null"));
+            if (rt > 0) return rt;
         }
         if (ShizukuBridge.isReady()) {
             int st = AntiFpsDropEngine.readGpuTempViaShizuku();

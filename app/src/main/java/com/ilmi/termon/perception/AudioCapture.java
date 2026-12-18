@@ -83,8 +83,12 @@ public class AudioCapture {
 
     public void setRingerMode(int mode) {
         if (audioManager == null) return;
-        audioManager.setRingerMode(mode);
-        Logger.add("[AudioCapture] Ringer mode set to " + getRingerModeName(mode));
+        try {
+            audioManager.setRingerMode(mode);
+            Logger.add("[AudioCapture] Ringer mode set to " + getRingerModeName(mode));
+        } catch (SecurityException e) {
+            Logger.add("[AudioCapture] DND policy access required: " + e.getMessage());
+        }
     }
 
     public void setMediaVolume(int volume) {
@@ -99,25 +103,45 @@ public class AudioCapture {
         if (audioManager == null) return;
         int max = audioManager.getStreamMaxVolume(AudioManager.STREAM_RING);
         int clamped = Math.max(0, Math.min(volume, max));
-        audioManager.setStreamVolume(AudioManager.STREAM_RING, clamped, 0);
-        Logger.add("[AudioCapture] Ring volume set to " + clamped);
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_RING, clamped, 0);
+            Logger.add("[AudioCapture] Ring volume set to " + clamped);
+        } catch (SecurityException e) {
+            Logger.add("[AudioCapture] DND policy access required: " + e.getMessage());
+        }
     }
 
     public void muteAll() {
         if (audioManager == null) return;
-        audioManager.setRingerMode(AudioManager.RINGER_MODE_SILENT);
+        try {
+            audioManager.setRingerMode(AudioManager.RINGER_MODE_SILENT);
+        } catch (SecurityException e) {
+            Logger.add("[AudioCapture] DND policy access required: " + e.getMessage());
+        }
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0);
-        audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0);
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_NOTIFICATION, 0, 0);
+        } catch (SecurityException e) {
+            Logger.add("[AudioCapture] DND policy access required: " + e.getMessage());
+        }
         Logger.add("[AudioCapture] All audio muted");
     }
 
     public void restoreNormal() {
         if (audioManager == null) return;
-        audioManager.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
+        try {
+            audioManager.setRingerMode(AudioManager.RINGER_MODE_NORMAL);
+        } catch (SecurityException e) {
+            Logger.add("[AudioCapture] DND policy access required: " + e.getMessage());
+        }
         int maxMedia = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC);
         int maxRing = audioManager.getStreamMaxVolume(AudioManager.STREAM_RING);
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, maxMedia / 2, 0);
-        audioManager.setStreamVolume(AudioManager.STREAM_RING, maxRing / 2, 0);
+        try {
+            audioManager.setStreamVolume(AudioManager.STREAM_RING, maxRing / 2, 0);
+        } catch (SecurityException e) {
+            Logger.add("[AudioCapture] DND policy access required: " + e.getMessage());
+        }
         Logger.add("[AudioCapture] Audio restored to normal");
     }
 
