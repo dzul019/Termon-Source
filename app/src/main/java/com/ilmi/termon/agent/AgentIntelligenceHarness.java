@@ -3,10 +3,13 @@ package com.ilmi.termon.agent;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -23,9 +26,19 @@ public final class AgentIntelligenceHarness {
 
     private static final int MAX_CACHE_ENTRIES = 96;
     private static volatile String activeSessionId = "default";
-    private static volatile String cachedRepoMapKey = "";
-    private static volatile String cachedRepoMapVal = "";
-    private static volatile long cachedRepoMapAt = 0L;
+    private static final class RepoMapCache {
+        final String key;
+        final String value;
+        final long at;
+
+        RepoMapCache(String key, String value, long at) {
+            this.key = key;
+            this.value = value;
+            this.at = at;
+        }
+    }
+
+    private static volatile RepoMapCache repoMapCache = null;
     private static final java.util.concurrent.atomic.AtomicLong SANDBOX_REV = new java.util.concurrent.atomic.AtomicLong(0L);
 
     private static String normalizeSessionId(String sessionId) {
@@ -52,7 +65,7 @@ public final class AgentIntelligenceHarness {
 
     public static void bumpSandboxRevision() {
         SANDBOX_REV.incrementAndGet();
-        cachedRepoMapAt = 0L;
+        repoMapCache = null;
     }
 
     private static boolean isLocalReadCommand(String low) {
@@ -85,12 +98,18 @@ public final class AgentIntelligenceHarness {
             + "- code_edit: outline, read, write, patch, diff, check_code, dep_impact, code_hubs, rollback, zip, unzip, gh_pull, gh_push\n"
             + "- web_research: web_search, web_read, gh_search, hf_search, yt_transcript, web_screenshot, fetch, download, sub_agents\n"
             + "- device_ctrl: ui_tree, ui_vision, ui_click, ui_tap, ui_type_send, ui_scroll, ui_back, ui_home, app_open, notif_list, vol_set\n"
+            + "- root: root_diag, root_revive_a11y\n"
             + "- deep_inspect" + (deepEnabled ? " (AKTIF)" : " (butuh toggle Deep)") + ": deep_apk_info, deep_apk_strings, deep_file_magic, deep_hex_dump, deep_sqlite_schema, deep_web_headers, deep_sys_ports, deep_sys_procs, deep_sys_dumpsys, deep_sys_logcat, deep_code_audit";
     }
 
     public static String activateToolPacks(Set<String> activePacks, String rawArg, boolean deepEnabled) {
+        return activateToolPacks(activePacks, rawArg, deepEnabled, false, false, false);
+    }
+
+    public static String activateToolPacks(Set<String> activePacks, String rawArg, boolean deepEnabled,
+                                           boolean allowDeviceCtrl, boolean allowRoot, boolean sawUntrustedExternalContent) {
         if (rawArg == null || rawArg.trim().isEmpty()) {
-            return "[activate_tools] Sebutkan paket: code_edit, web_research, device_ctrl, deep_inspect";
+            return "[activate_tools] Sebutkan paket: code_edit, web_research, device_ctrl, root, deep_inspect";
         }
         String[] parts = rawArg.toLowerCase(Locale.US).split("[,\\s]+");
         StringBuilder sb = new StringBuilder("[TOOLS ACTIVATED]\n");
@@ -107,9 +126,23 @@ public final class AgentIntelligenceHarness {
                 added++;
                 sb.append("• web_research: [[RUN]] web_search <query> | web_read <url> | gh_search <repo> | hf_search <query> | yt_transcript <url> | web_screenshot <url> | fetch <url> | download <url> <file> | sub_agents <t1> | <t2> [| <t3> | <t4> | <t5>]\n");
             } else if (pack.equals("device_ctrl") || pack.equals("device")) {
-                activePacks.add("device_ctrl");
-                added++;
-                sb.append("• device_ctrl: [[RUN]] ui_tree | ui_vision | ui_click <teks> | ui_click_idx <no> | ui_type_send <no> <teks> | <kirim> | ui_scroll down|up | ui_back | ui_home | app_open <nama> | notif_list | vol_set <media|ring|alarm|notif> <0-100> | brightness_set <0-100>\n");
+                if (sawUntrustedExternalContent || !allowDeviceCtrl) {
+                    sb.append("• device_ctrl: [CLEAN_ROOM_REFUSED] [TIER 3 APPROVAL REQUIRED] Aktivasi paket device_ctrl membutuhkan persetujuan eksplisit pengguna dan diblokir setelah membaca konten eksternal tidak tepercaya.\n");
+                } else {
+                    activePacks.add("device_ctrl");
+                    added++;
+                    sb.append("• device_ctrl: [[RUN]] ui_tree | ui_vision | ui_click <teks> | ui_click_idx <no> | ui_type_send <no> <teks> | <kirim> | ui_scroll down|up | ui_back | ui_home | app_open <nama> | notif_list | vol_set <media|ring|alarm|notif> <0-100> | brightness_set <0-100>\n");
+                }
+            } else if (pack.equals("root")) {
+                if (sawUntrustedExternalContent || !allowRoot) {
+                    sb.append("• root: [CLEAN_ROOM_REFUSED] [TIER 3 APPROVAL REQUIRED] Aktivasi paket root membutuhkan persetujuan eksplisit pengguna dan diblokir setelah membaca konten eksternal tidak tepercaya.\n");
+                } else if (!com.ilmi.termon.core.RootHandler.isRooted()) {
+                    sb.append("• root: [CLEAN_ROOM_REFUSED] Perangkat tidak memiliki akses root aktif.\n");
+                } else {
+                    activePacks.add("root");
+                    added++;
+                    sb.append("• root: [[RUN]] root_diag | root_revive_a11y\n");
+                }
             } else if (pack.equals("deep_inspect") || pack.equals("deep")) {
                 if (!deepEnabled) {
                     sb.append("• deep_inspect: [CLEAN_ROOM_REFUSED] Aktifkan toggle 'Deep' di Menu Tugas untuk membuka tool deep_*.\n");
@@ -120,8 +153,8 @@ public final class AgentIntelligenceHarness {
                 }
             }
         }
-        if (added == 0 && sb.indexOf("CLEAN_ROOM_REFUSED") < 0) {
-            sb.append("Paket tidak dikenal. Pilihan: code_edit, web_research, device_ctrl, deep_inspect");
+        if (added == 0 && sb.indexOf("CLEAN_ROOM_REFUSED") < 0 && sb.indexOf("TIER 3 APPROVAL REQUIRED") < 0) {
+            sb.append("Paket tidak dikenal. Pilihan: code_edit, web_research, device_ctrl, root, deep_inspect");
         }
         return sb.toString().trim();
     }
@@ -130,11 +163,20 @@ public final class AgentIntelligenceHarness {
         if (sandboxDir == null || !sandboxDir.isDirectory()) return "";
         String key = sandboxDir.getAbsolutePath() + ":" + SANDBOX_REV.get() + ":" + sandboxDir.lastModified() + ":" + maxChars;
         long now = System.currentTimeMillis();
-        if (key.equals(cachedRepoMapKey) && (now - cachedRepoMapAt) < 15000L) {
-            return cachedRepoMapVal;
+        RepoMapCache snap = repoMapCache;
+        if (snap != null && key.equals(snap.key) && (now - snap.at) < 15000L) {
+            return snap.value;
         }
         List<File> files = new ArrayList<>();
-        collectCodeFiles(sandboxDir, files, 60);
+        String sandboxCanon;
+        try {
+            sandboxCanon = sandboxDir.getCanonicalPath();
+        } catch (IOException e) {
+            return "";
+        }
+        Set<String> visitedCanon = new HashSet<>();
+        visitedCanon.add(sandboxCanon);
+        collectCodeFiles(sandboxDir, files, 60, 0, visitedCanon, sandboxCanon);
         if (files.isEmpty()) return "";
         String basePath = sandboxDir.getAbsolutePath();
         StringBuilder sb = new StringBuilder();
@@ -150,23 +192,30 @@ public final class AgentIntelligenceHarness {
             sb.append(rel).append(": ").append(String.join(", ", syms)).append("\n");
         }
         String res = sb.length() > maxChars ? (sb.substring(0, maxChars).trim() + "\n...") : sb.toString().trim();
-        cachedRepoMapKey = key;
-        cachedRepoMapVal = res;
-        cachedRepoMapAt = now;
+        repoMapCache = new RepoMapCache(key, res, now);
         return res;
     }
 
-    private static void collectCodeFiles(File dir, List<File> out, int limit) {
-        if (out.size() >= limit) return;
+    private static void collectCodeFiles(File dir, List<File> out, int limit, int depth, Set<String> visitedCanon, String sandboxCanon) {
+        if (depth > 8 || out.size() >= limit || dir == null) return;
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
             if (out.size() >= limit) break;
+            if (f == null || Files.isSymbolicLink(f.toPath())) continue;
+            String canon;
+            try {
+                canon = f.getCanonicalPath();
+            } catch (IOException e) {
+                continue;
+            }
+            if (!canon.equals(sandboxCanon) && !canon.startsWith(sandboxCanon + File.separator)) continue;
+            if (!visitedCanon.add(canon)) continue;
             String n = f.getName();
             if (CodebaseIntelligence.isIgnoredDir(n)) continue;
             if (f.isDirectory()) {
-                collectCodeFiles(f, out, limit);
-            } else if (f.isFile() && f.length() <= 512 * 1024L && !CodebaseIntelligence.isSensitivePath(f.getAbsolutePath())) {
+                collectCodeFiles(f, out, limit, depth + 1, visitedCanon, sandboxCanon);
+            } else if (f.isFile() && f.length() <= 512 * 1024L && !CodebaseIntelligence.isSensitivePath(canon)) {
                 String low = n.toLowerCase(Locale.US);
                 if (low.endsWith(".java") || low.endsWith(".kt") || low.endsWith(".py")
                         || low.endsWith(".js") || low.endsWith(".ts") || low.endsWith(".cpp") || low.endsWith(".h")) {

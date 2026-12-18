@@ -27,7 +27,8 @@ public class ScreenCapture {
         if (target == null) return false;
         try {
             String path = target.getAbsolutePath().replace("'", "'\\''");
-            String result = RootHandler.executeCommand("screencap -p '" + path + "' && chmod 600 '" + path + "' && echo __OK__");
+            int uid = android.os.Process.myUid();
+            String result = RootHandler.executeCommand("screencap -p '" + path + "' && chown " + uid + ":" + uid + " '" + path + "' && chmod 600 '" + path + "' && echo __OK__");
             if (result == null || !result.contains("__OK__") || !target.exists() || target.length() == 0L) {
                 Logger.add("[Vision] Screenshot failed: " + result);
                 try { target.delete(); } catch (Throwable ignored) {}

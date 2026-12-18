@@ -17,36 +17,47 @@ public class CustomSkillStore {
         public final String tag;
         public final String title;
         public final String instruction;
+        public final boolean warningApproved;
 
         public CustomSkill(String tag, String title, String instruction) {
+            this(tag, title, instruction, false);
+        }
+
+        public CustomSkill(String tag, String title, String instruction, boolean warningApproved) {
             this.tag = tag;
             this.title = title;
             this.instruction = instruction;
+            this.warningApproved = warningApproved;
         }
     }
 
     public static List<CustomSkill> list(Context ctx) {
         List<CustomSkill> snap = cachedSkills;
         if (snap != null) return new ArrayList<>(snap);
-        List<CustomSkill> out = new ArrayList<>();
-        if (ctx == null) return out;
-        String raw = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_JSON, "[]");
-        try {
-            JSONArray arr = new JSONArray(raw);
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject o = arr.optJSONObject(i);
-                if (o == null) continue;
-                String tag = normalizeTag(o.optString("tag", ""));
-                String title = o.optString("title", "").trim();
-                String inst = o.optString("instruction", "").trim();
-                if (!tag.isEmpty() && !inst.isEmpty()) {
-                    out.add(new CustomSkill(tag, title.isEmpty() ? tag : title, inst));
+        synchronized (CustomSkillStore.class) {
+            snap = cachedSkills;
+            if (snap != null) return new ArrayList<>(snap);
+            List<CustomSkill> out = new ArrayList<>();
+            if (ctx == null) return out;
+            String raw = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                .getString(KEY_JSON, "[]");
+            try {
+                JSONArray arr = new JSONArray(raw);
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject o = arr.optJSONObject(i);
+                    if (o == null) continue;
+                    String tag = normalizeTag(o.optString("tag", ""));
+                    String title = o.optString("title", "").trim();
+                    String inst = o.optString("instruction", "").trim();
+                    boolean warningApproved = !o.has("warningApproved") || o.optBoolean("warningApproved", false);
+                    if (!tag.isEmpty() && !inst.isEmpty()) {
+                        out.add(new CustomSkill(tag, title.isEmpty() ? tag : title, inst, warningApproved));
+                    }
                 }
-            }
-        } catch (Throwable ignored) {}
-        cachedSkills = new ArrayList<>(out);
-        return out;
+            } catch (Throwable ignored) {}
+            cachedSkills = new ArrayList<>(out);
+            return out;
+        }
     }
 
     public static String normalizeTag(String raw) {
@@ -107,6 +118,7 @@ public class CustomSkillStore {
         if (scan.hasWarning() && !allowWarnings) {
             return new SaveResult(false, true, scan);
         }
+        boolean warningApproved = allowWarnings && scan.hasWarning();
         List<CustomSkill> cur = list(ctx);
         JSONArray arr = new JSONArray();
         boolean replaced = false;
@@ -117,11 +129,13 @@ public class CustomSkillStore {
                     o.put("tag", tag);
                     o.put("title", (title == null || title.trim().isEmpty()) ? tag : title.trim());
                     o.put("instruction", instruction.trim());
+                    o.put("warningApproved", warningApproved);
                     replaced = true;
                 } else {
                     o.put("tag", sk.tag);
                     o.put("title", sk.title);
                     o.put("instruction", sk.instruction);
+                    o.put("warningApproved", sk.warningApproved);
                 }
                 arr.put(o);
             }
@@ -130,6 +144,7 @@ public class CustomSkillStore {
                 o.put("tag", tag);
                 o.put("title", (title == null || title.trim().isEmpty()) ? tag : title.trim());
                 o.put("instruction", instruction.trim());
+                o.put("warningApproved", warningApproved);
                 arr.put(o);
             }
             ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -152,6 +167,7 @@ public class CustomSkillStore {
                 o.put("tag", sk.tag);
                 o.put("title", sk.title);
                 o.put("instruction", sk.instruction);
+                o.put("warningApproved", sk.warningApproved);
                 arr.put(o);
             }
             ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -179,8 +195,8 @@ public class CustomSkillStore {
             }
             if (hit) {
                 SkillSecurityScanner.ScanResult loadScan = SkillSecurityScanner.scan(sk.tag + " " + sk.title, sk.instruction);
-                if (loadScan.isBlocked()) {
-                    com.ilmi.termon.Logger.add("[CustomSkillStore] Quarantined CRITICAL custom skill at load: " + sk.tag);
+                if (loadScan.isBlocked() || (loadScan.hasWarning() && !sk.warningApproved)) {
+                    com.ilmi.termon.Logger.add("[CustomSkillStore] Quarantined unsafe custom skill at load: " + sk.tag + " (" + loadScan.toCompactSummary() + ")");
                     continue;
                 }
                 String inst = sk.instruction.length() > 1500 ? sk.instruction.substring(0, 1500) + "..." : sk.instruction;

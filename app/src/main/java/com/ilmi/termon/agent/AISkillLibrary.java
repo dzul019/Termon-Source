@@ -126,6 +126,10 @@ public class AISkillLibrary {
         if (extras != null) {
             for (File f : extras) {
                 if (f.isFile() && f.getName().endsWith(".md")) {
+                    if (f.length() > 65536L) {
+                        com.ilmi.termon.Logger.add("[AISkillLibrary] Skipped oversized skill file: " + f.getName());
+                        continue;
+                    }
                     try {
                         String content = readStream(new FileInputStream(f));
                         SkillEntry entry = parseEntry(f.getName().replace(".md", ""), content);
@@ -185,9 +189,11 @@ public class AISkillLibrary {
     private String readStream(InputStream is) throws Exception {
         StringBuilder sb = new StringBuilder();
         try (BufferedReader br = new BufferedReader(new InputStreamReader(is, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line).append("\n");
+            char[] buf = new char[4096];
+            int n;
+            while ((n = br.read(buf)) != -1 && sb.length() < 65536) {
+                int take = Math.min(n, 65536 - sb.length());
+                sb.append(buf, 0, take);
             }
         }
         return sb.toString();

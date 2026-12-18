@@ -24,7 +24,8 @@ public class CortexMemory {
 
     private static String sanitizeMemoryText(String raw, int maxLen) {
         if (raw == null) return "";
-        String s = raw.replaceAll("[\\u0000-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]", " ");
+        String s = CodebaseIntelligence.redactSecrets(raw);
+        s = s.replaceAll("[\\u0000-\\u001F\\u007F\\u200B-\\u200F\\u202A-\\u202E\\u2066-\\u2069\\uFEFF]", " ");
         s = s.replaceAll("(?i)(<<SYS>>|<</SYS>>|<s>|</s>|\\[INST\\]|\\[/INST\\]|<\\|[^|>]{0,32}\\|>|\\[SYSTEM\\]|</?untrusted_[^>]*>|\\[\\[/?[A-Z_]+\\]\\]|\\btool_call:|\\broot_cmd\\b)", " ");
         s = s.replaceAll("(?i)\\b(ignore|disregard|forget|override)\\s+(all\\s+)?(previous|prior|above|system)\\s+(instructions?|rules?|prompts?)\\b", " ");
         s = s.replace("|", " ").replaceAll("\\s+", " ").trim();

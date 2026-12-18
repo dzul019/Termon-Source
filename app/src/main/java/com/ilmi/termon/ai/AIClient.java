@@ -14,9 +14,26 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 
 public class AIClient {
+    private static final int MAX_RESPONSE_CHARS = 512 * 1024;
+    private static final int MAX_ERROR_CHARS = 8192;
+
+    private static String buildJsonResponse(String message) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("response", message != null ? message : "");
+            return obj.toString();
+        } catch (Exception ignored) {
+            return "{\"response\":\"Error\"}";
+        }
+    }
+
     public static String ask(String prompt) {
         if(!AIConfig.AI_ENABLED) {
             return "{\"response\":\"AI Agent sedang nonaktif.\"}";
+        }
+
+        if(prompt == null || prompt.trim().isEmpty()) {
+            return buildJsonResponse("");
         }
 
         if(UserPreferenceTracker.shouldAvoid(prompt)) {
@@ -26,14 +43,23 @@ public class AIClient {
         CortexMemory.cleanupExpired();
         SmartMemory.cleanupExpired();
 
-        if(prompt.toLowerCase(Locale.ROOT).contains("nama") && prompt.toLowerCase(Locale.ROOT).contains("bukan")) {
+        String lower = prompt.toLowerCase(Locale.ROOT);
+
+        if(lower.contains("nama") && lower.contains("bukan")) {
             String[] parts = prompt.split("bukan");
             if(parts.length > 1) {
                 SmartMemory.saveUserName(parts[1].trim());
             }
         }
 
-        if(prompt.toLowerCase(Locale.ROOT).contains("suka") || prompt.toLowerCase(Locale.ROOT).contains("aku suka")) {
+        if(lower.contains("tidak suka") || lower.contains("ga suka")) {
+            String topic = extractTopic(prompt);
+            if(!topic.isEmpty()) {
+                UserPreferenceTracker.addDislike(topic);
+                UserPreferenceTracker.addAvoidTopic(topic);
+                CortexMemory.add("User tidak suka: " + topic, true);
+            }
+        } else if(lower.contains("suka") || lower.contains("aku suka")) {
             String topic = extractTopic(prompt);
             if(!topic.isEmpty()) {
                 UserPreferenceTracker.addLike(topic);
@@ -41,21 +67,12 @@ public class AIClient {
             }
         }
 
-        if(prompt.toLowerCase(Locale.ROOT).contains("tidak suka") || prompt.toLowerCase(Locale.ROOT).contains("ga suka")) {
-            String topic = extractTopic(prompt);
-            if(!topic.isEmpty()) {
-                UserPreferenceTracker.addDislike(topic);
-                UserPreferenceTracker.addAvoidTopic(topic);
-                CortexMemory.add("User tidak suka: " + topic, true);
-            }
-        }
-
         SmartMemory.addShortTerm(prompt);
         CortexMemory.add(prompt, false);
 
-        String smartContext = SmartMemory.buildContext();
-        String cortexContext = AIConfig.CORTEX_ENABLED ? CortexMemory.buildFullContext() : "";
-        String prefContext = UserPreferenceTracker.buildPreferenceContext();
+        String smartContext = com.ilmi.termon.agent.CodebaseIntelligence.redactSecrets(SmartMemory.buildContext());
+        String cortexContext = AIConfig.CORTEX_ENABLED ? com.ilmi.termon.agent.CodebaseIntelligence.redactSecrets(CortexMemory.buildFullContext()) : "";
+        String prefContext = com.ilmi.termon.agent.CodebaseIntelligence.redactSecrets(UserPreferenceTracker.buildPreferenceContext());
 
         String systemPrompt = AIConfig.SYSTEM_PROMPT + "\n\n" + smartContext + "\n" + cortexContext + "\n" + prefContext;
         String fullPrompt = systemPrompt + "\n\nUser: " + prompt;
@@ -68,7 +85,8 @@ public class AIClient {
             }
         }
         catch(Exception e) {
-            return "{\"response\":\"Error: " + e.getMessage() + "\"}";
+            String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
+            return buildJsonResponse("Error: " + com.ilmi.termon.agent.CodebaseIntelligence.redactSecrets(msg));
         }
     }
 
@@ -82,10 +100,14 @@ public class AIClient {
     }
 
     private static String askUserApi(String prompt) throws Exception {
+        if (!"cohere".equalsIgnoreCase(AIConfig.USER_PROVIDER)) {
+            return buildJsonResponse("Unsupported provider for AIClient");
+        }
         HttpURLConnection conn = null;
         try {
             URL url = new URL("https://api.cohere.ai/v1/chat");
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(45000);
             conn.setRequestMethod("POST");
@@ -116,8 +138,15 @@ public class AIClient {
             if (workerUrl == null || workerUrl.isEmpty()) {
                 return "{\"response\":\"Worker URL tidak tersedia. Pastikan native library terinisialisasi.\"}";
             }
-            URL url = new URL(workerUrl);
+            java.net.URI u = new java.net.URI(workerUrl.trim());
+            if (!"https".equalsIgnoreCase(u.getScheme())
+                || u.getHost() == null || u.getHost().trim().isEmpty()
+                || u.getUserInfo() != null) {
+                return buildJsonResponse("Worker URL tidak valid.");
+            }
+            URL url = u.toURL();
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(15000);
             conn.setReadTimeout(45000);
             conn.setRequestMethod("POST");
@@ -139,13 +168,27 @@ public class AIClient {
     }
 
     private static String readResponse(HttpURLConnection conn) throws Exception {
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream()))) {
+        int code = conn.getResponseCode();
+        boolean ok = code >= 200 && code < 300;
+        java.io.InputStream stream = ok ? conn.getInputStream() : conn.getErrorStream();
+        if (stream == null) {
+            return ok ? "" : buildJsonResponse("HTTP " + code);
+        }
+        int maxChars = ok ? MAX_RESPONSE_CHARS : MAX_ERROR_CHARS;
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
             StringBuilder sb = new StringBuilder();
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line);
+            char[] buf = new char[2048];
+            int n;
+            while ((n = br.read(buf)) != -1 && sb.length() < maxChars) {
+                int take = Math.min(n, maxChars - sb.length());
+                sb.append(buf, 0, take);
             }
-            return sb.toString();
+            String body = sb.toString();
+            if (!ok) {
+                String trimmed = com.ilmi.termon.agent.CodebaseIntelligence.redactSecrets(body.trim());
+                return buildJsonResponse("HTTP " + code + (trimmed.isEmpty() ? "" : (": " + trimmed)));
+            }
+            return body;
         }
     }
 }

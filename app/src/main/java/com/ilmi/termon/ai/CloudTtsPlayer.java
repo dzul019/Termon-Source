@@ -12,10 +12,15 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
@@ -32,7 +37,11 @@ public class CloudTtsPlayer {
     private static final AtomicBoolean STOPPED = new AtomicBoolean(false);
     private static final java.util.concurrent.atomic.AtomicLong PLAY_GEN = new java.util.concurrent.atomic.AtomicLong(0L);
     private static final Object PLAYER_LOCK = new Object();
+    private static final Object STATE_LOCK = new Object();
+    private static final Set<EdgeTtsClient> ACTIVE_CLIENTS = ConcurrentHashMap.newKeySet();
+    private static final Set<Future<?>> ACTIVE_FUTURES = ConcurrentHashMap.newKeySet();
     private static volatile MediaPlayer activePlayer = null;
+    private static volatile Object activeWaitLock = null;
     private static volatile boolean playing = false;
 
     public interface Callback {
@@ -46,15 +55,37 @@ public class CloudTtsPlayer {
     }
 
     public static void stop() {
-        PLAY_GEN.incrementAndGet();
-        STOPPED.set(true);
-        playing = false;
+        synchronized (STATE_LOCK) {
+            STOPPED.set(true);
+            PLAY_GEN.incrementAndGet();
+            playing = false;
+        }
+        List<EdgeTtsClient> clients = new ArrayList<>(ACTIVE_CLIENTS);
+        ACTIVE_CLIENTS.clear();
+        for (EdgeTtsClient client : clients) {
+            if (client != null) {
+                try { client.stop(); } catch (Throwable ignored) {}
+            }
+        }
+        List<Future<?>> futures = new ArrayList<>(ACTIVE_FUTURES);
+        ACTIVE_FUTURES.clear();
+        for (Future<?> f : futures) {
+            if (f != null) {
+                try { f.cancel(true); } catch (Throwable ignored) {}
+            }
+        }
         synchronized (PLAYER_LOCK) {
             MediaPlayer mp = activePlayer;
             if (mp != null) {
+                activePlayer = null;
                 try { mp.stop(); } catch (Throwable ignored) {}
                 try { mp.release(); } catch (Throwable ignored) {}
-                activePlayer = null;
+            }
+        }
+        Object wl = activeWaitLock;
+        if (wl != null) {
+            synchronized (wl) {
+                wl.notifyAll();
             }
         }
     }
@@ -66,38 +97,63 @@ public class CloudTtsPlayer {
             if (cb != null) cb.onFallbackDevice();
             return;
         }
-        final long myGen = PLAY_GEN.incrementAndGet();
+        final long myGen;
+        synchronized (STATE_LOCK) {
+            myGen = PLAY_GEN.incrementAndGet();
+            STOPPED.set(false);
+        }
         final Context appCtx = ctx.getApplicationContext();
         final float effectiveSpeed = speed > 0.5f ? Math.max(0.95f, Math.min(1.38f, speed * 1.12f)) : 1.16f;
-        STOPPED.set(false);
         PLAY_EXEC.execute(() -> {
+            Future<File> curFuture = null;
             Future<File> nextFuture = null;
             try {
                 if (STOPPED.get() || PLAY_GEN.get() != myGen) return;
                 List<SpokenNarrator.Segment> rawSegs = SpokenNarrator.buildSegments(appCtx, rawMarkdown, false);
                 List<SpokenNarrator.Segment> segs = mergeFastStartSegments(rawSegs, 95, 240);
+                if (STOPPED.get() || PLAY_GEN.get() != myGen) return;
                 if (segs.isEmpty()) {
-                    if (cb != null && PLAY_GEN.get() == myGen) cb.onCompleted();
+                    if (cb != null && !STOPPED.get() && PLAY_GEN.get() == myGen) cb.onCompleted();
                     return;
                 }
-                playing = true;
-                if (cb != null) cb.onStarted();
+                boolean started = false;
+                synchronized (STATE_LOCK) {
+                    if (STOPPED.get() || PLAY_GEN.get() != myGen) return;
+                    playing = true;
+                    started = true;
+                }
+                if (started && cb != null && !STOPPED.get() && PLAY_GEN.get() == myGen) {
+                    cb.onStarted();
+                }
 
-                Future<File> curFuture = submitXiaoxiaoFetch(appCtx, segs.get(0), effectiveSpeed, myGen);
+                curFuture = submitSegmentFetch(appCtx, segs.get(0), mode, effectiveSpeed, myGen);
 
                 for (int i = 0; i < segs.size(); i++) {
-                    if (STOPPED.get() || PLAY_GEN.get() != myGen) break;
+                    if (STOPPED.get() || PLAY_GEN.get() != myGen) {
+                        discardFuture(curFuture);
+                        curFuture = null;
+                        discardFuture(nextFuture);
+                        nextFuture = null;
+                        break;
+                    }
                     SpokenNarrator.Segment seg = segs.get(i);
                     if (i + 1 < segs.size()) {
-                        nextFuture = submitXiaoxiaoFetch(appCtx, segs.get(i + 1), effectiveSpeed, myGen);
+                        nextFuture = submitSegmentFetch(appCtx, segs.get(i + 1), mode, effectiveSpeed, myGen);
                     } else {
                         nextFuture = null;
                     }
 
                     File audioFile = null;
                     try {
-                        audioFile = curFuture != null ? curFuture.get() : null;
-                    } catch (Throwable ignored) {}
+                        audioFile = curFuture != null ? curFuture.get(20, TimeUnit.SECONDS) : null;
+                    } catch (Throwable ignored) {
+                        if (curFuture != null) {
+                            try { curFuture.cancel(true); } catch (Throwable ignored2) {}
+                        }
+                    } finally {
+                        if (curFuture != null) ACTIVE_FUTURES.remove(curFuture);
+                    }
+                    curFuture = null;
 
                     if (audioFile == null || STOPPED.get() || PLAY_GEN.get() != myGen) {
                         if (audioFile != null) {
@@ -107,11 +163,12 @@ public class CloudTtsPlayer {
                             playing = false;
                             if (cb != null) cb.onFallbackDevice();
                         }
-                        if (nextFuture != null) nextFuture.cancel(true);
+                        discardFuture(nextFuture);
+                        nextFuture = null;
                         return;
                     }
 
-                    playFileBlocking(audioFile, effectiveSpeed);
+                    playFileBlocking(audioFile, effectiveSpeed, myGen);
                     try { audioFile.delete(); } catch (Throwable ignored) {}
 
                     if (!STOPPED.get() && PLAY_GEN.get() == myGen && i + 1 < segs.size()) {
@@ -120,84 +177,194 @@ public class CloudTtsPlayer {
                     curFuture = nextFuture;
                     nextFuture = null;
                 }
-                if (PLAY_GEN.get() == myGen) {
+                if (!STOPPED.get() && PLAY_GEN.get() == myGen) {
                     playing = false;
                     if (cb != null) cb.onCompleted();
                 }
             } catch (Throwable ex) {
-                if (nextFuture != null) nextFuture.cancel(true);
                 if (PLAY_GEN.get() == myGen) {
                     playing = false;
                     if (!STOPPED.get() && cb != null) cb.onFallbackDevice();
                 }
+            } finally {
+                synchronized (STATE_LOCK) {
+                    if (PLAY_GEN.get() == myGen || STOPPED.get()) {
+                        playing = false;
+                    }
+                }
+                discardFuture(curFuture);
+                discardFuture(nextFuture);
             }
         });
     }
 
+    private static void discardFuture(Future<File> f) {
+        if (f == null) return;
+        ACTIVE_FUTURES.remove(f);
+        boolean cancelled = false;
+        try {
+            cancelled = f.cancel(true);
+        } catch (Throwable ignored) {}
+        if (!cancelled && f.isDone() && !f.isCancelled()) {
+            try {
+                File tmp = f.get(1, TimeUnit.SECONDS);
+                if (tmp != null) tmp.delete();
+            } catch (Throwable ignored) {}
+        }
+    }
+
+    private static String resolveApiVoice(String mode) {
+        if (MODE_API_NOVA.equalsIgnoreCase(mode)) return "nova";
+        if (MODE_API_SHIMMER.equalsIgnoreCase(mode)) return "shimmer";
+        if (MODE_API_ONYX.equalsIgnoreCase(mode)) return "onyx";
+        return null;
+    }
+
+    private static Future<File> submitSegmentFetch(Context appCtx, SpokenNarrator.Segment seg, String mode, float speed, long expectedGen) {
+        String apiVoice = resolveApiVoice(mode);
+        if (apiVoice != null) {
+            String rawText = seg != null ? seg.text : null;
+            return submitFetch(appCtx, rawText, true, apiVoice, speed, expectedGen);
+        }
+        return submitXiaoxiaoFetch(appCtx, seg, speed, expectedGen);
+    }
+
+    private static Future<File> trackFuture(Future<File> future, long expectedGen) {
+        if (future != null) {
+            ACTIVE_FUTURES.add(future);
+            if (STOPPED.get() || PLAY_GEN.get() != expectedGen) {
+                ACTIVE_FUTURES.remove(future);
+                try { future.cancel(true); } catch (Throwable ignored) {}
+            }
+        }
+        return future;
+    }
+
     private static Future<File> submitXiaoxiaoFetch(Context appCtx, SpokenNarrator.Segment seg, float speed, long expectedGen) {
-        return FETCH_EXEC.submit(() -> {
-            if (STOPPED.get() || PLAY_GEN.get() != expectedGen || seg == null) return null;
+        Future<File> future = FETCH_EXEC.submit(() -> {
+            if (STOPPED.get() || PLAY_GEN.get() != expectedGen || Thread.currentThread().isInterrupted() || seg == null) return null;
             String chunk = seg.text != null ? seg.text.trim() : "";
             if (chunk.isEmpty()) return null;
             float segRate = Math.max(0.88f, Math.min(1.38f, speed * seg.rateMul * 1.04f));
             float cutePitch = Math.max(1.06f, Math.min(1.22f, seg.pitchMul * 1.12f));
-            byte[] mp3Bytes = EdgeTtsClient.synthesizeXiaoxiaoMp3(chunk, segRate, cutePitch, true);
+            EdgeTtsClient client = new EdgeTtsClient();
+            ACTIVE_CLIENTS.add(client);
+            if (STOPPED.get() || PLAY_GEN.get() != expectedGen || Thread.currentThread().isInterrupted()) {
+                ACTIVE_CLIENTS.remove(client);
+                try { client.stop(); } catch (Throwable ignored) {}
+                return null;
+            }
+            byte[] mp3Bytes;
+            try {
+                mp3Bytes = client.synthesizeXiaoxiao(chunk, segRate, cutePitch, true);
+            } finally {
+                ACTIVE_CLIENTS.remove(client);
+                try { client.stop(); } catch (Throwable ignored) {}
+            }
+            if (STOPPED.get() || PLAY_GEN.get() != expectedGen || Thread.currentThread().isInterrupted()) return null;
             if (mp3Bytes != null && mp3Bytes.length >= 256) {
                 File out = new File(appCtx.getCacheDir(), "tts_xiao_" + System.nanoTime() + ".mp3");
-                try (FileOutputStream fos = new FileOutputStream(out)) {
-                    fos.write(mp3Bytes);
+                try {
+                    try (FileOutputStream fos = new FileOutputStream(out)) {
+                        fos.write(mp3Bytes);
+                    }
+                    if (STOPPED.get() || PLAY_GEN.get() != expectedGen || Thread.currentThread().isInterrupted()) {
+                        try { out.delete(); } catch (Throwable ignored) {}
+                        return null;
+                    }
+                    return out;
+                } catch (Throwable t) {
+                    try { out.delete(); } catch (Throwable ignored) {}
+                    return null;
                 }
-                return out;
             }
             return null;
         });
+        return trackFuture(future, expectedGen);
     }
 
-    private static Future<File> submitFetch(Context appCtx, String rawText, boolean useApi, String apiVoice, float speed) {
-        return FETCH_EXEC.submit(() -> {
-            if (STOPPED.get()) return null;
+    private static Future<File> submitFetch(Context appCtx, String rawText, boolean useApi, String apiVoice, float speed, long expectedGen) {
+        Future<File> future = FETCH_EXEC.submit(() -> {
+            if (STOPPED.get() || PLAY_GEN.get() != expectedGen || Thread.currentThread().isInterrupted()) return null;
             String chunk = rawText != null ? rawText.trim() : "";
             if (chunk.isEmpty()) return null;
             if (chunk.length() > 175 && !useApi) {
-                chunk = chunk.substring(0, 175);
+                chunk = truncateForCloudTts(chunk, 175);
             }
             File f = useApi
-                ? fetchApiSpeech(appCtx, chunk, apiVoice, speed)
-                : fetchCloudIdSpeech(appCtx, chunk);
-            if (f == null && useApi && !STOPPED.get()) {
-                f = fetchCloudIdSpeech(appCtx, chunk);
+                ? fetchApiSpeech(appCtx, chunk, apiVoice, speed, expectedGen)
+                : fetchCloudIdSpeech(appCtx, chunk, expectedGen);
+            if (f == null && useApi && !STOPPED.get() && PLAY_GEN.get() == expectedGen && !Thread.currentThread().isInterrupted()) {
+                f = fetchCloudIdSpeech(appCtx, chunk, expectedGen);
+            }
+            if (f != null && (STOPPED.get() || PLAY_GEN.get() != expectedGen || Thread.currentThread().isInterrupted() || f.length() <= 300L)) {
+                try { f.delete(); } catch (Throwable ignored) {}
+                return null;
             }
             return f;
         });
+        return trackFuture(future, expectedGen);
     }
 
-    private static File fetchCloudIdSpeech(Context ctx, String text) {
+    private static String truncateForCloudTts(String text, int maxLen) {
+        if (text == null) return "";
+        String trimmed = text.trim();
+        if (trimmed.length() <= maxLen) return trimmed;
+        int cut = trimmed.lastIndexOf(' ', maxLen);
+        if (cut > maxLen / 2) {
+            return trimmed.substring(0, cut).trim();
+        }
+        return trimmed.substring(0, maxLen).trim();
+    }
+
+    private static File fetchCloudIdSpeech(Context ctx, String text, long expectedGen) {
         HttpURLConnection conn = null;
+        File out = null;
         try {
-            String q = URLEncoder.encode(text, "UTF-8");
+            String safeText = truncateForCloudTts(text, 175);
+            if (safeText.isEmpty()) return null;
+            String q = URLEncoder.encode(safeText, "UTF-8");
             String urlStr = "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=id&q=" + q;
             conn = (HttpURLConnection) new URL(urlStr).openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(8000);
             conn.setReadTimeout(10000);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14)");
             if (conn.getResponseCode() != 200) return null;
-            File out = new File(ctx.getCacheDir(), "tts_cloud_" + System.nanoTime() + ".mp3");
+            out = new File(ctx.getCacheDir(), "tts_cloud_" + System.nanoTime() + ".mp3");
+            long total = 0L;
+            boolean exceeded = false;
             try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(out)) {
                 byte[] buf = new byte[8192];
                 int r;
-                while (!STOPPED.get() && (r = in.read(buf)) != -1) fos.write(buf, 0, r);
+                while (!STOPPED.get() && PLAY_GEN.get() == expectedGen && !Thread.currentThread().isInterrupted() && (r = in.read(buf)) != -1) {
+                    total += r;
+                    if (total > 5L * 1024L * 1024L) {
+                        exceeded = true;
+                        break;
+                    }
+                    fos.write(buf, 0, r);
+                }
             }
-            return out.length() > 300L ? out : null;
+            if (exceeded || STOPPED.get() || PLAY_GEN.get() != expectedGen || Thread.currentThread().isInterrupted() || out.length() <= 300L) {
+                try { out.delete(); } catch (Throwable ignored) {}
+                return null;
+            }
+            return out;
         } catch (Throwable ignored) {
+            if (out != null) {
+                try { out.delete(); } catch (Throwable ignored2) {}
+            }
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
     }
 
-    private static File fetchApiSpeech(Context ctx, String text, String voice, float speed) {
+    private static File fetchApiSpeech(Context ctx, String text, String voice, float speed, long expectedGen) {
         HttpURLConnection conn = null;
+        File out = null;
         try {
             String prov = AIConfig.getEffectiveProvider();
             String key = AIConfig.USER_API_KEY;
@@ -207,11 +374,20 @@ public class CloudTtsPlayer {
                 base = "https://api.openai.com/v1";
             } else if (AIConfig.PROVIDER_CUSTOM.equals(prov) && AIConfig.USER_BASE_URL != null && !AIConfig.USER_BASE_URL.trim().isEmpty()) {
                 base = AIConfig.USER_BASE_URL.trim();
+                java.net.URI u = new java.net.URI(base);
+                if (!"https".equalsIgnoreCase(u.getScheme())
+                        || u.getHost() == null || u.getHost().isEmpty()
+                        || u.getUserInfo() != null
+                        || u.getQuery() != null
+                        || u.getFragment() != null) {
+                    return null;
+                }
                 if (base.endsWith("/")) base = base.substring(0, base.length() - 1);
             } else {
                 return null;
             }
             conn = (HttpURLConnection) new URL(base + "/audio/speech").openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setDoOutput(true);
             conn.setConnectTimeout(8000);
@@ -227,31 +403,43 @@ public class CloudTtsPlayer {
                 os.write(body.toString().getBytes(StandardCharsets.UTF_8));
             }
             if (conn.getResponseCode() != 200) return null;
-            File out = new File(ctx.getCacheDir(), "tts_api_" + System.nanoTime() + ".mp3");
+            out = new File(ctx.getCacheDir(), "tts_api_" + System.nanoTime() + ".mp3");
+            long total = 0L;
+            boolean exceeded = false;
             try (InputStream in = conn.getInputStream(); FileOutputStream fos = new FileOutputStream(out)) {
                 byte[] buf = new byte[8192];
                 int r;
-                while (!STOPPED.get() && (r = in.read(buf)) != -1) fos.write(buf, 0, r);
+                while (!STOPPED.get() && PLAY_GEN.get() == expectedGen && !Thread.currentThread().isInterrupted() && (r = in.read(buf)) != -1) {
+                    total += r;
+                    if (total > 5L * 1024L * 1024L) {
+                        exceeded = true;
+                        break;
+                    }
+                    fos.write(buf, 0, r);
+                }
             }
-            return out.length() > 300L ? out : null;
+            if (exceeded || STOPPED.get() || PLAY_GEN.get() != expectedGen || Thread.currentThread().isInterrupted() || out.length() <= 300L) {
+                try { out.delete(); } catch (Throwable ignored) {}
+                return null;
+            }
+            return out;
         } catch (Throwable ignored) {
+            if (out != null) {
+                try { out.delete(); } catch (Throwable ignored2) {}
+            }
             return null;
         } finally {
             if (conn != null) conn.disconnect();
         }
     }
 
-    private static void playFileBlocking(File file, float speed) {
+    private static void playFileBlocking(File file, float speed, long expectedGen) {
+        if (STOPPED.get() || PLAY_GEN.get() != expectedGen) return;
         final Object lock = new Object();
         final boolean[] done = {false};
         MediaPlayer mp = new MediaPlayer();
-        synchronized (PLAYER_LOCK) {
-            if (STOPPED.get()) {
-                try { mp.release(); } catch (Throwable ignored) {}
-                return;
-            }
-            activePlayer = mp;
-        }
+        boolean published = false;
+        activeWaitLock = lock;
         try {
             mp.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -273,19 +461,32 @@ public class CloudTtsPlayer {
                 synchronized (lock) { done[0] = true; lock.notifyAll(); }
                 return true;
             });
-            mp.start();
+            synchronized (PLAYER_LOCK) {
+                if (STOPPED.get() || PLAY_GEN.get() != expectedGen) {
+                    try { mp.release(); } catch (Throwable ignored) {}
+                    return;
+                }
+                activePlayer = mp;
+                published = true;
+                mp.start();
+            }
             synchronized (lock) {
-                while (!done[0] && !STOPPED.get()) {
+                while (!done[0] && !STOPPED.get() && PLAY_GEN.get() == expectedGen) {
                     try { lock.wait(100L); } catch (InterruptedException ignored) { break; }
                 }
             }
         } catch (Throwable ignored) {
         } finally {
+            if (activeWaitLock == lock) activeWaitLock = null;
             synchronized (PLAYER_LOCK) {
-                if (activePlayer == mp) activePlayer = null;
+                if (activePlayer == mp) {
+                    activePlayer = null;
+                    try { mp.stop(); } catch (Throwable ignored) {}
+                    try { mp.release(); } catch (Throwable ignored) {}
+                } else if (!published) {
+                    try { mp.release(); } catch (Throwable ignored) {}
+                }
             }
-            try { mp.stop(); } catch (Throwable ignored) {}
-            try { mp.release(); } catch (Throwable ignored) {}
         }
     }
 

@@ -132,7 +132,7 @@ public class RateLimiter {
         }
     }
 
-    public long getWaitTime(String key) {
+    public synchronized long getWaitTime(String key) {
         RateLimit limit = limits.get(key);
         if (limit == null) return 0;
 
@@ -150,28 +150,28 @@ public class RateLimiter {
         return Math.max(0, effectiveInterval - elapsed);
     }
 
-    public void setNightMode(boolean enabled) {
+    public synchronized void setNightMode(boolean enabled) {
         this.nightMode = enabled;
     }
 
-    public void setGlobalMultiplier(double multiplier) {
+    public synchronized void setGlobalMultiplier(double multiplier) {
         this.globalMultiplier = Math.max(0.5, Math.min(3.0, multiplier));
     }
 
-    public void resetStreaks() {
+    public synchronized void resetStreaks() {
         successStreak = 0;
         failureStreak = 0;
         globalMultiplier = 1.0;
     }
 
-    public String getStats(String key) {
+    public synchronized String getStats(String key) {
         RateLimit limit = limits.get(key);
         if (limit == null) return "unknown";
         return "requests=" + limit.totalRequests + " failures=" + limit.totalFailures +
                " streak=" + limit.consecutiveFailures + " cooldown=" + (limit.cooldownUntil > 0);
     }
 
-    public void reset() {
+    public synchronized void reset() {
         for (RateLimit limit : limits.values()) {
             limit.lastRequest = 0;
             limit.consecutiveFailures = 0;

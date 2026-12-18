@@ -65,10 +65,13 @@ public class EdgeTtsClient {
 
     private static volatile long clockSkewSec = 0L;
     public static volatile String lastError = "";
+    private volatile String attemptError = "";
     private final Object playerLock = new Object();
     private MediaPlayer player;
+    private File activePlayFile;
     private long playGeneration = 0L;
     private volatile boolean cancelled = false;
+    private volatile SSLSocket activeSocket = null;
 
     public interface Callback {
         void onStarted();
@@ -89,6 +92,17 @@ public class EdgeTtsClient {
         } catch (Throwable ignored) {}
     }
 
+    private static void closeSocketQuietly(SSLSocket sock) {
+        if (sock == null) return;
+        try {
+            sock.close();
+        } catch (Throwable ignored) {}
+    }
+
+    private boolean isCancelled() {
+        return cancelled || Thread.currentThread().isInterrupted();
+    }
+
     private boolean isGenerationStale(long gen) {
         synchronized (playerLock) {
             return cancelled || playGeneration != gen;
@@ -97,13 +111,23 @@ public class EdgeTtsClient {
 
     public void stop() {
         MediaPlayer old;
+        File oldFile;
+        SSLSocket oldSock;
         synchronized (playerLock) {
             cancelled = true;
             playGeneration++;
             old = player;
             player = null;
+            oldFile = activePlayFile;
+            activePlayFile = null;
+            oldSock = activeSocket;
+            activeSocket = null;
         }
+        closeSocketQuietly(oldSock);
         releasePlayerQuietly(old);
+        if (oldFile != null) {
+            try { oldFile.delete(); } catch (Throwable ignored) {}
+        }
     }
 
     public boolean isPlaying() {
@@ -122,6 +146,8 @@ public class EdgeTtsClient {
 
     public void speakAsync(Context ctx, String text, String voiceName, float rate, float pitch, boolean breathPauses, Callback cb) {
         MediaPlayer old;
+        File oldFile;
+        SSLSocket oldSock;
         final long myGen;
         synchronized (playerLock) {
             playGeneration++;
@@ -129,8 +155,16 @@ public class EdgeTtsClient {
             cancelled = false;
             old = player;
             player = null;
+            oldFile = activePlayFile;
+            activePlayFile = null;
+            oldSock = activeSocket;
+            activeSocket = null;
         }
+        closeSocketQuietly(oldSock);
         releasePlayerQuietly(old);
+        if (oldFile != null) {
+            try { oldFile.delete(); } catch (Throwable ignored) {}
+        }
         if (ctx == null || text == null || text.trim().isEmpty()) {
             if (cb != null) cb.onFallbackNeeded();
             return;
@@ -162,39 +196,51 @@ public class EdgeTtsClient {
                     boolean active;
                     synchronized (playerLock) {
                         active = (player == m);
-                        if (active) player = null;
+                        if (active) {
+                            player = null;
+                            if (activePlayFile == playFile) activePlayFile = null;
+                        }
                     }
                     releasePlayerQuietly(m);
-                    playFile.delete();
+                    try { playFile.delete(); } catch (Throwable ignored) {}
                     if (active && cb != null) cb.onCompleted();
                 });
                 mp.setOnErrorListener((m, what, extra) -> {
                     boolean active;
                     synchronized (playerLock) {
                         active = (player == m);
-                        if (active) player = null;
+                        if (active) {
+                            player = null;
+                            if (activePlayFile == playFile) activePlayFile = null;
+                        }
                     }
                     releasePlayerQuietly(m);
-                    playFile.delete();
+                    try { playFile.delete(); } catch (Throwable ignored) {}
                     if (active && cb != null) cb.onFallbackNeeded();
                     return true;
                 });
                 mp.prepare();
                 MediaPlayer previous = null;
+                File previousFile = null;
                 synchronized (playerLock) {
                     if (cancelled || playGeneration != myGen) {
                         releasePlayerQuietly(mp);
                         mp = null;
-                        playFile.delete();
+                        try { playFile.delete(); } catch (Throwable ignored) {}
                         return;
                     }
                     previous = player;
+                    previousFile = activePlayFile;
                     player = mp;
+                    activePlayFile = playFile;
                     handedOff = true;
                     mp.start();
                 }
                 if (previous != null && previous != mp) {
                     releasePlayerQuietly(previous);
+                }
+                if (previousFile != null && previousFile != playFile) {
+                    try { previousFile.delete(); } catch (Throwable ignored) {}
                 }
                 if (cb != null) cb.onStarted();
             } catch (Throwable t) {
@@ -202,6 +248,7 @@ public class EdgeTtsClient {
                 synchronized (playerLock) {
                     if (mp != null && player == mp) {
                         player = null;
+                        if (activePlayFile == mp3) activePlayFile = null;
                         toRelease = mp;
                     } else if (mp != null && !handedOff) {
                         toRelease = mp;
@@ -418,24 +465,41 @@ public class EdgeTtsClient {
     private static volatile int cachedWorkingVoiceIdx = 0;
 
     public static byte[] synthesizeXiaoxiaoMp3(String text, float rate, float pitch, boolean breathPauses) {
+        return new EdgeTtsClient().synthesizeXiaoxiaoInternal(text, rate, pitch, breathPauses);
+    }
+
+    public byte[] synthesizeXiaoxiao(String text, float rate, float pitch, boolean breathPauses) {
+        return synthesizeXiaoxiaoInternal(text, rate, pitch, breathPauses);
+    }
+
+    private byte[] synthesizeXiaoxiaoInternal(String text, float rate, float pitch, boolean breathPauses) {
+        attemptError = "";
         lastError = "";
         int start = cachedWorkingVoiceIdx;
         for (int step = 0; step < VOICE_FALLBACK_CHAIN.length; step++) {
+            if (isCancelled()) return null;
             int vIdx = (start + step) % VOICE_FALLBACK_CHAIN.length;
             String fullVoice = VOICE_FALLBACK_CHAIN[vIdx][0];
             String lang = VOICE_FALLBACK_CHAIN[vIdx][1];
             for (int attempt = 0; attempt < 2; attempt++) {
+                if (isCancelled()) return null;
+                attemptError = "";
                 try {
-                    EdgeTtsClient c = new EdgeTtsClient();
-                    byte[] res = c.synthesizeMp3WithLang(text, fullVoice, lang, rate, pitch, breathPauses);
+                    byte[] res = this.synthesizeMp3WithLang(text, fullVoice, lang, rate, pitch, breathPauses);
+                    if (isCancelled()) return null;
                     if (res != null && res.length >= 256) {
                         cachedWorkingVoiceIdx = vIdx;
                         return res;
                     }
-                    if (lastError.isEmpty()) lastError = "Audio kosong (0 byte)";
-                    if (!lastError.contains("403")) break;
+                    if (attemptError.isEmpty()) {
+                        attemptError = "Audio kosong (0 byte)";
+                        lastError = attemptError;
+                    }
+                    if (!attemptError.contains("403")) break;
                 } catch (Throwable t) {
-                    lastError = t.getClass().getSimpleName() + ": " + (t.getMessage() != null ? t.getMessage() : "");
+                    if (isCancelled()) return null;
+                    attemptError = t.getClass().getSimpleName() + ": " + (t.getMessage() != null ? t.getMessage() : "");
+                    lastError = attemptError;
                     break;
                 }
             }
@@ -444,10 +508,12 @@ public class EdgeTtsClient {
     }
 
     private byte[] synthesizeMp3(String text, String voice, float rate, float pitch, boolean breathPauses) throws Exception {
-        return synthesizeXiaoxiaoMp3(text, rate, pitch, breathPauses);
+        return synthesizeXiaoxiaoInternal(text, rate, pitch, breathPauses);
     }
 
     private byte[] synthesizeMp3WithLang(String text, String voice, String xmlLang, float rate, float pitch, boolean breathPauses) throws Exception {
+        if (isCancelled()) return null;
+        long deadlineMs = System.currentTimeMillis() + 20_000L;
         String connId = UUID.randomUUID().toString().replace("-", "");
         String gec = generateSecMsGecV2();
         String host = "speech.platform.bing.com";
@@ -458,8 +524,15 @@ public class EdgeTtsClient {
 
         SSLSocketFactory factory = (SSLSocketFactory) SSLSocketFactory.getDefault();
         try (SSLSocket sock = (SSLSocket) factory.createSocket()) {
-            sock.connect(new java.net.InetSocketAddress(host, 443), 8000);
-            sock.setSoTimeout(15000);
+            activeSocket = sock;
+            if (isCancelled()) return null;
+            try {
+            long remConnect = deadlineMs - System.currentTimeMillis();
+            if (remConnect <= 0L || isCancelled()) return null;
+            sock.connect(new java.net.InetSocketAddress(host, 443), (int) Math.min(8000L, remConnect));
+            long remRead = deadlineMs - System.currentTimeMillis();
+            if (remRead <= 0L || isCancelled()) return null;
+            sock.setSoTimeout((int) Math.min(15000L, remRead));
             sock.startHandshake();
             if (!javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(host, sock.getSession())) {
                 throw new javax.net.ssl.SSLPeerUnverifiedException("Hostname verification failed for " + host);
@@ -488,10 +561,11 @@ public class EdgeTtsClient {
             os.flush();
 
             InputStream is = sock.getInputStream();
-            String respHeaders = readHttpHeaders(is);
-            if (!respHeaders.contains("101")) {
-                String firstLine = respHeaders.split("\r?\n")[0].trim();
-                lastError = firstLine.isEmpty() ? "Empty WS response" : firstLine;
+            String respHeaders = readHttpHeaders(is, deadlineMs);
+            String firstLine = respHeaders.split("\r?\n")[0].trim();
+            if (!firstLine.startsWith("HTTP/") || !firstLine.contains(" 101")) {
+                attemptError = firstLine.isEmpty() ? "Empty WS response" : firstLine;
+                lastError = attemptError;
                 adjustClockSkewFromHeaders(respHeaders);
                 return null;
             }
@@ -525,14 +599,19 @@ public class EdgeTtsClient {
             ByteArrayOutputStream audioOut = new ByteArrayOutputStream();
             final int maxAudioBytes = 12 * 1024 * 1024;
             boolean inBinary = false;
-            while (!cancelled && audioOut.size() < maxAudioBytes) {
-                WsFrame f = readWsFrame(is);
+            boolean turnEnded = false;
+            while (!isCancelled() && !Thread.currentThread().isInterrupted() && System.currentTimeMillis() < deadlineMs && audioOut.size() < maxAudioBytes) {
+                long leftMs = deadlineMs - System.currentTimeMillis();
+                if (leftMs <= 0L) break;
+                sock.setSoTimeout((int) Math.max(1L, Math.min(15000L, leftMs)));
+                WsFrame f = readWsFrame(is, deadlineMs);
                 if (f == null) break;
                 if (f.opcode == 8) {
                     if (f.payload.length >= 2) {
                         int closeCode = ((f.payload[0] & 0xFF) << 8) | (f.payload[1] & 0xFF);
                         String reason = f.payload.length > 2 ? new String(f.payload, 2, f.payload.length - 2, StandardCharsets.UTF_8) : "";
-                        lastError = "WS closed (" + closeCode + ")" + (reason.isEmpty() ? "" : (": " + reason));
+                        attemptError = "WS closed (" + closeCode + ")" + (reason.isEmpty() ? "" : (": " + reason));
+                        lastError = attemptError;
                     }
                     break;
                 }
@@ -543,7 +622,10 @@ public class EdgeTtsClient {
                 if (f.opcode == 1) {
                     inBinary = false;
                     String txt = new String(f.payload, StandardCharsets.UTF_8);
-                    if (txt.contains("Path:turn.end")) break;
+                    if (txt.contains("Path:turn.end")) {
+                        turnEnded = true;
+                        break;
+                    }
                 } else if (f.opcode == 2 && f.payload.length > 2) {
                     inBinary = true;
                     int hdrLen = ((f.payload[0] & 0xFF) << 8) | (f.payload[1] & 0xFF);
@@ -555,7 +637,16 @@ public class EdgeTtsClient {
                     audioOut.write(f.payload, 0, f.payload.length);
                 }
             }
+            if (isCancelled() || Thread.currentThread().isInterrupted()) return null;
+            if (!turnEnded && System.currentTimeMillis() >= deadlineMs) {
+                attemptError = "TTS deadline exceeded";
+                lastError = attemptError;
+                return null;
+            }
             return audioOut.toByteArray();
+            } finally {
+                if (activeSocket == sock) activeSocket = null;
+            }
         }
     }
 
@@ -567,10 +658,10 @@ public class EdgeTtsClient {
             .replace("'", "&apos;");
     }
 
-    private static String readHttpHeaders(InputStream is) throws Exception {
+    private static String readHttpHeaders(InputStream is, long deadlineMs) throws Exception {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         int prev3 = 0, prev2 = 0, prev1 = 0, b;
-        while ((b = is.read()) != -1) {
+        while (!Thread.currentThread().isInterrupted() && System.currentTimeMillis() < deadlineMs && (b = is.read()) != -1) {
             baos.write(b);
             if (prev3 == '\r' && prev2 == '\n' && prev1 == '\r' && b == '\n') break;
             prev3 = prev2; prev2 = prev1; prev1 = b;
@@ -592,7 +683,8 @@ public class EdgeTtsClient {
             hdr.write(len & 0xFF);
         } else {
             hdr.write(0x80 | 127);
-            for (int i = 7; i >= 0; i--) hdr.write((len >> (8 * i)) & 0xFF);
+            long longLen = len;
+            for (int i = 7; i >= 0; i--) hdr.write((int) ((longLen >>> (8 * i)) & 0xFFL));
         }
         byte[] mask = new byte[4];
         new SecureRandom().nextBytes(mask);
@@ -628,8 +720,10 @@ public class EdgeTtsClient {
         }
     }
 
-    private static WsFrame readWsFrame(InputStream is) throws Exception {
+    private static WsFrame readWsFrame(InputStream is, long deadlineMs) throws Exception {
+        if (Thread.currentThread().isInterrupted() || System.currentTimeMillis() >= deadlineMs) return null;
         int b1 = is.read();
+        if (Thread.currentThread().isInterrupted() || System.currentTimeMillis() >= deadlineMs) return null;
         int b2 = is.read();
         if (b1 < 0 || b2 < 0) return null;
         int opcode = b1 & 0x0F;
@@ -641,29 +735,33 @@ public class EdgeTtsClient {
             if (hi < 0 || lo < 0) return null;
             len = ((hi & 0xFF) << 8) | (lo & 0xFF);
         } else if (len == 127) {
-            len = 0;
+            len = 0L;
             for (int i = 0; i < 8; i++) {
+                if (Thread.currentThread().isInterrupted() || System.currentTimeMillis() >= deadlineMs) return null;
                 int v = is.read();
                 if (v < 0) return null;
-                len = (len << 8) | (v & 0xFF);
+                len = (len << 8) | (v & 0xFFL);
             }
         }
         byte[] mask = new byte[4];
         if (masked) {
-            readFully(is, mask, 4);
+            readFully(is, mask, 4, deadlineMs);
         }
-        if (len > 4 * 1024 * 1024) return null;
+        if (len < 0L || len > 4L * 1024L * 1024L) return null;
         byte[] payload = new byte[(int) len];
-        readFully(is, payload, (int) len);
+        readFully(is, payload, (int) len, deadlineMs);
         if (masked) {
             for (int i = 0; i < payload.length; i++) payload[i] ^= mask[i % 4];
         }
         return new WsFrame(opcode, payload);
     }
 
-    private static void readFully(InputStream is, byte[] buf, int len) throws Exception {
+    private static void readFully(InputStream is, byte[] buf, int len, long deadlineMs) throws Exception {
         int off = 0;
         while (off < len) {
+            if (Thread.currentThread().isInterrupted() || System.currentTimeMillis() >= deadlineMs) {
+                throw new java.net.SocketTimeoutException("TTS read deadline exceeded");
+            }
             int r = is.read(buf, off, len - off);
             if (r < 0) throw new java.io.EOFException("Unexpected EOF");
             off += r;

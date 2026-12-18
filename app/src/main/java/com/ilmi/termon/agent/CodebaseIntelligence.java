@@ -3,8 +3,10 @@ package com.ilmi.termon.agent;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -33,6 +35,7 @@ public final class CodebaseIntelligence {
         + "|(?<![A-Za-z0-9])[sr]k_(?:live|test)_[A-Za-z0-9]{10,}"
         + "|(?<![A-Za-z0-9])sk-(?:ant-|proj-)?(?=[A-Za-z0-9_-]*[0-9])[A-Za-z0-9_-]{20,}"
         + "|(?<![A-Za-z0-9])AIza[0-9A-Za-z_-]{35}"
+        + "|(?<![A-Za-z0-9])(?:gsk_|hf_|xai-|nvapi-)[A-Za-z0-9_-]{16,}"
         + "|(?<![A-Za-z0-9])eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{2,}\\.[A-Za-z0-9_-]{10,}"
         + "|(?<=\\bBearer )[A-Za-z0-9._~+/=-]{16,}"
         + "|(?<=://)[^\\s/@]*:[^\\s?#]*(?=@[^\\s@/?#]+)"
@@ -93,9 +96,19 @@ public final class CodebaseIntelligence {
             }
         };
 
-    private static volatile String cachedGraphRoot = "";
-    private static volatile long cachedGraphAt = 0L;
-    private static volatile DepGraph cachedGraph = null;
+    private static final class GraphCache {
+        final String root;
+        final DepGraph graph;
+        final long at;
+
+        GraphCache(String root, DepGraph graph, long at) {
+            this.root = root;
+            this.graph = graph;
+            this.at = at;
+        }
+    }
+
+    private static volatile GraphCache graphCache = null;
 
     private static final class DepGraph {
         final List<String> files = new ArrayList<>();
@@ -195,7 +208,7 @@ public final class CodebaseIntelligence {
                 it.remove();
             }
         }
-        cachedGraphAt = 0L;
+        graphCache = null;
     }
 
     public static double similarityScore(String a, String b) {
@@ -236,12 +249,21 @@ public final class CodebaseIntelligence {
         if (root == null || !root.isDirectory()) return new DepGraph();
         String rootKey = root.getAbsolutePath();
         long now = System.currentTimeMillis();
-        if (rootKey.equals(cachedGraphRoot) && cachedGraph != null && (now - cachedGraphAt) < 20_000L) {
-            return cachedGraph;
+        GraphCache snap = graphCache;
+        if (snap != null && rootKey.equals(snap.root) && snap.graph != null && (now - snap.at) < 20_000L) {
+            return snap.graph;
         }
         DepGraph g = new DepGraph();
         List<File> sourceFiles = new ArrayList<>();
-        collectGraphFiles(root, sourceFiles, 160);
+        String sandboxCanon;
+        try {
+            sandboxCanon = root.getCanonicalPath();
+        } catch (IOException e) {
+            return g;
+        }
+        Set<String> visitedCanon = new HashSet<>();
+        visitedCanon.add(sandboxCanon);
+        collectGraphFiles(root, sourceFiles, 160, 0, visitedCanon, sandboxCanon);
         String base = root.getAbsolutePath();
         Map<String, String> stemToRel = new HashMap<>();
         Map<String, String> fqcnToRel = new HashMap<>();
@@ -279,22 +301,29 @@ public final class CodebaseIntelligence {
             }
         }
 
-        cachedGraphRoot = rootKey;
-        cachedGraph = g;
-        cachedGraphAt = now;
+        graphCache = new GraphCache(rootKey, g, now);
         return g;
     }
 
-    private static void collectGraphFiles(File dir, List<File> out, int limit) {
-        if (out.size() >= limit) return;
+    private static void collectGraphFiles(File dir, List<File> out, int limit, int depth, Set<String> visitedCanon, String sandboxCanon) {
+        if (depth > 8 || out.size() >= limit || dir == null) return;
         File[] list = dir.listFiles();
         if (list == null) return;
         for (File f : list) {
             if (out.size() >= limit) break;
+            if (f == null || Files.isSymbolicLink(f.toPath())) continue;
+            String canon;
+            try {
+                canon = f.getCanonicalPath();
+            } catch (IOException e) {
+                continue;
+            }
+            if (!canon.equals(sandboxCanon) && !canon.startsWith(sandboxCanon + File.separator)) continue;
+            if (!visitedCanon.add(canon)) continue;
             String n = f.getName();
             if (f.isDirectory()) {
-                if (!isIgnoredDir(n)) collectGraphFiles(f, out, limit);
-            } else if (f.isFile() && f.length() <= 256 * 1024L && !isSensitivePath(f.getAbsolutePath())) {
+                if (!isIgnoredDir(n)) collectGraphFiles(f, out, limit, depth + 1, visitedCanon, sandboxCanon);
+            } else if (f.isFile() && f.length() <= 256 * 1024L && !isSensitivePath(canon)) {
                 String low = n.toLowerCase(Locale.US);
                 if (low.endsWith(".java") || low.endsWith(".kt") || low.endsWith(".py")
                     || low.endsWith(".js") || low.endsWith(".ts") || low.endsWith(".xml")) {
@@ -348,8 +377,10 @@ public final class CodebaseIntelligence {
                         String mod = mp.group(1) != null ? mp.group(1) : mp.group(2);
                         if (mod != null) {
                             String[] parts = mod.split("\\.");
-                            String tgt = stemToRel.get(parts[parts.length - 1]);
-                            if (tgt != null) out.add(tgt);
+                            if (parts.length > 0) {
+                                String tgt = stemToRel.get(parts[parts.length - 1]);
+                                if (tgt != null) out.add(tgt);
+                            }
                         }
                     }
                 } else if (isJs) {

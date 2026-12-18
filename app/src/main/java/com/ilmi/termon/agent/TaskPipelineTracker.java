@@ -146,7 +146,7 @@ public class TaskPipelineTracker {
             else checksPassed++;
         } else if (low.startsWith("write ") || low.startsWith("patch ") || low.startsWith("append ")
                 || low.startsWith("mkdir ") || low.startsWith("rm ") || low.startsWith("mv ")
-                || low.startsWith("cp ") || low.startsWith("zip ") || low.startsWith("git_push")) {
+                || low.startsWith("cp ") || low.startsWith("zip ") || low.startsWith("gh_push") || low.startsWith("git_push")) {
             stage = STAGE_BUILD;
             if (!hasErr) filesBuilt++;
         } else {

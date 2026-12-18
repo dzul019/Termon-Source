@@ -3,6 +3,7 @@ package com.ilmi.termon.ai;
 import android.content.Context;
 import com.ilmi.termon.Logger;
 import com.ilmi.termon.NativeBridge;
+import com.ilmi.termon.agent.CodebaseIntelligence;
 import com.ilmi.termon.config.AIConfig;
 import java.io.BufferedInputStream;
 import java.io.BufferedReader;
@@ -80,7 +81,7 @@ public class WorkerAI {
     private volatile String lastReasoningText = "";
 
     public String getLastProviderError() {
-        return lastProviderError != null ? lastProviderError : "";
+        return lastProviderError != null ? CodebaseIntelligence.redactSecrets(lastProviderError) : "";
     }
 
     public String consumeLastReasoning() {
@@ -301,17 +302,19 @@ public class WorkerAI {
 
     public String testConnection(String provider, String apiKey, String model, String customBase) {
         lastProviderError = "";
+        String safeProvider = provider != null ? provider.trim() : "";
+        String providerLabel = !safeProvider.isEmpty() ? safeProvider.toUpperCase(java.util.Locale.ROOT) : "PROVIDER";
         if (apiKey == null || apiKey.trim().isEmpty()) {
-            return "API Key belum diisi. Tempel API key pribadi untuk " + (provider != null ? provider.toUpperCase() : "provider ini") + ".";
+            return "API Key belum diisi. Tempel API key pribadi untuk " + (!safeProvider.isEmpty() ? providerLabel : "provider ini") + ".";
         }
         RequestToken prev = CURRENT_TOKEN.get();
         RequestToken token = beginRequestToken();
         try {
-            String res = callUserProvider(provider, apiKey.trim(), model, customBase, "", "Reply with OK only.", null, null, null);
+            String res = callUserProvider(safeProvider, apiKey.trim(), model, customBase, "", "Reply with OK only.", null, null, null);
             if (res != null && !res.isEmpty()) {
-                return "OK: " + provider.toUpperCase() + " (" + model + ") terhubung!";
+                return "OK: " + providerLabel + " (" + model + ") terhubung!";
             }
-            return "Gagal (" + provider.toUpperCase() + "): " + (lastProviderError.isEmpty() ? "tidak ada respons" : lastProviderError);
+            return "Gagal (" + providerLabel + "): " + (lastProviderError.isEmpty() ? "tidak ada respons" : lastProviderError);
         } finally {
             endRequestToken(token, prev);
         }
@@ -353,21 +356,21 @@ public class WorkerAI {
                     }
                     if (res != null && !res.isEmpty()) return res;
                 } catch (Throwable t) {
-                    lastProviderError = "Screen API: " + t.getMessage();
+                    lastProviderError = CodebaseIntelligence.redactSecrets("Screen API: " + t.getMessage());
                 }
                 return "Gagal menghubungi API Khusus Layar (" + (lastProviderError != null ? lastProviderError : "cek konfigurasi") + ")";
             }
             AIConfig.Snapshot snap = AIConfig.getSnapshot();
             String customKey = snap.apiKey.trim();
             if (!customKey.isEmpty()) {
-                String provider = snap.provider;
+                String provider = snap.provider != null ? snap.provider : "";
                 if (provider.isEmpty() || AIConfig.PROVIDER_FREE.equals(provider)) {
                     String det = AIConfig.detectProviderFromKey(customKey);
-                    provider = AIConfig.PROVIDER_FREE.equals(det) ? "" : det;
+                    provider = (det == null || AIConfig.PROVIDER_FREE.equals(det)) ? "" : det;
                 }
                 String[] defModels = AIConfig.getModelsForProvider(provider);
                 String fallbackModel = defModels.length > 0 ? defModels[0] : "gpt-4o-mini";
-                String model = !snap.model.trim().isEmpty() ? snap.model.trim() : fallbackModel;
+                String model = (snap.model != null && !snap.model.trim().isEmpty()) ? snap.model.trim() : fallbackModel;
                 String res = callUserProvider(provider, customKey, model, snap.baseUrl, systemPrompt, message, conversationHistory, imageBase64, imageMime, onDelta);
                 if (token.isCancelled()) {
                     lastProviderError = "Dihentikan oleh pengguna.";
@@ -375,7 +378,8 @@ public class WorkerAI {
                 }
                 if (res != null && !res.isEmpty()) return res;
                 String detail = lastProviderError.isEmpty() ? "Periksa API key, model, atau koneksi." : lastProviderError;
-                return "Gagal menghubungi " + provider.toUpperCase() + " (" + detail + ")";
+                String provLabel = !provider.isEmpty() ? provider.toUpperCase(java.util.Locale.ROOT) : "PROVIDER";
+                return "Gagal menghubungi " + provLabel + " (" + detail + ")";
             }
             lastProviderError = "API Key belum diatur.";
             return "API Key belum diatur. Buka Pengaturan -> Asisten AI & API untuk menempel API key pribadimu (Gemini, Groq, atau OpenRouter).";
@@ -424,7 +428,12 @@ public class WorkerAI {
             }
             return callOpenAICompatible(endpoint, apiKey, model, systemPrompt, message, history, imageBase64, imageMime, onDelta);
         } catch (Exception e) {
-            lastProviderError = e.getClass().getSimpleName() + ": " + e.getMessage();
+            String rawMsg = e.getMessage() != null ? e.getMessage() : "";
+            rawMsg = rawMsg.replaceAll("(?i)(key=)[^&\\s]+", "$1[REDACTED]")
+                .replaceAll("(?i)(Bearer\\s+)\\S+", "$1[REDACTED]")
+                .replaceAll("(?i)(x-api-key\\s*[:=]\\s*)\\S+", "$1[REDACTED]")
+                .replaceAll("(?i)(x-goog-api-key\\s*[:=]\\s*)\\S+", "$1[REDACTED]");
+            lastProviderError = CodebaseIntelligence.redactSecrets(e.getClass().getSimpleName() + ": " + rawMsg);
             Logger.add("[WorkerAI] User provider error: " + lastProviderError);
             return null;
         }
@@ -499,6 +508,9 @@ public class WorkerAI {
         }
         body.put("contents", contents);
 
+        if (model == null || !model.matches("^[a-zA-Z0-9._-]{1,128}$")) {
+            throw new IllegalArgumentException("Invalid Gemini model name");
+        }
         if (onDelta != null && !apiKey.startsWith("AQ.")) {
             String sseUrl = "https://generativelanguage.googleapis.com/v1beta/models/" + model + ":streamGenerateContent?alt=sse";
             String streamed = postGeminiSse(sseUrl, body.toString(), "x-goog-api-key", apiKey, onDelta);
@@ -511,8 +523,8 @@ public class WorkerAI {
         if (parsed != null && !parsed.isEmpty()) return parsed;
 
         if (!isCurrentCancelled() && apiKey.startsWith("AQ.")) {
-            String vertexUrl = "https://aiplatform.googleapis.com/v1/publishers/google/models/" + model + ":generateContent?key=" + apiKey;
-            String rawV = postJson(vertexUrl, body.toString(), null, null);
+            String vertexUrl = "https://aiplatform.googleapis.com/v1/publishers/google/models/" + model + ":generateContent";
+            String rawV = postJson(vertexUrl, body.toString(), "x-goog-api-key", apiKey);
             String parsedV = parseGeminiResponse(rawV);
             if (parsedV != null && !parsedV.isEmpty()) return parsedV;
         }
@@ -650,6 +662,7 @@ public class WorkerAI {
         try {
             URL url = validateEndpointUrl(claudeEndpoint);
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("POST");
             conn.setConnectTimeout(25000);
             conn.setReadTimeout(180000);
@@ -676,7 +689,7 @@ public class WorkerAI {
                             String type = ev.optString("type", "");
                             if ("error".equals(type)) {
                                 JSONObject errObj = ev.optJSONObject("error");
-                                lastProviderError = "Claude SSE: " + (errObj != null ? errObj.optString("message", "error") : "error");
+                                lastProviderError = CodebaseIntelligence.redactSecrets("Claude SSE: " + (errObj != null ? errObj.optString("message", "error") : "error"));
                                 return false;
                             } else if ("message_start".equals(type)) {
                                 JSONObject mObj = ev.optJSONObject("message");
@@ -688,6 +701,9 @@ public class WorkerAI {
                                     if ("text_delta".equals(dType)) {
                                         String piece = delta.optString("text", "");
                                         if (!piece.isEmpty()) {
+                                            int rem = MAX_RESPONSE_BYTES - (acc.length() + thinkAcc.length());
+                                            if (rem <= 0) return false;
+                                            if (piece.length() > rem) piece = piece.substring(0, rem);
                                             acc.append(piece);
                                             long now = System.currentTimeMillis();
                                             if (now - lastEmit[0] >= 45L) {
@@ -697,7 +713,12 @@ public class WorkerAI {
                                         }
                                     } else if ("thinking_delta".equals(dType)) {
                                         String tPiece = delta.optString("thinking", "");
-                                        if (!tPiece.isEmpty()) thinkAcc.append(tPiece);
+                                        if (!tPiece.isEmpty()) {
+                                            int rem = MAX_RESPONSE_BYTES - (acc.length() + thinkAcc.length());
+                                            if (rem <= 0) return false;
+                                            if (tPiece.length() > rem) tPiece = tPiece.substring(0, rem);
+                                            thinkAcc.append(tPiece);
+                                        }
                                     }
                                 }
                             } else if ("message_delta".equals(type)) {
@@ -706,10 +727,11 @@ public class WorkerAI {
                         } catch (Exception ex) {
                             Logger.add("[WorkerAI] Claude SSE parse skip: " + ex.getClass().getSimpleName());
                         }
+                        if (acc.length() + thinkAcc.length() >= MAX_RESPONSE_BYTES) return false;
                         return true;
                     });
                     if (thinkAcc.length() > 0) lastReasoningText = thinkAcc.toString().trim();
-                    if (acc.length() > 0) {
+                    if (!isCurrentCancelled() && acc.length() > 0) {
                         onDelta.accept(acc.toString());
                         return acc.toString();
                     }
@@ -739,7 +761,7 @@ public class WorkerAI {
                 }
             } else {
                 String raw = readAll(is);
-                lastProviderError = "HTTP " + code + extractErrorMsg(raw);
+                lastProviderError = CodebaseIntelligence.redactSecrets("HTTP " + code + extractErrorMsg(raw));
             }
         } finally {
             if (conn != null) {
@@ -983,6 +1005,7 @@ public class WorkerAI {
             try {
                 URL url = validateEndpointUrl(endpoint);
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(15000);
                 conn.setReadTimeout(180000);
@@ -1006,7 +1029,7 @@ public class WorkerAI {
                     try { Thread.sleep(computeRetryDelayMs(conn, attempt)); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
                     continue;
                 }
-                lastProviderError = "HTTP " + code + extractErrorMsg(raw);
+                lastProviderError = CodebaseIntelligence.redactSecrets("HTTP " + code + extractErrorMsg(raw));
                 Logger.add("[WorkerAI] Provider error: " + lastProviderError);
                 return null;
             } finally {
@@ -1023,10 +1046,11 @@ public class WorkerAI {
         for (int attempt = 0; attempt < 3; attempt++) {
             if (isCurrentCancelled()) return null;
             HttpURLConnection conn = null;
-            boolean streamedAny = false;
+            final boolean[] streamedRef = {false};
             try {
                 URL url = validateEndpointUrl(endpoint);
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(25000);
                 conn.setReadTimeout(180000);
@@ -1051,7 +1075,7 @@ public class WorkerAI {
                 }
                 if (code < 200 || code >= 300) {
                     String errRaw = readAll(conn.getErrorStream());
-                    lastProviderError = "HTTP " + code + extractErrorMsg(errRaw);
+                    lastProviderError = CodebaseIntelligence.redactSecrets("HTTP " + code + extractErrorMsg(errRaw));
                     return null;
                 }
                 String ctype = conn.getContentType();
@@ -1063,7 +1087,6 @@ public class WorkerAI {
                 }
                 StringBuilder acc = new StringBuilder();
                 StringBuilder reasoningBuf = new StringBuilder();
-                final boolean[] streamedRef = {false};
                 final long[] lastEmit = {0L};
                 readSseEvents(conn.getInputStream(), data -> {
                     try {
@@ -1076,6 +1099,9 @@ public class WorkerAI {
                         if (delta != null) {
                             String piece = !delta.isNull("content") ? delta.optString("content", "") : "";
                             if (!piece.isEmpty()) {
+                                int rem = MAX_RESPONSE_BYTES - (acc.length() + reasoningBuf.length());
+                                if (rem <= 0) return false;
+                                if (piece.length() > rem) piece = piece.substring(0, rem);
                                 streamedRef[0] = true;
                                 acc.append(piece);
                                 long now = System.currentTimeMillis();
@@ -1088,20 +1114,23 @@ public class WorkerAI {
                             if (rPiece.isEmpty() && !delta.isNull("reasoning")) rPiece = delta.optString("reasoning", "");
                             if (rPiece.isEmpty() && !delta.isNull("thinking")) rPiece = delta.optString("thinking", "");
                             if (!rPiece.isEmpty()) {
+                                int rem = MAX_RESPONSE_BYTES - (acc.length() + reasoningBuf.length());
+                                if (rem <= 0) return false;
+                                if (rPiece.length() > rem) rPiece = rPiece.substring(0, rem);
                                 reasoningBuf.append(rPiece);
                             }
                         }
                     } catch (Exception ex) {
                         Logger.add("[WorkerAI] OpenAI SSE parse skip: " + ex.getClass().getSimpleName());
                     }
+                    if (acc.length() + reasoningBuf.length() >= MAX_RESPONSE_BYTES) return false;
                     return true;
                 });
-                streamedAny = streamedRef[0];
                 if (reasoningBuf.length() > 0) {
                     lastReasoningText = reasoningBuf.toString().trim();
                 }
                 String finalTxt = acc.toString();
-                if (!finalTxt.isEmpty()) {
+                if (!isCurrentCancelled() && !finalTxt.isEmpty()) {
                     onDelta.accept(finalTxt);
                     return finalTxt;
                 }
@@ -1110,8 +1139,8 @@ public class WorkerAI {
                 }
                 return null;
             } catch (java.net.SocketTimeoutException ste) {
-                if (attempt == 0 && !streamedAny && !isCurrentCancelled()) {
-                    try { Thread.sleep(1200L); } catch (InterruptedException ignored) {}
+                if (attempt == 0 && !streamedRef[0] && !isCurrentCancelled()) {
+                    try { Thread.sleep(1200L); } catch (InterruptedException ie) { Thread.currentThread().interrupt(); return null; }
                     continue;
                 }
                 throw ste;
@@ -1132,6 +1161,7 @@ public class WorkerAI {
             try {
                 URL url = validateEndpointUrl(endpoint);
                 conn = (HttpURLConnection) url.openConnection();
+                conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("POST");
                 conn.setConnectTimeout(25000);
                 conn.setReadTimeout(180000);
@@ -1151,7 +1181,7 @@ public class WorkerAI {
                 }
                 if (code < 200 || code >= 300) {
                     String errRaw = readAll(conn.getErrorStream());
-                    lastProviderError = "HTTP " + code + extractErrorMsg(errRaw);
+                    lastProviderError = CodebaseIntelligence.redactSecrets("HTTP " + code + extractErrorMsg(errRaw));
                     return null;
                 }
                 StringBuilder acc = new StringBuilder();
@@ -1159,6 +1189,9 @@ public class WorkerAI {
                 readSseEvents(conn.getInputStream(), data -> {
                     String chunk = parseGeminiResponse(data);
                     if (chunk != null && !chunk.isEmpty()) {
+                        int rem = MAX_RESPONSE_BYTES - acc.length();
+                        if (rem <= 0) return false;
+                        if (chunk.length() > rem) chunk = chunk.substring(0, rem);
                         acc.append(chunk);
                         long now = System.currentTimeMillis();
                         if (now - lastEmit[0] >= 45L) {
@@ -1166,10 +1199,11 @@ public class WorkerAI {
                             lastEmit[0] = now;
                         }
                     }
+                    if (acc.length() >= MAX_RESPONSE_BYTES) return false;
                     return true;
                 });
                 String finalTxt = acc.toString();
-                if (!finalTxt.isEmpty()) {
+                if (!isCurrentCancelled() && !finalTxt.isEmpty()) {
                     onDelta.accept(finalTxt);
                     return finalTxt;
                 }
@@ -1190,7 +1224,7 @@ public class WorkerAI {
             JSONObject o = new JSONObject(raw);
             JSONObject err = o.optJSONObject("error");
             if (err != null) {
-                String msg = err.optString("message", "");
+                String msg = CodebaseIntelligence.redactSecrets(err.optString("message", ""));
                 if (!msg.isEmpty()) {
                     return ": " + (msg.length() > 110 ? msg.substring(0, 110) : msg);
                 }
@@ -1267,6 +1301,7 @@ public class WorkerAI {
             try {
                 URL doh = new URL(String.format(tmpl, host));
                 conn = (HttpURLConnection) doh.openConnection();
+                conn.setInstanceFollowRedirects(false);
                 conn.setRequestMethod("GET");
                 conn.setConnectTimeout(5000);
                 conn.setReadTimeout(5000);
@@ -1452,6 +1487,7 @@ public class WorkerAI {
         if (trimmed.isEmpty()) return null;
         try {
             JSONObject obj = new JSONObject(trimmed);
+            recordUsageFromOpenAiJson(obj);
             if (obj.has("response")) return obj.optString("response");
             if (obj.has("reply")) return obj.optString("reply");
             if (obj.has("text")) return obj.optString("text");
@@ -1521,6 +1557,7 @@ public class WorkerAI {
 
             URL url = validateEndpointUrl(urlStr);
             conn = (HttpURLConnection) url.openConnection();
+            conn.setInstanceFollowRedirects(false);
             conn.setRequestMethod("GET");
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
@@ -1638,7 +1675,7 @@ public class WorkerAI {
             }
             return out;
         } catch (Throwable e) {
-            lastProviderError = e.getClass().getSimpleName() + ": " + e.getMessage();
+            lastProviderError = CodebaseIntelligence.redactSecrets(e.getClass().getSimpleName() + ": " + e.getMessage());
             return null;
         } finally {
             endRequestToken(token, prev);
@@ -1660,14 +1697,64 @@ public class WorkerAI {
                     String urlStr = first.optString("url", "");
                     if (urlStr.startsWith("https://") || urlStr.startsWith("http://")) {
                         URL imgUrl = validateEndpointUrl(urlStr);
-                        java.net.InetAddress[] addrs = java.net.InetAddress.getAllByName(imgUrl.getHost());
+                        final String origHost = imgUrl.getHost();
+                        java.net.InetAddress[] addrs = java.net.InetAddress.getAllByName(origHost);
+                        if (addrs == null || addrs.length == 0) return null;
+                        java.net.InetAddress pinned = null;
                         for (java.net.InetAddress addr : addrs) {
-                            if (addr.isAnyLocalAddress() || addr.isLoopbackAddress() || addr.isSiteLocalAddress()
-                                || addr.isLinkLocalAddress() || addr.isMulticastAddress()) {
-                                return null;
+                            byte[] addrBytes = addr.getAddress();
+                            boolean blocked = addr.isAnyLocalAddress() || addr.isLoopbackAddress()
+                                || addr.isSiteLocalAddress() || addr.isLinkLocalAddress() || addr.isMulticastAddress();
+                            if (!blocked && addrBytes.length == 4) {
+                                int b0 = addrBytes[0] & 0xFF;
+                                int b1 = addrBytes[1] & 0xFF;
+                                if (b0 == 0 || b0 == 10 || b0 == 127 || (b0 == 100 && b1 >= 64 && b1 <= 127)
+                                    || (b0 == 169 && b1 == 254) || (b0 == 172 && b1 >= 16 && b1 <= 31)
+                                    || (b0 == 192 && b1 == 168) || b0 >= 224) {
+                                    blocked = true;
+                                }
+                            } else if (!blocked && addrBytes.length == 16) {
+                                int b0 = addrBytes[0] & 0xFF;
+                                if ((b0 & 0xFE) == 0xFC || (b0 == 0x20 && (addrBytes[1] & 0xFF) == 0x01 && (addrBytes[2] & 0xFF) == 0x00 && (addrBytes[3] & 0xFF) == 0x00)
+                                    || (b0 == 0x20 && (addrBytes[1] & 0xFF) == 0x02)
+                                    || (b0 == 0x00 && (addrBytes[1] & 0xFF) == 0x64 && (addrBytes[2] & 0xFF) == 0xFF && (addrBytes[3] & 0xFF) == 0x9B)) {
+                                    blocked = true;
+                                }
                             }
+                            if (blocked) return null;
+                            if (pinned == null) pinned = addr;
                         }
-                        HttpURLConnection c = (HttpURLConnection) imgUrl.openConnection();
+                        if (pinned == null) return null;
+                        String ipLit = pinned.getHostAddress();
+                        if (ipLit.contains(":") && !ipLit.startsWith("[")) ipLit = "[" + ipLit + "]";
+                        int port = imgUrl.getPort();
+                        String pinnedFile = imgUrl.getFile().isEmpty() ? "/" : imgUrl.getFile();
+                        URL pinnedUrl = new URL(imgUrl.getProtocol(), ipLit, port, pinnedFile);
+                        HttpURLConnection c = (HttpURLConnection) pinnedUrl.openConnection(java.net.Proxy.NO_PROXY);
+                        c.setRequestProperty("Host", port > 0 ? (origHost + ":" + port) : origHost);
+                        if (c instanceof HttpsURLConnection) {
+                            HttpsURLConnection hc = (HttpsURLConnection) c;
+                            hc.setHostnameVerifier((h, s) -> HttpsURLConnection.getDefaultHostnameVerifier().verify(origHost, s));
+                            final javax.net.ssl.SSLSocketFactory baseFactory = HttpsURLConnection.getDefaultSSLSocketFactory();
+                            hc.setSSLSocketFactory(new javax.net.ssl.SSLSocketFactory() {
+                                @Override public String[] getDefaultCipherSuites() { return baseFactory.getDefaultCipherSuites(); }
+                                @Override public String[] getSupportedCipherSuites() { return baseFactory.getSupportedCipherSuites(); }
+                                private java.net.Socket withSni(java.net.Socket s) {
+                                    if (s instanceof javax.net.ssl.SSLSocket && origHost != null && !origHost.isEmpty()
+                                        && !origHost.matches("^[0-9.]+$") && !origHost.contains(":")) {
+                                        javax.net.ssl.SSLParameters sp = ((javax.net.ssl.SSLSocket) s).getSSLParameters();
+                                        sp.setServerNames(java.util.Collections.singletonList(new javax.net.ssl.SNIHostName(origHost)));
+                                        ((javax.net.ssl.SSLSocket) s).setSSLParameters(sp);
+                                    }
+                                    return s;
+                                }
+                                @Override public java.net.Socket createSocket(java.net.Socket s, String host, int p2, boolean ac) throws java.io.IOException { return withSni(baseFactory.createSocket(s, origHost, p2, ac)); }
+                                @Override public java.net.Socket createSocket(String host, int p2) throws java.io.IOException { return withSni(baseFactory.createSocket(host, p2)); }
+                                @Override public java.net.Socket createSocket(String host, int p2, java.net.InetAddress lh, int lp) throws java.io.IOException { return withSni(baseFactory.createSocket(host, p2, lh, lp)); }
+                                @Override public java.net.Socket createSocket(java.net.InetAddress host, int p2) throws java.io.IOException { return withSni(baseFactory.createSocket(host, p2)); }
+                                @Override public java.net.Socket createSocket(java.net.InetAddress a, int p2, java.net.InetAddress la, int lp) throws java.io.IOException { return withSni(baseFactory.createSocket(a, p2, la, lp)); }
+                            });
+                        }
                         c.setInstanceFollowRedirects(false);
                         c.setConnectTimeout(12000);
                         c.setReadTimeout(25000);

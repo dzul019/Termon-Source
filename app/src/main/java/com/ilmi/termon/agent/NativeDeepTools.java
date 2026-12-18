@@ -17,14 +17,18 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileReader;
 import java.io.InputStream;
+import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.RandomAccessFile;
 import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Enumeration;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -355,9 +359,9 @@ public final class NativeDeepTools {
         } catch (Throwable ignored) {}
         byte[] data = new byte[len];
         int read;
-        try (FileInputStream fis = new FileInputStream(f)) {
-            if (offset > 0L) fis.skip(offset);
-            read = fis.read(data);
+        try (RandomAccessFile raf = new RandomAccessFile(f, "r")) {
+            if (offset > 0L) raf.seek(offset);
+            read = raf.read(data);
         } catch (Throwable t) {
             return "[ERROR] Gagal hex dump: " + t.getMessage();
         }
@@ -418,17 +422,27 @@ public final class NativeDeepTools {
         if (raw.length == 4) {
             int b0 = raw[0] & 0xFF;
             int b1 = raw[1] & 0xFF;
-            if (b0 == 0 || b0 == 10 || b0 == 127) return false;
+            int b2 = raw[2] & 0xFF;
+            if (b0 == 0 || b0 == 10 || b0 == 127 || b0 >= 224) return false;
             if (b0 == 100 && b1 >= 64 && b1 <= 127) return false;
             if (b0 == 169 && b1 == 254) return false;
             if (b0 == 172 && b1 >= 16 && b1 <= 31) return false;
             if (b0 == 192 && b1 == 168) return false;
+            if (b0 == 192 && b1 == 0 && b2 == 0) return false;
+            if (b0 == 198 && (b1 == 18 || b1 == 19)) return false;
             return true;
         }
         if (raw.length == 16) {
             int b0 = raw[0] & 0xFF;
+            int b1 = raw[1] & 0xFF;
+            int b2 = raw[2] & 0xFF;
+            int b3 = raw[3] & 0xFF;
             if ((b0 & 0xFE) == 0xFC) return false;
-            if (b0 == 0xFE && ((raw[1] & 0xC0) == 0x80)) return false;
+            if (b0 == 0xFE && ((b1 & 0xC0) == 0x80)) return false;
+            if (b0 == 0xFE && ((b1 & 0xC0) == 0xC0)) return false;
+            if (b0 == 0x20 && b1 == 0x02) return false;
+            if (b0 == 0x20 && b1 == 0x01 && b2 == 0x00 && b3 == 0x00) return false;
+            if (b0 == 0x00 && b1 == 0x64 && b2 == 0xFF && b3 == 0x9B) return false;
             boolean mappedV4 = true;
             for (int i = 0; i < 10; i++) {
                 if (raw[i] != 0) { mappedV4 = false; break; }
@@ -436,11 +450,14 @@ public final class NativeDeepTools {
             if (mappedV4 && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
                 int v0 = raw[12] & 0xFF;
                 int v1 = raw[13] & 0xFF;
-                if (v0 == 0 || v0 == 10 || v0 == 127) return false;
+                int v2 = raw[14] & 0xFF;
+                if (v0 == 0 || v0 == 10 || v0 == 127 || v0 >= 224) return false;
                 if (v0 == 100 && v1 >= 64 && v1 <= 127) return false;
                 if (v0 == 169 && v1 == 254) return false;
                 if (v0 == 172 && v1 >= 16 && v1 <= 31) return false;
                 if (v0 == 192 && v1 == 168) return false;
+                if (v0 == 192 && v1 == 0 && v2 == 0) return false;
+                if (v0 == 198 && (v1 == 18 || v1 == 19)) return false;
             }
             return true;
         }
@@ -458,15 +475,85 @@ public final class NativeDeepTools {
             if (host == null || host.trim().isEmpty()) {
                 return "[ERROR] Host URL tidak valid.";
             }
-            for (InetAddress addr : InetAddress.getAllByName(host)) {
+            InetAddress[] resolved = InetAddress.getAllByName(host);
+            if (resolved == null || resolved.length == 0) {
+                return "[ERROR] Gagal resolve host: " + host;
+            }
+            for (InetAddress addr : resolved) {
                 if (!isPublicIp(addr)) {
                     return "[SAFETY BLOCKED] SSRF: akses ke alamat lokal/privat diblokir (" + host + ").";
                 }
             }
-            conn = (HttpURLConnection) parsedUrl.openConnection();
+            final InetAddress pinned = resolved[0];
+            int port = parsedUrl.getPort();
+            String hostHeader = port != -1 ? (host + ":" + port) : host;
+            String ipLiteral = pinned.getHostAddress();
+            int scopeIdx = ipLiteral.indexOf('%');
+            if (scopeIdx > 0) ipLiteral = ipLiteral.substring(0, scopeIdx);
+            if (ipLiteral.contains(":")) ipLiteral = "[" + ipLiteral + "]";
+            URL pinnedUrl = new URL(parsedUrl.getProtocol(), ipLiteral, port, parsedUrl.getFile());
+            conn = (HttpURLConnection) pinnedUrl.openConnection(java.net.Proxy.NO_PROXY);
             conn.setConnectTimeout(10000);
             conn.setReadTimeout(12000);
             conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("Host", hostHeader);
+            if (conn instanceof javax.net.ssl.HttpsURLConnection) {
+                javax.net.ssl.HttpsURLConnection https = (javax.net.ssl.HttpsURLConnection) conn;
+                final javax.net.ssl.SSLSocketFactory delegate = javax.net.ssl.HttpsURLConnection.getDefaultSSLSocketFactory();
+                final String sniHost = host;
+                https.setSSLSocketFactory(new javax.net.ssl.SSLSocketFactory() {
+                    @Override public String[] getDefaultCipherSuites() { return delegate.getDefaultCipherSuites(); }
+                    @Override public String[] getSupportedCipherSuites() { return delegate.getSupportedCipherSuites(); }
+                    @Override public java.net.Socket createSocket(java.net.Socket s, String h, int p, boolean autoClose) throws java.io.IOException {
+                        return delegate.createSocket(s, sniHost, p, autoClose);
+                    }
+                    @Override public java.net.Socket createSocket(String h, int p) throws java.io.IOException {
+                        java.net.Socket raw = new java.net.Socket();
+                        try {
+                            raw.connect(new java.net.InetSocketAddress(pinned, p), 10000);
+                            return delegate.createSocket(raw, sniHost, p, true);
+                        } catch (java.io.IOException | RuntimeException e) {
+                            try { raw.close(); } catch (Throwable ignored) {}
+                            throw e;
+                        }
+                    }
+                    @Override public java.net.Socket createSocket(String h, int p, InetAddress lh, int lp) throws java.io.IOException {
+                        java.net.Socket raw = new java.net.Socket();
+                        try {
+                            raw.bind(new java.net.InetSocketAddress(lh, lp));
+                            raw.connect(new java.net.InetSocketAddress(pinned, p), 10000);
+                            return delegate.createSocket(raw, sniHost, p, true);
+                        } catch (java.io.IOException | RuntimeException e) {
+                            try { raw.close(); } catch (Throwable ignored) {}
+                            throw e;
+                        }
+                    }
+                    @Override public java.net.Socket createSocket(InetAddress h, int p) throws java.io.IOException {
+                        java.net.Socket raw = new java.net.Socket();
+                        try {
+                            raw.connect(new java.net.InetSocketAddress(pinned, p), 10000);
+                            return delegate.createSocket(raw, sniHost, p, true);
+                        } catch (java.io.IOException | RuntimeException e) {
+                            try { raw.close(); } catch (Throwable ignored) {}
+                            throw e;
+                        }
+                    }
+                    @Override public java.net.Socket createSocket(InetAddress a, int p, InetAddress la, int lp) throws java.io.IOException {
+                        java.net.Socket raw = new java.net.Socket();
+                        try {
+                            raw.bind(new java.net.InetSocketAddress(la, lp));
+                            raw.connect(new java.net.InetSocketAddress(pinned, p), 10000);
+                            return delegate.createSocket(raw, sniHost, p, true);
+                        } catch (java.io.IOException | RuntimeException e) {
+                            try { raw.close(); } catch (Throwable ignored) {}
+                            throw e;
+                        }
+                    }
+                });
+                https.setHostnameVerifier((hostname, session) ->
+                    javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier().verify(sniHost, session)
+                );
+            }
             conn.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 14) TermonDeepInspector/1.0");
             int code = conn.getResponseCode();
             StringBuilder sb = new StringBuilder();
@@ -483,25 +570,26 @@ public final class NativeDeepTools {
                     }
                 }
             }
-            InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            if (in != null) {
-                ByteArrayOutputStream baos = new ByteArrayOutputStream();
-                byte[] buf = new byte[4096];
-                int n;
-                int tot = 0;
-                while (tot < 196608 && (n = in.read(buf)) > 0) {
-                    baos.write(buf, 0, n);
-                    tot += n;
-                }
-                String body = baos.toString("UTF-8");
+            try (InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream()) {
+                if (in != null) {
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                    byte[] buf = new byte[4096];
+                    int n;
+                    int tot = 0;
+                    while (tot < 196608 && (n = in.read(buf)) > 0) {
+                        baos.write(buf, 0, n);
+                        tot += n;
+                    }
+                    String body = baos.toString("UTF-8");
                 Set<String> scripts = new LinkedHashSet<>();
                 Matcher ms = SCRIPT_SRC.matcher(body);
                 while (ms.find() && scripts.size() < 15) scripts.add(ms.group(1));
                 Set<String> apis = new LinkedHashSet<>();
                 Matcher ma = API_PATH.matcher(body);
                 while (ma.find() && apis.size() < 15) apis.add(ma.group(1));
-                if (!scripts.isEmpty()) sb.append("Scripts (").append(scripts.size()).append("): ").append(String.join(", ", scripts)).append("\n");
-                if (!apis.isEmpty()) sb.append("API Endpoints (").append(apis.size()).append("): ").append(String.join(", ", apis)).append("\n");
+                    if (!scripts.isEmpty()) sb.append("Scripts (").append(scripts.size()).append("): ").append(String.join(", ", scripts)).append("\n");
+                    if (!apis.isEmpty()) sb.append("API Endpoints (").append(apis.size()).append("): ").append(String.join(", ", apis)).append("\n");
+                }
             }
             return sb.toString().trim();
         } catch (Throwable t) {
@@ -547,7 +635,9 @@ public final class NativeDeepTools {
     }
 
     private static String execSysProcs(String filter) {
-        String cmd = "ps -A -o PID,RSS,NAME 2>/dev/null | head -n 45";
+        String cmd = filter.isEmpty()
+            ? "ps -A -o PID,RSS,NAME 2>/dev/null | head -n 45"
+            : "ps -A -o PID,RSS,NAME 2>/dev/null";
         String out = runPrivCmd(cmd);
         if (out == null || out.trim().isEmpty()) {
             return "[ERROR] deep_sys_procs memerlukan Shizuku atau Root.";
@@ -555,8 +645,12 @@ public final class NativeDeepTools {
         if (filter.isEmpty()) return "[EVIDENCE:sys_procs]\n" + out.trim();
         String low = filter.toLowerCase(Locale.US);
         StringBuilder sb = new StringBuilder("[EVIDENCE:sys_procs] Filter '").append(filter).append("':\n");
+        int hits = 0;
         for (String line : out.split("\\r?\\n")) {
-            if (line.toLowerCase(Locale.US).contains(low)) sb.append(line).append("\n");
+            if (line.toLowerCase(Locale.US).contains(low)) {
+                sb.append(line).append("\n");
+                if (++hits >= 45) break;
+            }
         }
         return sb.toString().trim();
     }
@@ -593,8 +687,15 @@ public final class NativeDeepTools {
     private static String execCodeAudit(File sandboxDir, String path) {
         File target = resolveSafeFile(sandboxDir, path);
         if (target == null || !target.exists()) return "[ERROR] Target audit tidak ditemukan di sandbox: " + path;
+        String sandboxCanon;
+        try {
+            sandboxCanon = sandboxDir.getCanonicalPath();
+        } catch (IOException e) {
+            return "[ERROR] Gagal membaca direktori sandbox: " + e.getMessage();
+        }
         List<File> files = new ArrayList<>();
-        collectAuditFiles(target, files, 60);
+        Set<String> visitedCanon = new HashSet<>();
+        collectAuditFiles(target, files, 60, 0, visitedCanon, sandboxCanon);
         int checked = 0;
         int errs = 0;
         StringBuilder report = new StringBuilder();
@@ -604,7 +705,9 @@ public final class NativeDeepTools {
                 checked++;
                 try {
                     DocumentBuilderFactory dbf = DocumentBuilderFactory.newInstance();
-                    dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+                    try { dbf.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true); } catch (Throwable ignored) {}
+                    dbf.setExpandEntityReferences(false);
+                    try { dbf.setXIncludeAware(false); } catch (Throwable ignored) {}
                     dbf.newDocumentBuilder().parse(f);
                 } catch (Throwable t) {
                     errs++;
@@ -623,9 +726,18 @@ public final class NativeDeepTools {
         return "[EVIDENCE:code_audit] " + status + " (" + checked + " file diaudit)\n" + report.toString().trim();
     }
 
-    private static void collectAuditFiles(File dirOrFile, List<File> out, int limit) {
-        if (out.size() >= limit || dirOrFile == null) return;
-        if (CodebaseIntelligence.isSensitivePath(dirOrFile.getAbsolutePath())) return;
+    private static void collectAuditFiles(File dirOrFile, List<File> out, int limit, int depth, Set<String> visitedCanon, String sandboxCanon) {
+        if (depth > 8 || out.size() >= limit || dirOrFile == null) return;
+        if (Files.isSymbolicLink(dirOrFile.toPath())) return;
+        String canon;
+        try {
+            canon = dirOrFile.getCanonicalPath();
+        } catch (IOException e) {
+            return;
+        }
+        if (!canon.equals(sandboxCanon) && !canon.startsWith(sandboxCanon + File.separator)) return;
+        if (!visitedCanon.add(canon)) return;
+        if (CodebaseIntelligence.isSensitivePath(canon)) return;
         if (dirOrFile.isFile()) {
             out.add(dirOrFile);
             return;
@@ -634,17 +746,34 @@ public final class NativeDeepTools {
         if (children == null) return;
         for (File c : children) {
             if (out.size() >= limit) break;
-            collectAuditFiles(c, out, limit);
+            if (c == null || Files.isSymbolicLink(c.toPath())) continue;
+            collectAuditFiles(c, out, limit, depth + 1, visitedCanon, sandboxCanon);
         }
     }
 
     private static String checkBalancedDelimiters(File f) {
         int braces = 0, parens = 0, brackets = 0;
-        boolean inStr = false, inChr = false;
+        boolean inStr = false, inChr = false, inLineComment = false, inBlockComment = false;
         try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), StandardCharsets.UTF_8))) {
             int ch;
             int prev = -1;
             while ((ch = br.read()) != -1) {
+                if (inLineComment) {
+                    if (ch == '\n') {
+                        inLineComment = false;
+                    }
+                    prev = ch;
+                    continue;
+                }
+                if (inBlockComment) {
+                    if (prev == '*' && ch == '/') {
+                        inBlockComment = false;
+                        prev = -1;
+                    } else {
+                        prev = ch;
+                    }
+                    continue;
+                }
                 if (ch == '\n') {
                     inStr = false;
                     inChr = false;
@@ -659,6 +788,16 @@ public final class NativeDeepTools {
                 if (inChr) {
                     if (ch == '\'' && prev != '\\') inChr = false;
                     prev = (ch == '\\' && prev == '\\') ? -1 : ch;
+                    continue;
+                }
+                if (prev == '/' && ch == '/') {
+                    inLineComment = true;
+                    prev = -1;
+                    continue;
+                }
+                if (prev == '/' && ch == '*') {
+                    inBlockComment = true;
+                    prev = -1;
                     continue;
                 }
                 if (ch == '"') inStr = true;

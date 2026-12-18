@@ -370,11 +370,12 @@ public final class SkillSecurityScanner {
 
             for (Rule r : LINE_RULES) {
                 Matcher m = r.pattern.matcher(line);
-                if (m.find()) {
-                    if ("SC-002".equals(r.id) && PLACEHOLDER_SECRET.matcher(line).find()) {
+                while (m.find()) {
+                    if ("SC-002".equals(r.id) && PLACEHOLDER_SECRET.matcher(m.group()).find()) {
                         continue;
                     }
                     addFinding(findings, seenKeys, new Finding(r.id, r.cat, r.sev, lineNo, r.summary));
+                    break;
                 }
             }
 
@@ -419,12 +420,14 @@ public final class SkillSecurityScanner {
 
         for (Rule r : LINE_RULES) {
             if (existingRuleIds.contains(r.id)) continue;
-            if (r.pattern.matcher(normalizedSpace).find()) {
-                if ("SC-002".equals(r.id) && PLACEHOLDER_SECRET.matcher(normalizedSpace).find()) {
+            Matcher m = r.pattern.matcher(normalizedSpace);
+            while (m.find()) {
+                if ("SC-002".equals(r.id) && PLACEHOLDER_SECRET.matcher(m.group()).find()) {
                     continue;
                 }
                 addFinding(findings, seenKeys, new Finding(r.id, r.cat, r.sev, 0, r.summary));
                 existingRuleIds.add(r.id);
+                break;
             }
         }
         if (!existingRuleIds.contains("PI-006")) {

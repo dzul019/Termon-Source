@@ -27,8 +27,17 @@ public class ChatSessionStore {
     private static final String KEY_SESSIONS = "sessions_json";
     private static final String ARCHIVE_FILE = "chat_sessions.json.gz";
     private static final Object FILE_LOCK = new Object();
+    private static final Object DISK_LOCK = new Object();
     private static final int MAX_CONTENT_CHARS = 16384;
     private static final int MAX_TRACE_CHARS = 2048;
+    private static List<Session> cachedSessions = null;
+    private static boolean cacheLoaded = false;
+    private static final java.util.concurrent.ExecutorService WRITE_EXEC =
+        java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "termon-chat-store-io");
+            t.setDaemon(false);
+            return t;
+        });
 
     public static class MessageItem {
         public final String role;
@@ -68,8 +77,16 @@ public class ChatSessionStore {
                     try (JsonReader reader = new JsonReader(new StringReader(legacy))) {
                         List<Session> parsed = parseSessions(reader);
                         if (!parsed.isEmpty()) {
-                            saveAll(parsed, false);
-                            prefs.edit().remove(KEY_SESSIONS).apply();
+                            List<Session> sorted = deepCopySessions(parsed);
+                            Collections.sort(sorted, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
+                            synchronized (DISK_LOCK) {
+                                writeGzipAtomic(sorted);
+                            }
+                            if (archiveFile.exists() && archiveFile.length() > 0L) {
+                                cachedSessions = sorted;
+                                cacheLoaded = true;
+                                prefs.edit().remove(KEY_SESSIONS).apply();
+                            }
                         }
                     } catch (Exception ignored) {}
                 }
@@ -236,13 +253,45 @@ public class ChatSessionStore {
         }
     }
 
+    private static Session copySession(Session src) {
+        Session c = new Session();
+        c.id = src.id;
+        c.title = src.title;
+        c.updatedAt = src.updatedAt;
+        c.messages.addAll(src.messages);
+        return c;
+    }
+
+    private static List<Session> deepCopySessions(List<Session> src) {
+        List<Session> out = new ArrayList<>(src != null ? src.size() : 0);
+        if (src != null) {
+            for (Session s : src) {
+                if (s != null) out.add(copySession(s));
+            }
+        }
+        return out;
+    }
+
+    private List<Session> ensureCacheLoadedLocked() {
+        if (!cacheLoaded) {
+            synchronized (DISK_LOCK) {
+                try {
+                    cachedSessions = readSessionsStrict();
+                } catch (Exception ignored) {
+                    cachedSessions = new ArrayList<>();
+                }
+            }
+            cacheLoaded = true;
+        }
+        if (cachedSessions == null) {
+            cachedSessions = new ArrayList<>();
+        }
+        return cachedSessions;
+    }
+
     public List<Session> listSessions() {
         synchronized (FILE_LOCK) {
-            try {
-                return readSessionsStrict();
-            } catch (Exception ignored) {
-                return new ArrayList<>();
-            }
+            return deepCopySessions(ensureCacheLoadedLocked());
         }
     }
 
@@ -252,20 +301,18 @@ public class ChatSessionStore {
             s.id = "s_" + System.currentTimeMillis();
             s.title = (title != null && !title.trim().isEmpty()) ? title.trim() : "Obrolan Baru";
             s.updatedAt = System.currentTimeMillis();
-            try {
-                List<Session> all = readSessionsStrict();
-                all.add(0, s);
-                saveAll(all, false);
-            } catch (Exception ignored) {}
-            return s;
+            List<Session> all = ensureCacheLoadedLocked();
+            all.add(0, s);
+            saveAll(all, false);
+            return copySession(s);
         }
     }
 
     public Session getSession(String id) {
         synchronized (FILE_LOCK) {
             if (id == null) return null;
-            for (Session s : listSessions()) {
-                if (id.equals(s.id)) return s;
+            for (Session s : ensureCacheLoadedLocked()) {
+                if (id.equals(s.id)) return copySession(s);
             }
             return null;
         }
@@ -273,128 +320,128 @@ public class ChatSessionStore {
 
     public void appendMessage(String sessionId, String role, String content, String trace, String fileOut) {
         synchronized (FILE_LOCK) {
-            try {
-                List<Session> all = readSessionsStrict();
-                Session target = null;
-                for (Session s : all) {
-                    if (s.id.equals(sessionId)) {
-                        target = s;
-                        break;
-                    }
+            List<Session> all = ensureCacheLoadedLocked();
+            Session target = null;
+            for (Session s : all) {
+                if (s.id.equals(sessionId)) {
+                    target = s;
+                    break;
                 }
-                if (target == null) {
-                    target = new Session();
-                    target.id = sessionId != null ? sessionId : ("s_" + System.currentTimeMillis());
-                    target.title = "Obrolan Baru";
-                    all.add(0, target);
-                }
-                String safeContent = content != null ? content : "";
-                target.messages.add(new MessageItem(role, safeContent, trace, fileOut));
-                if ("user".equals(role) && ("Obrolan Baru".equals(target.title) || target.title.isEmpty())) {
-                    String clean = safeContent.replaceAll("\\s+", " ").trim();
-                    target.title = clean.length() > 36 ? clean.substring(0, 36) + "…" : clean;
-                }
-                target.updatedAt = System.currentTimeMillis();
-                saveAll(all, false);
-            } catch (Exception ignored) {}
+            }
+            if (target == null) {
+                target = new Session();
+                target.id = sessionId != null ? sessionId : ("s_" + System.currentTimeMillis());
+                target.title = "Obrolan Baru";
+                all.add(0, target);
+            }
+            String safeContent = content != null ? content : "";
+            target.messages.add(new MessageItem(role, safeContent, trace, fileOut));
+            if ("user".equals(role) && ("Obrolan Baru".equals(target.title) || target.title.isEmpty())) {
+                String clean = safeContent.replaceAll("\\s+", " ").trim();
+                target.title = clean.length() > 36 ? clean.substring(0, 36) + "…" : clean;
+            }
+            target.updatedAt = System.currentTimeMillis();
+            saveAll(all, false);
         }
     }
 
     public void renameSession(String sessionId, String newTitle) {
         synchronized (FILE_LOCK) {
             if (newTitle == null || newTitle.trim().isEmpty()) return;
-            try {
-                List<Session> all = readSessionsStrict();
-                for (Session s : all) {
-                    if (s.id.equals(sessionId)) {
-                        s.title = newTitle.trim();
-                        break;
-                    }
+            List<Session> all = ensureCacheLoadedLocked();
+            for (Session s : all) {
+                if (s.id.equals(sessionId)) {
+                    s.title = newTitle.trim();
+                    break;
                 }
-                saveAll(all, false);
-            } catch (Exception ignored) {}
+            }
+            saveAll(all, false);
         }
     }
 
     public void deleteMessageAt(String sessionId, int index) {
         synchronized (FILE_LOCK) {
             if (sessionId == null || index < 0) return;
-            try {
-                List<Session> all = readSessionsStrict();
-                for (Session s : all) {
-                    if (sessionId.equals(s.id)) {
-                        if (index < s.messages.size()) {
-                            s.messages.remove(index);
-                            s.updatedAt = System.currentTimeMillis();
-                            saveAll(all, false);
-                        }
-                        return;
+            List<Session> all = ensureCacheLoadedLocked();
+            for (Session s : all) {
+                if (sessionId.equals(s.id)) {
+                    if (index < s.messages.size()) {
+                        s.messages.remove(index);
+                        s.updatedAt = System.currentTimeMillis();
+                        saveAll(all, false);
                     }
+                    return;
                 }
-            } catch (Exception ignored) {}
+            }
         }
     }
 
     public void trimFrom(String sessionId, int index) {
         synchronized (FILE_LOCK) {
             if (sessionId == null || index < 0) return;
-            try {
-                List<Session> all = readSessionsStrict();
-                for (Session s : all) {
-                    if (sessionId.equals(s.id)) {
-                        if (index < s.messages.size()) {
-                            while (s.messages.size() > index) {
-                                s.messages.remove(s.messages.size() - 1);
-                            }
-                            s.updatedAt = System.currentTimeMillis();
-                            saveAll(all, false);
+            List<Session> all = ensureCacheLoadedLocked();
+            for (Session s : all) {
+                if (sessionId.equals(s.id)) {
+                    if (index < s.messages.size()) {
+                        while (s.messages.size() > index) {
+                            s.messages.remove(s.messages.size() - 1);
                         }
-                        return;
+                        s.updatedAt = System.currentTimeMillis();
+                        saveAll(all, false);
                     }
+                    return;
                 }
-            } catch (Exception ignored) {}
+            }
         }
     }
 
     public void removeLastAssistantIfPresent(String sessionId) {
         synchronized (FILE_LOCK) {
             if (sessionId == null) return;
-            try {
-                List<Session> all = readSessionsStrict();
-                for (Session s : all) {
-                    if (sessionId.equals(s.id)) {
-                        if (!s.messages.isEmpty()) {
-                            MessageItem last = s.messages.get(s.messages.size() - 1);
-                            if (last != null && !"user".equals(last.role)) {
-                                s.messages.remove(s.messages.size() - 1);
-                                s.updatedAt = System.currentTimeMillis();
-                                saveAll(all, false);
-                            }
+            List<Session> all = ensureCacheLoadedLocked();
+            for (Session s : all) {
+                if (sessionId.equals(s.id)) {
+                    if (!s.messages.isEmpty()) {
+                        MessageItem last = s.messages.get(s.messages.size() - 1);
+                        if (last != null && !"user".equals(last.role)) {
+                            s.messages.remove(s.messages.size() - 1);
+                            s.updatedAt = System.currentTimeMillis();
+                            saveAll(all, false);
                         }
-                        return;
                     }
+                    return;
                 }
-            } catch (Exception ignored) {}
+            }
         }
     }
 
     public void deleteSession(String sessionId) {
         synchronized (FILE_LOCK) {
-            try {
-                List<Session> all = readSessionsStrict();
-                boolean removed = all.removeIf(s -> s.id.equals(sessionId));
-                if (removed) {
-                    saveAll(all, true);
-                }
-            } catch (Exception ignored) {}
+            List<Session> all = ensureCacheLoadedLocked();
+            boolean removed = all.removeIf(s -> s.id.equals(sessionId));
+            if (removed) {
+                saveAll(all, true);
+            }
         }
     }
 
     public void clearAll() {
         synchronized (FILE_LOCK) {
-            if (archiveFile.exists()) archiveFile.delete();
+            cachedSessions = new ArrayList<>();
+            cacheLoaded = true;
             prefs.edit().remove(KEY_SESSIONS).apply();
+            WRITE_EXEC.execute(() -> {
+                synchronized (DISK_LOCK) {
+                    if (archiveFile.exists()) archiveFile.delete();
+                }
+            });
         }
+    }
+
+    public void flushSync() {
+        try {
+            WRITE_EXEC.submit(() -> {}).get();
+        } catch (Exception ignored) {}
     }
 
     public String exportSessionText(String sessionId) {
@@ -415,10 +462,17 @@ public class ChatSessionStore {
         if (list.isEmpty() && !allowEmpty && archiveFile.exists() && archiveFile.length() > 0L) {
             return;
         }
-        try {
-            List<Session> sorted = new ArrayList<>(list);
-            Collections.sort(sorted, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
-            writeGzipAtomic(sorted);
-        } catch (Exception ignored) {}
+        List<Session> sorted = deepCopySessions(list);
+        Collections.sort(sorted, (a, b) -> Long.compare(b.updatedAt, a.updatedAt));
+        cachedSessions = sorted;
+        cacheLoaded = true;
+        final List<Session> snapshot = deepCopySessions(sorted);
+        WRITE_EXEC.execute(() -> {
+            synchronized (DISK_LOCK) {
+                try {
+                    writeGzipAtomic(snapshot);
+                } catch (Exception ignored) {}
+            }
+        });
     }
 }

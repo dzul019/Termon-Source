@@ -3,6 +3,8 @@ package com.ilmi.termon.vision;
 import android.content.Context;
 import com.ilmi.termon.Logger;
 import com.ilmi.termon.NativeBridge;
+import com.ilmi.termon.action.ActionExecutor;
+import java.util.concurrent.atomic.AtomicBoolean;
 import org.json.JSONObject;
 
 public class VisionAgent {
@@ -15,7 +17,7 @@ public class VisionAgent {
     private long lastRequestTime = 0;
     private int consecutiveFailures = 0;
     private long lastFailureTime = 0;
-    private boolean isRunning = false;
+    private final AtomicBoolean isRunning = new AtomicBoolean(false);
     private String currentGoal = "";
     private int stepCount = 0;
     private static final int MAX_STEPS = 15;
@@ -28,13 +30,12 @@ public class VisionAgent {
     }
 
     public void executeGoal(Context ctx, String goal) {
-        if (isRunning) {
+        if (!isRunning.compareAndSet(false, true)) {
             Logger.add("[Vision] Already running, ignoring");
             return;
         }
 
         new Thread(() -> {
-            isRunning = true;
             currentGoal = goal;
             stepCount = 0;
             ScreenState.reset();
@@ -42,13 +43,16 @@ public class VisionAgent {
             Logger.add("[Vision] Starting goal: " + goal);
 
             try {
-                while (isRunning && stepCount < MAX_STEPS) {
+                while (isRunning.get() && stepCount < MAX_STEPS) {
                     if (!canMakeRequest()) {
                         Thread.sleep(2000);
                         continue;
                     }
 
                     boolean changed = captureAndAnalyze(ctx);
+                    if (!isRunning.get()) {
+                        break;
+                    }
                     if (!changed && stepCount > 0) {
                         Logger.add("[Vision] Screen unchanged, waiting...");
                         Thread.sleep(3000);
@@ -65,19 +69,19 @@ public class VisionAgent {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
-                isRunning = false;
+                isRunning.set(false);
                 Logger.add("[Vision] Goal execution finished");
             }
         }).start();
     }
 
     public void stop() {
-        isRunning = false;
+        isRunning.set(false);
         Logger.add("[Vision] Stopped by user");
     }
 
     public boolean isRunning() {
-        return isRunning;
+        return isRunning.get();
     }
 
     public String getCurrentGoal() {
@@ -117,7 +121,7 @@ public class VisionAgent {
                         hierarchy, visibleText, focusedApp, screenSize
                 );
 
-                String response = NativeBridge.analyzeScreenImage(screenshot, prompt);
+                String response = NativeBridge.safeAnalyzeScreenImage(screenshot, prompt);
 
                 if (callback != null) {
                     callback.onResult(response != null ? response : "No response from AI");
@@ -180,6 +184,14 @@ public class VisionAgent {
             if (response != null && !response.isEmpty()) {
                 JSONObject action = parseAIResponse(response);
                 if (action != null) {
+                    String act = action.optString("action", "");
+                    String reason = action.optString("reason", "");
+                    if ("error".equals(act) || "unimplemented".equals(act)
+                        || reason.toLowerCase(java.util.Locale.US).contains("not implemented")) {
+                        Logger.add("[Vision] Stopping: " + (reason.isEmpty() ? "AI vision backend unavailable" : reason));
+                        isRunning.set(false);
+                        return false;
+                    }
                     executeAction(action);
                     consecutiveFailures = 0;
                     return true;
@@ -200,7 +212,7 @@ public class VisionAgent {
     }
 
     private String sendToAI(String prompt) {
-        return "{\"action\":\"wait\",\"reason\":\"native analysis not implemented\"}";
+        return "{\"action\":\"error\",\"reason\":\"native analysis not implemented\"}";
     }
 
     private JSONObject parseAIResponse(String response) {
@@ -229,7 +241,7 @@ public class VisionAgent {
                     int x = action.optInt("x", -1);
                     int y = action.optInt("y", -1);
                     if (x > 0 && y > 0) {
-                        NativeBridge.sysmanInjectTap(x, y);
+                        ActionExecutor.injectTap(x, y);
                         Logger.add("[Vision] Tapped: " + x + "," + y);
                     }
                     break;
@@ -240,19 +252,30 @@ public class VisionAgent {
                     int y2 = action.optInt("y2", -1);
                     int dur = action.optInt("duration", 300);
                     if (x1 > 0 && y1 > 0 && x2 > 0 && y2 > 0) {
-                        NativeBridge.sysmanInjectSwipe(x1, y1, x2, y2, dur);
+                        ActionExecutor.injectSwipe(x1, y1, x2, y2, dur);
                         Logger.add("[Vision] Swiped: " + x1 + "," + y1 + " -> " + x2 + "," + y2);
                     }
                     break;
+                case "type":
+                    String text = action.optString("text", "");
+                    if (!text.isEmpty()) {
+                        ActionExecutor.injectText(text);
+                        Logger.add("[Vision] Typed text (" + text.length() + " chars)");
+                    }
+                    break;
                 case "back":
-                    NativeBridge.sysmanInjectKey(4);
+                    ActionExecutor.injectKey(4);
                     break;
                 case "home":
-                    NativeBridge.sysmanInjectKey(3);
+                    ActionExecutor.injectKey(3);
                     break;
                 case "done":
-                    isRunning = false;
+                    isRunning.set(false);
                     Logger.add("[Vision] Goal completed");
+                    break;
+                case "error":
+                    isRunning.set(false);
+                    Logger.add("[Vision] Stopping due to error: " + reason);
                     break;
                 case "wait":
                     Thread.sleep(2000);

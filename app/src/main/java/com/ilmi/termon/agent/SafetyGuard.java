@@ -97,31 +97,31 @@ public class SafetyGuard {
         return action;
     }
 
-    public int getUndoStackSize() {
+    public synchronized int getUndoStackSize() {
         return undoStack.size();
     }
 
-    public void clearUndoStack() {
+    public synchronized void clearUndoStack() {
         undoStack.clear();
     }
 
-    public void triggerEmergencyStop() {
+    public synchronized void triggerEmergencyStop() {
         emergencyStop = true;
         Logger.add("[SafetyGuard] EMERGENCY STOP triggered");
     }
 
-    public void clearEmergencyStop() {
+    public synchronized void clearEmergencyStop() {
         emergencyStop = false;
         actionCount = 0;
         windowStart = System.currentTimeMillis();
         Logger.add("[SafetyGuard] Emergency stop cleared");
     }
 
-    public boolean isEmergencyStop() {
+    public synchronized boolean isEmergencyStop() {
         return emergencyStop;
     }
 
-    private boolean isWithinRateLimit() {
+    private synchronized boolean isWithinRateLimit() {
         long now = System.currentTimeMillis();
         if (now - windowStart > 60000) {
             actionCount = 0;
@@ -130,7 +130,7 @@ public class SafetyGuard {
         return actionCount < MAX_ACTIONS_PER_MINUTE;
     }
 
-    public void reset() {
+    public synchronized void reset() {
         emergencyStop = false;
         actionCount = 0;
         windowStart = System.currentTimeMillis();
