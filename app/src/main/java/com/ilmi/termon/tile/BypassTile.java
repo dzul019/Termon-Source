@@ -11,10 +11,12 @@ import android.widget.Toast;
 import com.ilmi.termon.R;
 import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.core.ChargingManager;
-import com.ilmi.termon.core.NodeCapability;
 import com.ilmi.termon.core.RootHandler;
+import com.ilmi.termon.utils.Lang;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class BypassTile extends TileService {
+    private final AtomicBoolean clickInFlight = new AtomicBoolean(false);
 
     private void refreshTile(boolean active) {
         Tile tile = getQsTile();
@@ -23,7 +25,7 @@ public class BypassTile extends TileService {
         tile.setLabel(active ? "Bypass: ON" : "Bypass");
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_tile_bypass));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.setSubtitle(active ? "Aktif" : "Nonaktif");
+            tile.setSubtitle(active ? Lang.t(this, "Active", "Aktif") : Lang.t(this, "Off", "Nonaktif"));
         }
         tile.updateTile();
     }
@@ -42,46 +44,55 @@ public class BypassTile extends TileService {
 
     @Override
     public void onClick() {
+        if (!clickInFlight.compareAndSet(false, true)) return;
         final Context app = getApplicationContext();
-        if (!RootHandler.isRooted()) {
-            ProfileState.setBypassEnabled(app, false);
-            refreshTile(false);
-            Toast.makeText(app, "Bypass Charging memerlukan akses Root", Toast.LENGTH_SHORT).show();
-            return;
-        }
-        final boolean prev = ProfileState.isBypassEnabled(app);
-        final boolean next = !prev;
         final Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
-            boolean applied = false;
             try {
-                NodeCapability.loadBypassNode();
-                String node = NodeCapability.bypassNode;
-                if (node == null || !node.matches("^/sys/class/power_supply/[a-zA-Z0-9._/-]+$")) {
-                    node = "/sys/class/power_supply/battery/bypass_charging";
+                final boolean prev = ProfileState.isBypassEnabled(app);
+                final boolean next = !prev;
+                if (!RootHandler.isRooted()) {
+                    RootHandler.init(app);
                 }
-                String probe = RootHandler.executeCommand("test -w '" + node + "' && echo OK");
-                if (probe != null && probe.contains("OK")) {
-                    ChargingManager.bypass(next);
-                    applied = true;
+                if (!RootHandler.isRooted()) {
+                    ProfileState.setBypassEnabled(app, false);
+                    ProfileState.syncAllSurfacesExcept(app, BypassTile.class);
+                    main.post(() -> {
+                        refreshTile(false);
+                        Toast.makeText(app, Lang.t(app, "Bypass Charging requires Root access", "Bypass Charging memerlukan akses Root"), Toast.LENGTH_SHORT).show();
+                    });
+                    return;
                 }
-            } catch (Throwable ignored) {
-                applied = false;
+                boolean applied = false;
+                try {
+                    if (next) {
+                        applied = ChargingManager.isBypassSupported(true) && ChargingManager.bypass(true);
+                    } else {
+                        ChargingManager.bypass(false);
+                        applied = true;
+                    }
+                } catch (Throwable ignored) {
+                    applied = false;
+                }
+                if (!applied) {
+                    ProfileState.setBypassEnabled(app, false);
+                    main.post(() -> {
+                        refreshTile(false);
+                        Toast.makeText(app, Lang.t(app, "Bypass Charging node is not supported on this device", "Node Bypass Charging tidak didukung perangkat ini"), Toast.LENGTH_SHORT).show();
+                    });
+                } else {
+                    ProfileState.setBypassEnabled(app, next);
+                    main.post(() -> {
+                        refreshTile(next);
+                        Toast.makeText(app, next
+                            ? Lang.t(app, "Bypass Charging: Active", "Bypass Charging: Aktif")
+                            : Lang.t(app, "Bypass Charging: Off", "Bypass Charging: Nonaktif"), Toast.LENGTH_SHORT).show();
+                    });
+                }
+                ProfileState.syncAllSurfacesExcept(app, BypassTile.class);
+            } finally {
+                clickInFlight.set(false);
             }
-            if (!applied) {
-                ProfileState.setBypassEnabled(app, false);
-                main.post(() -> {
-                    refreshTile(false);
-                    Toast.makeText(app, "Node bypass charging tidak didukung perangkat ini", Toast.LENGTH_SHORT).show();
-                });
-            } else {
-                ProfileState.setBypassEnabled(app, next);
-                main.post(() -> {
-                    refreshTile(next);
-                    Toast.makeText(app, next ? "Bypass Charging: Aktif" : "Bypass Charging: Nonaktif", Toast.LENGTH_SHORT).show();
-                });
-            }
-            ProfileState.syncAllSurfacesExcept(app, BypassTile.class);
         }).start();
     }
 }

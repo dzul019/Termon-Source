@@ -40,6 +40,7 @@ public class Task {
         this.status = Status.PENDING;
         this.createdAt = System.currentTimeMillis();
         this.updatedAt = this.createdAt;
+        this.retryCount = 0;
         this.retries = 0;
         this.timeout = 30000;
         this.parentId = null;
@@ -68,7 +69,7 @@ public class Task {
 
     public void fail(String error) {
         this.status = Status.FAILED;
-        this.result = error;
+        this.error = error;
         this.updatedAt = System.currentTimeMillis();
     }
 
@@ -92,11 +93,12 @@ public class Task {
     }
 
     public boolean canRetry() {
-        return status == Status.FAILED && retries < 3;
+        return status == Status.FAILED && retryCount < maxRetries;
     }
 
     public void incrementRetry() {
-        this.retries++;
+        this.retryCount++;
+        this.retries = this.retryCount;
         this.status = Status.PENDING;
         this.updatedAt = System.currentTimeMillis();
     }
@@ -106,11 +108,23 @@ public class Task {
             JSONObject obj = new JSONObject();
             obj.put("id", id);
             obj.put("goal", goal);
-            obj.put("priority", priority.name());
-            obj.put("status", status.name());
+            obj.put("title", title != null ? title : JSONObject.NULL);
+            obj.put("description", description != null ? description : "");
+            obj.put("type", type != null ? type.name() : Type.GENERAL.name());
+            obj.put("plan", plan != null ? plan : JSONObject.NULL);
+            obj.put("error", error != null ? error : JSONObject.NULL);
+            obj.put("created", created);
+            obj.put("started", started);
+            obj.put("completed", completed);
+            int syncedRetries = Math.max(retryCount, retries);
+            obj.put("retryCount", syncedRetries);
+            obj.put("maxRetries", maxRetries);
+            obj.put("tags", tags != null ? tags : new JSONArray());
+            obj.put("priority", priority != null ? priority.name() : Priority.NORMAL.name());
+            obj.put("status", status != null ? status.name() : Status.PENDING.name());
             obj.put("createdAt", createdAt);
             obj.put("updatedAt", updatedAt);
-            obj.put("retries", retries);
+            obj.put("retries", syncedRetries);
             obj.put("timeout", timeout);
             obj.put("parentId", parentId != null ? parentId : JSONObject.NULL);
             obj.put("result", result != null ? result : JSONObject.NULL);
@@ -123,18 +137,45 @@ public class Task {
     public static Task fromJson(String json) {
         try {
             JSONObject obj = new JSONObject(json);
+            Priority prio = Priority.NORMAL;
+            try {
+                prio = Priority.valueOf(obj.optString("priority", Priority.NORMAL.name()));
+            } catch (Exception ignored) {}
             Task task = new Task(
                 obj.getString("id"),
                 obj.getString("goal"),
-                Priority.valueOf(obj.getString("priority"))
+                prio
             );
-            task.status = Status.valueOf(obj.getString("status"));
-            task.createdAt = obj.getLong("createdAt");
-            task.updatedAt = obj.getLong("updatedAt");
-            task.retries = obj.optInt("retries", 0);
+            task.title = obj.isNull("title") ? task.goal : obj.optString("title", task.goal);
+            task.description = obj.optString("description", "");
+            try {
+                task.type = Type.valueOf(obj.optString("type", Type.GENERAL.name()));
+            } catch (Exception ignored) {
+                task.type = Type.GENERAL;
+            }
+            task.plan = obj.isNull("plan") ? null : obj.optString("plan", null);
+            task.error = obj.isNull("error") ? null : obj.optString("error", null);
+            try {
+                task.status = Status.valueOf(obj.optString("status", Status.PENDING.name()));
+            } catch (Exception ignored) {
+                task.status = Status.PENDING;
+            }
+            task.createdAt = obj.optLong("createdAt", task.createdAt);
+            task.created = obj.optLong("created", task.createdAt);
+            task.started = obj.optLong("started", 0L);
+            task.completed = obj.optLong("completed", 0L);
+            task.updatedAt = obj.optLong("updatedAt", task.createdAt);
+            int rc = obj.optInt("retryCount", -1);
+            int r = obj.optInt("retries", -1);
+            int syncedRetries = rc >= 0 ? rc : (r >= 0 ? r : 0);
+            task.retryCount = syncedRetries;
+            task.maxRetries = obj.optInt("maxRetries", 3);
+            JSONArray loadedTags = obj.optJSONArray("tags");
+            task.tags = loadedTags != null ? loadedTags : new JSONArray();
+            task.retries = syncedRetries;
             task.timeout = obj.optLong("timeout", 30000);
-            task.parentId = obj.optString("parentId", null);
-            task.result = obj.optString("result", null);
+            task.parentId = obj.isNull("parentId") ? null : obj.optString("parentId", null);
+            task.result = obj.isNull("result") ? null : obj.optString("result", null);
             return task;
         } catch (Exception e) {
             return null;

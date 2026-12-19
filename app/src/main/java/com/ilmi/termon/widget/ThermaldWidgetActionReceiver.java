@@ -3,13 +3,18 @@ package com.ilmi.termon.widget;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
+import android.os.Handler;
+import android.os.Looper;
+import android.widget.Toast;
 import com.ilmi.termon.config.ProfileState;
+import com.ilmi.termon.core.AntiFpsDropEngine;
 import com.ilmi.termon.core.ChargingManager;
 import com.ilmi.termon.core.GPUManager;
 import com.ilmi.termon.core.GovernorEngine;
 import com.ilmi.termon.core.NetworkManager;
-import com.ilmi.termon.core.NodeCapability;
 import com.ilmi.termon.core.RootHandler;
+import com.ilmi.termon.core.ShizukuBridge;
+import com.ilmi.termon.utils.Lang;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -31,27 +36,49 @@ public class ThermaldWidgetActionReceiver extends BroadcastReceiver {
         final Context app = context.getApplicationContext();
         ACTION_EXEC.execute(() -> {
             try {
+                if (!RootHandler.isRooted()) {
+                    RootHandler.init(app);
+                }
                 if (ACTION_BYPASS.equals(act)) {
-                    if (!RootHandler.isRooted()) return;
-                    NodeCapability.loadBypassNode();
-                    String node = NodeCapability.bypassNode;
-                    if (node == null || !node.matches("^/sys/class/power_supply/[a-zA-Z0-9._/-]+$")) {
-                        node = "/sys/class/power_supply/battery/bypass_charging";
-                    }
-                    String probe = RootHandler.executeCommand("test -w '" + node + "' && echo OK");
-                    if (probe == null || !probe.contains("OK")) {
+                    if (!RootHandler.isRooted()) {
                         ProfileState.setBypassEnabled(app, false);
                         ThermaldWidget.requestUpdate(app);
                         ProfileState.syncAllSurfaces(app);
                         return;
                     }
                     final boolean next = !ProfileState.isBypassEnabled(app);
-                    try { ChargingManager.bypass(next); } catch (Throwable ignored) {}
-                    ProfileState.setBypassEnabled(app, next);
+                    if (next) {
+                        boolean applied = false;
+                        try {
+                            applied = ChargingManager.isBypassSupported(true) && ChargingManager.bypass(true);
+                        } catch (Throwable ignored) {
+                            applied = false;
+                        }
+                        if (!applied) {
+                            ProfileState.setBypassEnabled(app, false);
+                            ThermaldWidget.requestUpdate(app);
+                            ProfileState.syncAllSurfaces(app);
+                            new Handler(Looper.getMainLooper()).post(() -> {
+                                try {
+                                    Toast.makeText(app, Lang.t(app, "This device does not support Bypass Charging", "Perangkat ini tidak mendukung Bypass Charging"), Toast.LENGTH_SHORT).show();
+                                } catch (Throwable ignored) {}
+                            });
+                            return;
+                        }
+                        ProfileState.setBypassEnabled(app, true);
+                    } else {
+                        try {
+                            ChargingManager.bypass(false);
+                        } catch (Throwable ignored) {}
+                        ProfileState.setBypassEnabled(app, false);
+                    }
                     ThermaldWidget.requestUpdate(app);
                     ProfileState.syncAllSurfaces(app);
                 } else if (ACTION_COOLING.equals(act)) {
-                    final boolean enableCool = ProfileState.getMode(app) != ProfileState.MODE_COOL;
+                    final boolean enableCool = ProfileState.isSmartModeEnabled(app) || ProfileState.getMode(app) != ProfileState.MODE_COOL;
+                    if (enableCool) {
+                        ProfileState.setSmartModeEnabled(app, false);
+                    }
                     ProfileState.setMode(app, enableCool ? ProfileState.MODE_COOL : ProfileState.MODE_BALANCED);
                     if (enableCool) {
                         ProfileState.setGamingBoostEnabled(app, false);
@@ -69,6 +96,15 @@ public class ThermaldWidgetActionReceiver extends BroadcastReceiver {
                                 GPUManager.balanced();
                             }
                         } catch (Throwable ignored) {}
+                    } else if (enableCool) {
+                        try {
+                            AntiFpsDropEngine.runQuickMemoryAndTrim(app, ShizukuBridge.isReady());
+                        } catch (Throwable ignored) {}
+                        new Handler(Looper.getMainLooper()).post(() -> {
+                            try {
+                                Toast.makeText(app, Lang.t(app, "Cooling Mode (Non-Root): RAM refresh", "Cooling Mode (Non-Root): penyegaran RAM"), Toast.LENGTH_SHORT).show();
+                            } catch (Throwable ignored) {}
+                        });
                     }
                     ProfileState.syncAllSurfaces(app);
                 }

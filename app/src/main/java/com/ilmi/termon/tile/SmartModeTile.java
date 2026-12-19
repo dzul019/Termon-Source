@@ -1,7 +1,11 @@
 package com.ilmi.termon.tile;
 
+import android.content.Context;
+
 import android.graphics.drawable.Icon;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 import android.widget.Toast;
@@ -12,6 +16,7 @@ import com.ilmi.termon.core.GPUManager;
 import com.ilmi.termon.core.GovernorEngine;
 import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.core.ShizukuBridge;
+import com.ilmi.termon.utils.Lang;
 
 public class SmartModeTile extends TileService {
 
@@ -27,11 +32,11 @@ public class SmartModeTile extends TileService {
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_tile_smart));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             if (!active) {
-                tile.setSubtitle("Manual");
+                tile.setSubtitle(Lang.t(this, "Manual", "Manual"));
             } else if (hasKernelOrShellPrivilege()) {
-                tile.setSubtitle("Adaptif Aktif");
+                tile.setSubtitle(Lang.t(this, "Adaptive Active", "Adaptif Aktif"));
             } else {
-                tile.setSubtitle("Adaptif (Dasar)");
+                tile.setSubtitle(Lang.t(this, "Adaptive (Basic)", "Adaptif (Dasar)"));
             }
         }
         tile.updateTile();
@@ -51,27 +56,38 @@ public class SmartModeTile extends TileService {
 
     @Override
     public void onClick() {
-        final boolean enable = !ProfileState.isSmartModeEnabled(this);
-        final boolean rooted = RootHandler.isRooted();
-        final boolean privileged = rooted || ShizukuBridge.isReady();
-        ProfileState.setSmartModeEnabled(this, enable);
-        applyVisual(enable);
-        String msg;
-        if (enable) {
-            msg = privileged ? "Smart Mode: Adaptif Aktif" : "Smart Mode: Adaptif (Dasar, tanpa kontrol kernel)";
-        } else {
-            msg = "Smart Mode: Manual";
-        }
-        Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_SHORT).show();
+        final Context app = getApplicationContext();
+        final boolean enable = !ProfileState.isSmartModeEnabled(app);
+        final Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
+            if (!RootHandler.isRooted()) {
+                RootHandler.init(app);
+            }
+            final boolean privileged = RootHandler.isRooted() || ShizukuBridge.isReady();
+            if (enable && ProfileState.getMode(app) == ProfileState.MODE_COOL) {
+                ProfileState.setMode(app, ProfileState.MODE_BALANCED);
+            }
+            ProfileState.setSmartModeEnabled(app, enable);
             try {
                 AgentBrain.setEnabled(enable);
-                if (rooted && enable && ProfileState.getMode(getApplicationContext()) == ProfileState.MODE_BALANCED) {
+                if (RootHandler.isRooted() && enable && ProfileState.getMode(app) == ProfileState.MODE_BALANCED) {
                     GovernorEngine.balanced();
                     GPUManager.balanced();
                 }
             } catch (Throwable ignored) {}
-            ProfileState.syncAllSurfacesExcept(getApplicationContext(), SmartModeTile.class);
+            final String msg;
+            if (enable) {
+                msg = privileged
+                    ? Lang.t(app, "Smart Mode: Adaptive Active", "Smart Mode: Adaptif Aktif")
+                    : Lang.t(app, "Smart Mode: Adaptive (Basic, no kernel control)", "Smart Mode: Adaptif (Dasar, tanpa kontrol kernel)");
+            } else {
+                msg = Lang.t(app, "Smart Mode: Manual", "Smart Mode: Manual");
+            }
+            main.post(() -> {
+                applyVisual(enable);
+                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show();
+            });
+            ProfileState.syncAllSurfacesExcept(app, SmartModeTile.class);
         }).start();
     }
 }

@@ -6,13 +6,23 @@ import java.io.DataOutputStream;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
 public class RootShell {
     private static final Object LOCK = new Object();
+    private static final Object INIT_LOCK = new Object();
     private static Process process;
     private static DataOutputStream os;
     private static volatile boolean rootAvailable = false;
+    private static final ScheduledExecutorService PROBE_WATCHDOG =
+        Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "rootshell-watchdog");
+            t.setDaemon(true);
+            return t;
+        });
 
     private static void closeQuietly(Closeable c) {
         if (c == null) return;
@@ -26,6 +36,7 @@ public class RootShell {
             try { closeQuietly(process.getInputStream()); } catch (Throwable ignored) {}
             try { closeQuietly(process.getErrorStream()); } catch (Throwable ignored) {}
             try { process.destroy(); } catch (Throwable ignored) {}
+            try { if (process.isAlive()) process.destroyForcibly(); } catch (Throwable ignored) {}
             process = null;
         }
     }
@@ -47,8 +58,13 @@ public class RootShell {
 
     private static boolean verifyUidZero() {
         Process check = null;
+        ScheduledFuture<?> killer = null;
         try {
             check = new ProcessBuilder("su", "-c", "id").redirectErrorStream(true).start();
+            final Process pRef = check;
+            killer = PROBE_WATCHDOG.schedule(() -> {
+                try { pRef.destroyForcibly(); } catch (Throwable ignored) {}
+            }, 12L, TimeUnit.SECONDS);
             try { check.getOutputStream().close(); } catch (Throwable ignored) {}
             StringBuilder sb = new StringBuilder();
             try (BufferedReader br = new BufferedReader(new InputStreamReader(check.getInputStream(), StandardCharsets.UTF_8))) {
@@ -59,11 +75,14 @@ public class RootShell {
                     lines++;
                 }
             }
-            boolean exited = check.waitFor(4L, TimeUnit.SECONDS);
+            boolean exited = check.waitFor(12L, TimeUnit.SECONDS);
             return exited && check.exitValue() == 0 && sb.toString().contains("uid=0");
         } catch (Throwable ignored) {
             return false;
         } finally {
+            if (killer != null) {
+                killer.cancel(false);
+            }
             if (check != null) {
                 try { check.destroyForcibly(); } catch (Throwable ignored) {}
             }
@@ -72,45 +91,47 @@ public class RootShell {
 
     public static void init() {
         if (!BuildConfig.ENABLE_ROOT) return;
-        synchronized (LOCK) {
-            if (rootAvailable && process != null && process.isAlive()) return;
-        }
-        if (!verifyUidZero()) {
+        synchronized (INIT_LOCK) {
             synchronized (LOCK) {
-                rootAvailable = false;
-                closeProcessLocked();
+                if (rootAvailable && process != null && process.isAlive()) return;
             }
-            return;
-        }
-        Process newProc = null;
-        DataOutputStream newOs = null;
-        try {
-            newProc = Runtime.getRuntime().exec("su");
-            newOs = new DataOutputStream(newProc.getOutputStream());
-            drainStream(newProc.getInputStream());
-            drainStream(newProc.getErrorStream());
-            if (!newProc.isAlive()) {
-                closeQuietly(newOs);
-                try { newProc.destroy(); } catch (Throwable ignored) {}
+            if (!verifyUidZero()) {
                 synchronized (LOCK) {
                     rootAvailable = false;
+                    closeProcessLocked();
                 }
                 return;
             }
-            synchronized (LOCK) {
-                closeProcessLocked();
-                process = newProc;
-                os = newOs;
-                rootAvailable = true;
-            }
-        } catch (Exception e) {
-            closeQuietly(newOs);
-            if (newProc != null) {
-                try { newProc.destroy(); } catch (Throwable ignored) {}
-            }
-            synchronized (LOCK) {
-                rootAvailable = false;
-                closeProcessLocked();
+            Process newProc = null;
+            DataOutputStream newOs = null;
+            try {
+                newProc = Runtime.getRuntime().exec("su");
+                newOs = new DataOutputStream(newProc.getOutputStream());
+                drainStream(newProc.getInputStream());
+                drainStream(newProc.getErrorStream());
+                if (!newProc.isAlive()) {
+                    closeQuietly(newOs);
+                    try { newProc.destroy(); } catch (Throwable ignored) {}
+                    synchronized (LOCK) {
+                        rootAvailable = false;
+                    }
+                    return;
+                }
+                synchronized (LOCK) {
+                    closeProcessLocked();
+                    process = newProc;
+                    os = newOs;
+                    rootAvailable = true;
+                }
+            } catch (Exception e) {
+                closeQuietly(newOs);
+                if (newProc != null) {
+                    try { newProc.destroy(); } catch (Throwable ignored) {}
+                }
+                synchronized (LOCK) {
+                    rootAvailable = false;
+                    closeProcessLocked();
+                }
             }
         }
     }

@@ -157,11 +157,11 @@ public class SubTask {
             task.description = obj.optString("description", "");
             task.status = Status.valueOf(obj.optString("status", "PENDING"));
             task.order = obj.optInt("order", 0);
-            task.dependsOn = obj.optString("dependsOn", null);
+            task.dependsOn = obj.isNull("dependsOn") ? null : obj.optString("dependsOn", null);
             task.parameters = obj.optJSONObject("parameters");
             if (task.parameters == null) task.parameters = new JSONObject();
-            task.result = obj.optString("result", null);
-            task.error = obj.optString("error", null);
+            task.result = obj.isNull("result") ? null : obj.optString("result", null);
+            task.error = obj.isNull("error") ? null : obj.optString("error", null);
             task.created = obj.optLong("created", System.currentTimeMillis());
             task.started = obj.optLong("started", 0);
             task.completed = obj.optLong("completed", 0);

@@ -5,15 +5,24 @@ import android.content.Context;
 import android.content.Intent;
 import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.core.CapabilityScanner;
+import com.ilmi.termon.core.ChargingManager;
 import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.core.ShizukuBridge;
-import com.ilmi.termon.core.SystemInstaller;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class BootReceiver extends BroadcastReceiver {
     private static final ExecutorService BOOT_EXEC = Executors.newSingleThreadExecutor(r -> {
         Thread t = new Thread(r, "termon-boot-rx");
+        t.setDaemon(true);
+        return t;
+    });
+    private static final ScheduledExecutorService BOOT_TIMEOUT_EXEC = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "termon-boot-timeout");
         t.setDaemon(true);
         return t;
     });
@@ -23,18 +32,32 @@ public class BootReceiver extends BroadcastReceiver {
         if (context == null || intent == null || !Intent.ACTION_BOOT_COMPLETED.equals(intent.getAction())) return;
         final PendingResult pending = goAsync();
         final Context app = context.getApplicationContext();
+        final AtomicBoolean finished = new AtomicBoolean(false);
+        final Runnable finishOnce = () -> {
+            if (finished.compareAndSet(false, true)) {
+                try { pending.finish(); } catch (Throwable ignored) {}
+            }
+        };
+        final ScheduledFuture<?> timeoutGuard = BOOT_TIMEOUT_EXEC.schedule(finishOnce, 14L, TimeUnit.SECONDS);
         BOOT_EXEC.execute(() -> {
             try {
                 Prefs.init(app);
                 try { RootHandler.init(app); } catch (Throwable ignored) {}
                 CapabilityScanner.scan();
-                ProfileState.syncBootResetIfNeeded(app);
-                com.ilmi.termon.utils.BootAnimationManager.ensureAutoInstalled(app);
-                if (SystemInstaller.isDaemonInstalled()) {
-                    SystemInstaller.startDaemon();
-                }
                 android.content.SharedPreferences sbSp = app.getSharedPreferences("termon_sidebar_prefs", Context.MODE_PRIVATE);
                 boolean wantSb = sbSp.getBoolean("sidebar_enabled", false);
+                ProfileState.syncBootResetIfNeeded(app);
+                if (RootHandler.isRooted()) {
+                    try {
+                        ChargingManager.bypass(false);
+                    } catch (Throwable ignored) {}
+                }
+                if (RootHandler.isRooted() || ShizukuBridge.isReady()) {
+                    try {
+                        ShizukuBridge.runPendingBootRestoreIfReady(app);
+                    } catch (Throwable ignored) {}
+                }
+                com.ilmi.termon.utils.BootAnimationManager.ensureAutoInstalled(app);
                 if (wantSb) {
                     boolean canOverlay = android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.M
                         || android.provider.Settings.canDrawOverlays(app);
@@ -50,6 +73,7 @@ public class BootReceiver extends BroadcastReceiver {
                             } else {
                                 app.startService(svc);
                             }
+                            sbSp.edit().putBoolean("sidebar_enabled", true).apply();
                         } catch (Throwable t) {
                             Logger.add("[Boot] Deferred sidebar FGS start: " + t.getClass().getSimpleName());
                         }
@@ -58,7 +82,8 @@ public class BootReceiver extends BroadcastReceiver {
                 ProfileState.syncAllSurfaces(app);
             } catch (Throwable ignored) {
             } finally {
-                try { pending.finish(); } catch (Throwable ignored) {}
+                try { timeoutGuard.cancel(false); } catch (Throwable ignored) {}
+                finishOnce.run();
             }
         });
     }

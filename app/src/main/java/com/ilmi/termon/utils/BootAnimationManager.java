@@ -16,7 +16,6 @@ import android.net.Uri;
 import android.os.Build;
 import com.ilmi.termon.Logger;
 import com.ilmi.termon.R;
-import com.ilmi.termon.RootShell;
 import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.core.ShizukuBridge;
 import java.io.BufferedOutputStream;
@@ -59,9 +58,14 @@ public class BootAnimationManager {
     }
 
     public static String getInstalledSource(Context ctx) {
-        if (ctx == null) return "Bawaan Termon";
-        return ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_INSTALLED_SOURCE, "Bawaan Termon");
+        String def = Lang.t(ctx, "Termon Default", "Bawaan Termon");
+        if (ctx == null) return def;
+        String raw = ctx.getApplicationContext().getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getString(KEY_INSTALLED_SOURCE, def);
+        if ("Bawaan Termon".equals(raw) || "Termon Default".equals(raw)) return def;
+        if ("Foto kustom".equals(raw) || "Custom Photo".equals(raw)) return Lang.t(ctx, "Custom Photo", "Foto kustom");
+        if ("ZIP kustom".equals(raw) || "Custom ZIP".equals(raw)) return Lang.t(ctx, "Custom ZIP", "ZIP kustom");
+        return raw;
     }
 
     public static int resolveTargetFps(Context ctx) {
@@ -135,7 +139,7 @@ public class BootAnimationManager {
         String err = checkPrerequisites(ctx);
         if (err != null) return err;
         Context app = ctx.getApplicationContext();
-        if (!BUSY.compareAndSet(false, true)) return "Sedang memproses animasi boot...";
+        if (!BUSY.compareAndSet(false, true)) return Lang.t(ctx, "Processing Boot Animation...", "Sedang memproses Boot Animation...");
         try {
             setUserDisabled(app, false);
             return installInternal(app);
@@ -145,11 +149,11 @@ public class BootAnimationManager {
     }
 
     public static String installFromPhoto(Context ctx, Uri photoUri) {
-        if (photoUri == null) return "Foto tidak dipilih";
+        if (photoUri == null) return Lang.t(ctx, "No photo selected", "Foto tidak dipilih");
         String err = checkPrerequisites(ctx);
         if (err != null) return err;
         Context app = ctx.getApplicationContext();
-        if (!BUSY.compareAndSet(false, true)) return "Sedang memproses animasi boot...";
+        if (!BUSY.compareAndSet(false, true)) return Lang.t(ctx, "Processing Boot Animation...", "Sedang memproses Boot Animation...");
         File tmpZip = new File(app.getCacheDir(), "termon_bootanim_photo.zip");
         Bitmap userBmp = null;
         try {
@@ -159,16 +163,16 @@ public class BootAnimationManager {
             int size = shortPx >= 1000 ? 520 : 420;
             userBmp = decodeSampledBitmap(app, photoUri, size);
             if (userBmp == null) {
-                return "Gagal membaca gambar yang dipilih";
+                return Lang.t(ctx, "Failed to read selected image", "Gagal membaca gambar yang dipilih");
             }
             generatePhotoBootAnimationZip(userBmp, tmpZip, size, fps);
             if (!tmpZip.exists() || tmpZip.length() < 4096L) {
-                return "Gagal membuat arsip animasi dari foto";
+                return Lang.t(ctx, "Failed to build animation archive from photo", "Gagal membuat arsip animasi dari foto");
             }
-            return deployBootAnimZip(app, tmpZip, fps, "Foto kustom");
+            return deployBootAnimZip(app, tmpZip, fps, Lang.t(app, "Custom Photo", "Foto kustom"));
         } catch (Throwable e) {
             Logger.add("[BootAnim] Photo error: " + e.getMessage());
-            return "Gagal memproses foto: " + e.getMessage();
+            return Lang.t(ctx, "Failed to process photo: ", "Gagal memproses foto: ") + e.getMessage();
         } finally {
             if (userBmp != null) {
                 try { userBmp.recycle(); } catch (Throwable ignored) {}
@@ -179,23 +183,23 @@ public class BootAnimationManager {
     }
 
     public static String installFromZip(Context ctx, Uri zipUri) {
-        if (zipUri == null) return "File ZIP tidak dipilih";
+        if (zipUri == null) return Lang.t(ctx, "No ZIP file selected", "File ZIP tidak dipilih");
         String err = checkPrerequisites(ctx);
         if (err != null) return err;
         Context app = ctx.getApplicationContext();
-        if (!BUSY.compareAndSet(false, true)) return "Sedang memproses animasi boot...";
+        if (!BUSY.compareAndSet(false, true)) return Lang.t(ctx, "Processing Boot Animation...", "Sedang memproses Boot Animation...");
         File tmpZip = new File(app.getCacheDir(), "termon_bootanim_custom.zip");
         try {
             setUserDisabled(app, false);
             boolean hasDesc = repackZipAsStored(app, zipUri, tmpZip);
             if (!hasDesc || !tmpZip.exists() || tmpZip.length() < 512L) {
-                return "File ZIP tidak valid (tidak ditemukan desc.txt di dalamnya)";
+                return Lang.t(ctx, "Invalid ZIP file (desc.txt not found inside)", "File ZIP tidak valid (tidak ditemukan desc.txt di dalamnya)");
             }
             int fps = resolveTargetFps(app);
-            return deployBootAnimZip(app, tmpZip, fps, "ZIP kustom");
+            return deployBootAnimZip(app, tmpZip, fps, Lang.t(app, "Custom ZIP", "ZIP kustom"));
         } catch (Throwable e) {
             Logger.add("[BootAnim] ZIP error: " + e.getMessage());
-            return "Gagal memproses file ZIP: " + e.getMessage();
+            return Lang.t(ctx, "Failed to process ZIP file: ", "Gagal memproses file ZIP: ") + e.getMessage();
         } finally {
             try { tmpZip.delete(); } catch (Throwable ignored) {}
             BUSY.set(false);
@@ -203,25 +207,24 @@ public class BootAnimationManager {
     }
 
     public static String uninstall(Context ctx) {
-        if (ctx == null) return "Konteks tidak tersedia";
-        if (!BUSY.compareAndSet(false, true)) return "Sedang memproses animasi boot...";
+        if (ctx == null) return Lang.t("Context unavailable", "Konteks tidak tersedia");
+        if (!BUSY.compareAndSet(false, true)) return Lang.t(ctx, "Processing Boot Animation...", "Sedang memproses Boot Animation...");
         try {
             Context app = ctx.getApplicationContext();
             setUserDisabled(app, true);
-            if (!RootHandler.isRooted()) return "Animasi boot dinonaktifkan";
-            RootShell.cmd("rm -rf " + MODULE_DIR + " 2>/dev/null; true");
-            RootHandler.executeCommand("rm -rf " + MODULE_DIR + " 2>/dev/null; true");
-            return "Animasi boot bawaan dipulihkan (efektif setelah reboot)";
+            if (!RootHandler.isRooted()) return Lang.t(ctx, "Boot Animation disabled", "Boot Animation dinonaktifkan");
+            RootHandler.executeCommand("if [ -d '" + MODULE_DIR + "' ]; then touch '" + MODULE_DIR + "/remove'; fi");
+            return Lang.t(ctx, "Default Boot Animation restored (takes effect after reboot)", "Boot Animation bawaan dipulihkan (efektif setelah reboot)");
         } finally {
             BUSY.set(false);
         }
     }
 
     private static String checkPrerequisites(Context ctx) {
-        if (ctx == null) return "Konteks tidak tersedia";
-        if (!RootHandler.isRooted()) return "Membutuhkan akses Root (Magisk / KernelSU / APatch)";
-        if (!hasSystemlessModulesDir()) return "Folder modul systemless (/data/adb/modules) tidak ditemukan";
-        if (isSamsungQmgDevice()) return "Perangkat Samsung memakai format .qmg (tidak didukung)";
+        if (ctx == null) return Lang.t("Context unavailable", "Konteks tidak tersedia");
+        if (!RootHandler.isRooted()) return Lang.t(ctx, "Requires Root access (Magisk / KernelSU / APatch)", "Membutuhkan akses Root (Magisk / KernelSU / APatch)");
+        if (!hasSystemlessModulesDir()) return Lang.t(ctx, "Systemless module folder (/data/adb/modules) not found", "Folder Module systemless (/data/adb/modules) tidak ditemukan");
+        if (isSamsungQmgDevice()) return Lang.t(ctx, "Samsung devices use .qmg format (unsupported)", "Perangkat Samsung memakai format .qmg (tidak didukung)");
         return null;
     }
 
@@ -233,12 +236,12 @@ public class BootAnimationManager {
             int size = shortPx >= 1000 ? 520 : 420;
             generateBootAnimationZip(app, tmpZip, size, fps);
             if (!tmpZip.exists() || tmpZip.length() < 4096L) {
-                return "Gagal membuat arsip animasi boot";
+                return Lang.t(app, "Failed to build Boot Animation archive", "Gagal membuat arsip Boot Animation");
             }
-            return deployBootAnimZip(app, tmpZip, fps, "Bawaan Termon");
+            return deployBootAnimZip(app, tmpZip, fps, Lang.t(app, "Termon Default", "Bawaan Termon"));
         } catch (Throwable e) {
             Logger.add("[BootAnim] Error: " + e.getMessage());
-            return "Gagal memproses animasi boot: " + e.getMessage();
+            return Lang.t(app, "Failed to process Boot Animation: ", "Gagal memproses Boot Animation: ") + e.getMessage();
         } finally {
             try { tmpZip.delete(); } catch (Throwable ignored) {}
         }
@@ -262,7 +265,9 @@ public class BootAnimationManager {
             + "cp -f '" + tmpProp.getAbsolutePath() + "' '" + MODULE_DIR + "/module.prop' && "
             + "rm -f '" + MODULE_DIR + "/remove' '" + MODULE_DIR + "/disable' && "
             + "chmod 0755 '" + MODULE_DIR + "' '" + dstDir + "' && "
+            + "(find '" + MODULE_DIR + "/system' -type d -exec chmod 0755 {} + 2>/dev/null || true) && "
             + "chmod 0644 '" + dstDir + "/bootanimation.zip' '" + MODULE_DIR + "/module.prop' && "
+            + "(chcon -R u:object_r:system_file:s0 '" + MODULE_DIR + "/system' 2>/dev/null || true) && "
             + "echo OK";
         String res = RootHandler.executeCommand(cmd);
         try { tmpProp.delete(); } catch (Throwable ignored) {}
@@ -273,9 +278,9 @@ public class BootAnimationManager {
                 .putString(KEY_INSTALLED_SOURCE, sourceLabel)
                 .apply();
             Logger.add("[BootAnim] Installed systemless (" + sourceLabel + ") -> " + dstDir);
-            return "Animasi boot aktif (" + sourceLabel + "). Reboot untuk melihat hasil.";
+            return Lang.t(app, "Boot Animation active (" + sourceLabel + "). Reboot to see changes.", "Boot Animation aktif (" + sourceLabel + "). Reboot untuk melihat hasil.");
         }
-        return "Gagal memasang modul animasi boot";
+        return Lang.t(app, "Failed to install Boot Animation module", "Gagal memasang Module Boot Animation");
     }
 
     private static Bitmap decodeSampledBitmap(Context app, Uri uri, int targetSize) throws Exception {
@@ -403,7 +408,7 @@ public class BootAnimationManager {
                 int entryCount = 0;
                 long totalBytes = 0;
                 while ((entry = zis.getNextEntry()) != null) {
-                    if (++entryCount > 1000) throw new IllegalStateException("ZIP terlalu banyak entri");
+                    if (++entryCount > 1000) throw new IllegalStateException(Lang.t(app, "ZIP has too many entries", "ZIP terlalu banyak entri"));
                     String name = entry.getName();
                     if (name == null || name.isEmpty() || name.contains("..") || name.startsWith("/")) {
                         zis.closeEntry();
@@ -423,7 +428,7 @@ public class BootAnimationManager {
                         entryBytes += r;
                         totalBytes += r;
                         if (entryBytes > 10L * 1024L * 1024L || totalBytes > 100L * 1024L * 1024L) {
-                            throw new IllegalStateException("Ukuran ZIP melebihi batas aman");
+                            throw new IllegalStateException(Lang.t(app, "ZIP size exceeds safety limit", "Ukuran ZIP melebihi batas aman"));
                         }
                         entryBuf.write(copyBuf, 0, r);
                     }

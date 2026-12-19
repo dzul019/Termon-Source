@@ -21,6 +21,8 @@ public class FileAgent {
     private static FileAgent instance;
     private static final long MAX_FILE_SIZE = 10 * 1024 * 1024;
     private static final int MAX_READ_LINES = 1000;
+    private static final int MAX_ZIP_ENTRIES = 2000;
+    private static final long MAX_ZIP_BYTES = 50L * 1024L * 1024L;
     private static final String[] READ_WHITELIST = {"/sdcard", "/storage", "/data/local/tmp", "/data/data/com.ilmi.termon/files/ai_sandbox/sessions"};
     private static final String[] WRITE_WHITELIST = {"/sdcard", "/data/local/tmp", "/data/data/com.ilmi.termon/files/ai_sandbox/sessions"};
 
@@ -223,16 +225,46 @@ public class FileAgent {
     }
 
     public String backupFile(String path) {
-        String content = readFile(path);
-        if (content.startsWith("Error:")) return content;
-
+        if (!isPathAllowed(path, READ_WHITELIST)) {
+            return "Error: Path not allowed for reading";
+        }
         String backupPath = path + ".backup." + System.currentTimeMillis();
-        String result = writeFile(backupPath, content, false);
-        if (result.startsWith("Written")) {
+        if (!isPathAllowed(backupPath, WRITE_WHITELIST)) {
+            return "Error: Path not allowed for writing";
+        }
+        try {
+            File src = new File(path).getCanonicalFile();
+            if (!src.exists()) return "Error: File not found";
+            if (!src.isFile()) return "Error: Not a file";
+            if (src.length() > MAX_FILE_SIZE) return "Error: File too large (>10MB)";
+            if (!isPathAllowed(src.getCanonicalPath(), READ_WHITELIST)) {
+                return "Error: Path not allowed for reading";
+            }
+            File dst = new File(backupPath).getCanonicalFile();
+            String dstCanon = dst.getCanonicalPath();
+            if (!isPathAllowed(dstCanon, WRITE_WHITELIST)) {
+                return "Error: Path not allowed for writing";
+            }
+            if (!isWriteAllowedBySafetyGuard("file_write", dstCanon)) {
+                return "Error: Write blocked by safety guard";
+            }
+            File parent = dst.getParentFile();
+            if (parent != null && !parent.exists()) {
+                parent.mkdirs();
+            }
+            try (FileInputStream fis = new FileInputStream(src);
+                 FileOutputStream fos = new FileOutputStream(dst)) {
+                byte[] buf = new byte[8192];
+                int len;
+                while ((len = fis.read(buf)) > 0) {
+                    fos.write(buf, 0, len);
+                }
+            }
             Logger.add("[FileAgent] Backup: " + backupPath);
             return "Backup created: " + backupPath;
+        } catch (IOException e) {
+            return "Error creating backup: " + e.getMessage();
         }
-        return result;
     }
 
     private boolean isWriteAllowedBySafetyGuard(String actionName, String canonicalPath) {
@@ -263,8 +295,10 @@ public class FileAgent {
             }
             File parent = out.getParentFile();
             if (parent != null && !parent.exists()) parent.mkdirs();
+            int[] entryCount = new int[]{0};
+            long[] totalBytes = new long[]{0L};
             try (ZipOutputStream zos = new ZipOutputStream(new FileOutputStream(out))) {
-                zipRecursive(src, src.getName(), zos, 0);
+                zipRecursive(src, src.getName(), zos, 0, outCanon, entryCount, totalBytes);
                 return "Compressed: " + sourcePath + " -> " + outputPath;
             }
         } catch (IOException e) {
@@ -272,9 +306,10 @@ public class FileAgent {
         }
     }
 
-    private void zipRecursive(File file, String entryName, ZipOutputStream zos, int depth) throws IOException {
+    private void zipRecursive(File file, String entryName, ZipOutputStream zos, int depth, String outCanon, int[] entryCount, long[] totalBytes) throws IOException {
         if (depth > 20 || file == null || !file.exists()) return;
         String canon = file.getCanonicalPath();
+        if (canon.equals(outCanon)) return;
         if (!isPathAllowed(canon, READ_WHITELIST)) return;
         if (com.ilmi.termon.agent.CodebaseIntelligence.isSensitivePath(canon)
                 || com.ilmi.termon.agent.CodebaseIntelligence.isSensitivePath(entryName)) {
@@ -284,15 +319,22 @@ public class FileAgent {
             File[] children = file.listFiles();
             if (children == null) return;
             for (File child : children) {
-                zipRecursive(child, entryName + "/" + child.getName(), zos, depth + 1);
+                zipRecursive(child, entryName + "/" + child.getName(), zos, depth + 1, outCanon, entryCount, totalBytes);
             }
             return;
+        }
+        if (++entryCount[0] > MAX_ZIP_ENTRIES) {
+            throw new IOException("Too many archive entries");
         }
         zos.putNextEntry(new ZipEntry(entryName));
         try (FileInputStream fis = new FileInputStream(new File(canon))) {
             byte[] buf = new byte[8192];
             int len;
             while ((len = fis.read(buf)) > 0) {
+                totalBytes[0] += len;
+                if (totalBytes[0] > MAX_ZIP_BYTES) {
+                    throw new IOException("Archive exceeds size limit");
+                }
                 zos.write(buf, 0, len);
             }
         }

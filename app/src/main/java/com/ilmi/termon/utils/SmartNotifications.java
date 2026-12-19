@@ -20,7 +20,9 @@ public class SmartNotifications {
     private static final long COOLDOWN = 15 * 60 * 1000;
 
     public static void init(Context context) {
+        if (context == null) return;
         NotificationManager nm = context.getSystemService(NotificationManager.class);
+        if (nm == null) return;
 
         NotificationChannel tempChannel = new NotificationChannel(
             CHANNEL_TEMP, "Temperature Alerts", NotificationManager.IMPORTANCE_HIGH
@@ -44,25 +46,31 @@ public class SmartNotifications {
         nm.createNotificationChannel(securityChannel);
     }
 
-    public static void checkTemperature(Context context, int temp) {
+    public static synchronized void checkTemperature(Context context, int temp) {
+        if (context == null) return;
+        if (temp < 50) {
+            lastNotificationTemp = 0;
+            return;
+        }
         long now = System.currentTimeMillis();
-        if (now - lastNotificationTime < COOLDOWN) return;
-
         if (temp >= 70 && lastNotificationTemp < 70) {
             sendTempAlert(context, temp, "CRITICAL", 0xFFFF0000);
             sendAISuggestion(context, temp);
             lastNotificationTemp = temp;
             lastNotificationTime = now;
-        } else if (temp >= 55 && temp < 70 && lastNotificationTemp < 55) {
+            return;
+        }
+        if (now - lastNotificationTime < COOLDOWN) return;
+
+        if (temp >= 55 && temp < 70 && lastNotificationTemp < 55) {
             sendTempAlert(context, temp, "WARNING", 0xFFFFA500);
             lastNotificationTemp = temp;
             lastNotificationTime = now;
-        } else if (temp < 50) {
-            lastNotificationTemp = 0;
         }
     }
 
     private static void sendTempAlert(Context context, int temp, String level, int color) {
+        if (context == null) return;
         Intent intent = new Intent(context, DashboardActivity.class);
         intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         PendingIntent pi = PendingIntent.getActivity(
@@ -86,10 +94,11 @@ public class SmartNotifications {
             .setColor(color);
 
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm != null) nm.notify(1001, builder.build());
+        if (nm != null) nm.notify(2001, builder.build());
     }
 
     private static void sendAISuggestion(Context context, int temp) {
+        if (context == null) return;
         String suggestion = getAISuggestion(temp);
 
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_AI)
@@ -101,7 +110,7 @@ public class SmartNotifications {
             .setAutoCancel(true);
 
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm != null) nm.notify(1002, builder.build());
+        if (nm != null) nm.notify(2002, builder.build());
     }
 
     private static String getAISuggestion(int temp) {
@@ -116,6 +125,7 @@ public class SmartNotifications {
     }
 
     public static void sendSecurityAlert(Context context, String title, String message) {
+        if (context == null) return;
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context, CHANNEL_SECURITY)
             .setSmallIcon(R.drawable.ic_security)
             .setContentTitle(title)
@@ -125,6 +135,6 @@ public class SmartNotifications {
             .setAutoCancel(true);
 
         NotificationManager nm = context.getSystemService(NotificationManager.class);
-        if (nm != null) nm.notify(1003, builder.build());
+        if (nm != null) nm.notify(2003, builder.build());
     }
 }

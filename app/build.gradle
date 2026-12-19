@@ -10,12 +10,13 @@ android {
         applicationId "com.ilmi.termon"
         minSdk 26
         targetSdk 34
-        versionCode 23
-        versionName "1.0.1"
+        versionCode 24
+        versionName "1.0.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField "String", "EXPECTED_SIG_HASH", "\"${System.getenv('TERMON_EXPECTED_SIG_HASH') ?: ''}\""
+        def expectedSigHash = (System.getenv('TERMON_EXPECTED_SIG_HASH') ?: '').trim().replace('\\', '\\\\').replace('"', '\\"').replace('\r', '').replace('\n', '')
+        buildConfigField "String", "EXPECTED_SIG_HASH", "\"${expectedSigHash}\""
 
         ndk {
             abiFilters "arm64-v8a", "armeabi-v7a"
@@ -43,10 +44,14 @@ android {
             if (System.getenv("TERMON_KEYSTORE_PATH")) {
                 signingConfig signingConfigs.release
             }
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             buildConfigField "boolean", "ENABLE_ROOT", "true"
         }
     }
+
+    ndkVersion "23.1.7779620"
 
     externalNativeBuild {
         cmake {
@@ -75,13 +80,19 @@ android {
 }
 
 gradle.taskGraph.whenReady { taskGraph ->
-    boolean isReleaseTask = taskGraph.allTasks.any { task ->
-        task.name.toLowerCase().contains("release")
+    boolean isReleasePackaging = taskGraph.allTasks.any { task ->
+        def n = task.name.toLowerCase()
+        n == "assemblerelease" || n == "bundlerelease" || n.startsWith("packagerelease") || n.startsWith("signrelease")
     }
-    if (isReleaseTask) {
+    if (isReleasePackaging) {
         def ksPath = System.getenv("TERMON_KEYSTORE_PATH")
         if (!ksPath || !file(ksPath).exists()) {
             throw new GradleException("TERMON_KEYSTORE_PATH must be set to an existing keystore file for release builds")
+        }
+        def requiredEnv = ["TERMON_KEYSTORE_PASS", "TERMON_KEY_ALIAS", "TERMON_KEY_PASS", "TERMON_EXPECTED_SIG_HASH"]
+        def missing = requiredEnv.findAll { !System.getenv(it)?.trim() }
+        if (!missing.isEmpty()) {
+            throw new GradleException("Missing required release environment variables: " + missing.join(", "))
         }
     }
 }

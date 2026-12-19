@@ -7,7 +7,6 @@ import com.ilmi.termon.Logger;
 import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.vision.ScreenCapture;
 import com.ilmi.termon.vision.VisionAgent;
-import com.ilmi.termon.NativeBridge;
 
 public class BrowserAgent {
 
@@ -25,12 +24,19 @@ public class BrowserAgent {
     }
 
     public void init(Context context) {
-        this.appContext = context.getApplicationContext();
+        if (context != null) {
+            this.appContext = context.getApplicationContext();
+        }
+    }
+
+    private Context resolveContext() {
+        if (appContext != null) return appContext;
+        return com.ilmi.termon.App.getAppContext();
     }
 
     public boolean openUrl(String url) {
         if (url == null || url.trim().isEmpty()) return false;
-        Context ctx = appContext != null ? appContext : com.ilmi.termon.App.getAppContext();
+        Context ctx = resolveContext();
         if (ctx == null) return false;
         try {
             if (!url.startsWith("http://") && !url.startsWith("https://")) {
@@ -69,12 +75,14 @@ public class BrowserAgent {
 
     public boolean clickByText(String text) {
         if (!isBrowserOpen) return false;
+        Context ctx = resolveContext();
+        if (ctx == null) return false;
 
         try {
             String hierarchy = ScreenCapture.getUIHierarchy();
             if (hierarchy.contains(text)) {
                 VisionAgent agent = VisionAgent.getInstance();
-                agent.executeGoal(appContext, "Tap on element with text: " + text);
+                agent.executeGoal(ctx, "Tap on element with text: " + text);
                 return true;
             }
             return false;
@@ -86,13 +94,17 @@ public class BrowserAgent {
 
     public boolean fillForm(String fieldName, String value) {
         if (!isBrowserOpen) return false;
+        Context ctx = resolveContext();
+        if (ctx == null) return false;
 
         try {
             VisionAgent agent = VisionAgent.getInstance();
-            agent.executeGoal(appContext, "Tap on input field labeled: " + fieldName);
+            agent.executeGoal(ctx, "Tap on input field labeled: " + fieldName);
             Thread.sleep(500);
-            NativeBridge.sysmanInjectText(value);
-            Logger.add("[BrowserAgent] Filled " + fieldName + " with: " + value);
+            if (value != null && !value.isEmpty()) {
+                ActionExecutor.injectText(value);
+            }
+            Logger.add("[BrowserAgent] Filled " + fieldName + " (" + (value != null ? value.length() : 0) + " chars)");
             return true;
         } catch (Exception e) {
             Logger.add("[BrowserAgent] Fill form error: " + e.getMessage());
@@ -102,10 +114,12 @@ public class BrowserAgent {
 
     public boolean submitForm() {
         if (!isBrowserOpen) return false;
+        Context ctx = resolveContext();
+        if (ctx == null) return false;
 
         try {
             VisionAgent agent = VisionAgent.getInstance();
-            agent.executeGoal(appContext, "Tap the submit button");
+            agent.executeGoal(ctx, "Tap the submit button");
             return true;
         } catch (Exception e) {
             Logger.add("[BrowserAgent] Submit error: " + e.getMessage());
@@ -121,7 +135,7 @@ public class BrowserAgent {
             int centerX = size[0] / 2;
             int startY = down ? (int)(size[1] * 0.7) : (int)(size[1] * 0.3);
             int endY = down ? (int)(size[1] * 0.3) : (int)(size[1] * 0.7);
-            NativeBridge.sysmanInjectSwipe(centerX, startY, centerX, endY, 300);
+            ActionExecutor.injectSwipe(centerX, startY, centerX, endY, 300);
             Logger.add("[BrowserAgent] Scrolled " + (down ? "down" : "up"));
             return true;
         } catch (Exception e) {
@@ -133,7 +147,7 @@ public class BrowserAgent {
     public boolean goBack() {
         if (!isBrowserOpen) return false;
         try {
-            NativeBridge.sysmanInjectKey(4);
+            ActionExecutor.injectKey(4);
             Logger.add("[BrowserAgent] Back pressed");
             return true;
         } catch (Exception e) {
@@ -143,9 +157,11 @@ public class BrowserAgent {
 
     public boolean goForward() {
         if (!isBrowserOpen) return false;
+        Context ctx = resolveContext();
+        if (ctx == null) return false;
         try {
             VisionAgent agent = VisionAgent.getInstance();
-            agent.executeGoal(appContext, "Tap the forward button in browser");
+            agent.executeGoal(ctx, "Tap the forward button in browser");
             return true;
         } catch (Exception e) {
             return false;
@@ -154,9 +170,11 @@ public class BrowserAgent {
 
     public boolean refresh() {
         if (!isBrowserOpen) return false;
+        Context ctx = resolveContext();
+        if (ctx == null) return false;
         try {
             VisionAgent agent = VisionAgent.getInstance();
-            agent.executeGoal(appContext, "Tap the refresh button in browser");
+            agent.executeGoal(ctx, "Tap the refresh button in browser");
             return true;
         } catch (Exception e) {
             return false;
@@ -166,7 +184,7 @@ public class BrowserAgent {
     public void close() {
         if (!isBrowserOpen) return;
         try {
-            NativeBridge.sysmanInjectKey(3);
+            ActionExecutor.injectKey(3);
             isBrowserOpen = false;
             currentUrl = "";
             Logger.add("[BrowserAgent] Browser closed");

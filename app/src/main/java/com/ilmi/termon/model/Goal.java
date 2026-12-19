@@ -130,12 +130,12 @@ public class Goal {
             goal.created = obj.optLong("created", System.currentTimeMillis());
             goal.deadline = obj.optLong("deadline", 0);
             goal.progress = obj.optDouble("progress", 0);
-            goal.parentGoalId = obj.optString("parentGoalId", null);
+            goal.parentGoalId = obj.isNull("parentGoalId") ? null : obj.optString("parentGoalId", null);
             goal.subTaskIds = obj.optJSONArray("subTaskIds");
             if (goal.subTaskIds == null) goal.subTaskIds = new JSONArray();
             goal.tags = obj.optJSONArray("tags");
             if (goal.tags == null) goal.tags = new JSONArray();
-            goal.result = obj.optString("result", null);
+            goal.result = obj.isNull("result") ? null : obj.optString("result", null);
             goal.retryCount = obj.optInt("retryCount", 0);
             goal.maxRetries = obj.optInt("maxRetries", 3);
             return goal;

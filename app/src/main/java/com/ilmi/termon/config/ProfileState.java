@@ -10,6 +10,7 @@ import com.ilmi.termon.tile.BypassTile;
 import com.ilmi.termon.tile.CoolingTile;
 import com.ilmi.termon.tile.GamingTile;
 import com.ilmi.termon.tile.SmartModeTile;
+import com.ilmi.termon.utils.Lang;
 import com.ilmi.termon.widget.ThermaldWidget;
 
 public class ProfileState {
@@ -43,9 +44,9 @@ public class ProfileState {
     }
 
     public static String getModeLabel(int mode) {
-        if (mode == MODE_COOL) return "Hemat";
-        if (mode == MODE_TURBO) return "Turbo";
-        return "Seimbang";
+        if (mode == MODE_COOL) return Lang.t("Eco", "Hemat");
+        if (mode == MODE_TURBO) return Lang.t("Turbo", "Turbo");
+        return Lang.t("Balanced", "Seimbang");
     }
 
     public static int getActiveModeSlot(Context ctx) {
@@ -145,6 +146,9 @@ public class ProfileState {
         prefs(ctx).edit().putBoolean("smart_mode", enabled).apply();
         ctx.getApplicationContext().getSharedPreferences("behavior_prefs", Context.MODE_PRIVATE)
             .edit().putBoolean("smart_behavior", enabled).apply();
+        try {
+            com.ilmi.termon.agent.AgentBrain.setEnabled(enabled);
+        } catch (Throwable ignored) {}
     }
 
     public static boolean isMonitorOverlayEnabled(Context ctx) {
@@ -183,9 +187,9 @@ public class ProfileState {
     }
 
     public static String getThemeLabel(int themeMode) {
-        if (themeMode == THEME_LIGHT) return "Terang";
-        if (themeMode == THEME_DARK) return "Gelap";
-        return "Ikuti Sistem";
+        if (themeMode == THEME_LIGHT) return Lang.t("Light", "Terang");
+        if (themeMode == THEME_DARK) return Lang.t("Dark", "Gelap");
+        return Lang.t("Follow System", "Ikuti Sistem");
     }
 
     public static int getThermalAlertLimit(Context ctx) {
@@ -237,7 +241,7 @@ public class ProfileState {
         } catch (Throwable ignored) {}
     }
 
-    public static boolean syncBootResetIfNeeded(Context ctx) {
+    public static synchronized boolean syncBootResetIfNeeded(Context ctx) {
         if (ctx == null) return false;
         Context app = ctx.getApplicationContext();
         SharedPreferences sp = prefs(app);
@@ -264,16 +268,27 @@ public class ProfileState {
             .putBoolean("gpu_boost", false)
             .putBoolean("monitor_overlay", false)
             .apply();
-        app.getSharedPreferences("termon_sidebar_prefs", Context.MODE_PRIVATE)
-            .edit()
+        SharedPreferences sbSp = app.getSharedPreferences("termon_sidebar_prefs", Context.MODE_PRIVATE);
+        boolean hadDisp = sbSp.getBoolean("res_downscaled", false)
+            || sbSp.getBoolean("ratio43_active", false)
+            || sbSp.getBoolean("pending_disp_restore", false);
+        boolean hadBgFrozen = sbSp.getBoolean("bg_frozen", false)
+            || sbSp.getBoolean("pending_bg_unfreeze", false);
+        SharedPreferences.Editor sbEd = sbSp.edit()
             .putBoolean("res_downscaled", false)
             .putInt("res_preset_level", 0)
             .putBoolean("ratio43_active", false)
             .putInt("active_disp_mode", 0)
             .putBoolean("bg_frozen", false)
             .putBoolean("sidebar_enabled", false)
-            .putBoolean("dnd_blocked", false)
-            .apply();
+            .putBoolean("dnd_blocked", false);
+        if (hadDisp) {
+            sbEd.putBoolean("pending_disp_restore", true);
+        }
+        if (hadBgFrozen) {
+            sbEd.putBoolean("pending_bg_unfreeze", true);
+        }
+        sbEd.apply();
         app.getSharedPreferences("termon_gaming_prefs", Context.MODE_PRIVATE)
             .edit()
             .putBoolean("fps_stability_lock", false)

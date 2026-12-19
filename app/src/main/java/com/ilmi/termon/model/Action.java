@@ -110,12 +110,12 @@ public class Action {
             );
             action.parameters = obj.optJSONObject("parameters");
             if (action.parameters == null) action.parameters = new JSONObject();
-            action.result = obj.optString("result", null);
+            action.result = obj.isNull("result") ? null : obj.optString("result", null);
             action.timestamp = obj.optLong("timestamp", System.currentTimeMillis());
             action.safetyLevel = SafetyLevel.valueOf(obj.optString("safetyLevel", "SAFE"));
             action.executed = obj.optBoolean("executed", false);
             action.canUndo = obj.optBoolean("canUndo", false);
-            action.undoAction = obj.optString("undoAction", null);
+            action.undoAction = obj.isNull("undoAction") ? null : obj.optString("undoAction", null);
             return action;
         } catch (Exception e) {
             return null;

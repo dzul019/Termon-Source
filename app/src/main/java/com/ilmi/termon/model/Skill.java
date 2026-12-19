@@ -39,6 +39,16 @@ public class Skill {
         this.category = category != null ? category : Category.SYSTEM;
         this.dangerLevel = dangerLevel;
         this.level = dangerLevel;
+        if (dangerLevel >= 4) {
+            this.safetyLevel = SafetyLevel.CRITICAL;
+            this.requiresRoot = true;
+        } else if (dangerLevel == 3) {
+            this.safetyLevel = SafetyLevel.DANGEROUS;
+        } else if (dangerLevel == 2) {
+            this.safetyLevel = SafetyLevel.CAUTION;
+        } else {
+            this.safetyLevel = SafetyLevel.SAFE;
+        }
     }
 
     public Skill addParameter(String name, String type, String defaultValue) {
@@ -92,8 +102,11 @@ public class Skill {
             obj.put("description", description);
             obj.put("parameters", parameters);
             obj.put("handler", handler);
+            obj.put("category", (category != null ? category : Category.SYSTEM).name());
+            obj.put("dangerLevel", dangerLevel);
+            obj.put("level", level);
             obj.put("requiresRoot", requiresRoot);
-            obj.put("safetyLevel", safetyLevel.name());
+            obj.put("safetyLevel", (safetyLevel != null ? safetyLevel : SafetyLevel.SAFE).name());
             obj.put("enabled", enabled);
             obj.put("executionCount", executionCount);
             obj.put("lastExecuted", lastExecuted);
@@ -114,8 +127,19 @@ public class Skill {
             );
             skill.parameters = obj.optJSONObject("parameters");
             if (skill.parameters == null) skill.parameters = new JSONObject();
+            try {
+                skill.category = Category.valueOf(obj.optString("category", "SYSTEM"));
+            } catch (Exception ignored) {
+                skill.category = Category.SYSTEM;
+            }
+            skill.dangerLevel = obj.optInt("dangerLevel", 1);
+            skill.level = obj.optInt("level", skill.dangerLevel);
             skill.requiresRoot = obj.optBoolean("requiresRoot", false);
-            skill.safetyLevel = SafetyLevel.valueOf(obj.optString("safetyLevel", "SAFE"));
+            try {
+                skill.safetyLevel = SafetyLevel.valueOf(obj.optString("safetyLevel", "SAFE"));
+            } catch (Exception ignored) {
+                skill.safetyLevel = SafetyLevel.SAFE;
+            }
             skill.enabled = obj.optBoolean("enabled", true);
             skill.executionCount = obj.optInt("executionCount", 0);
             skill.lastExecuted = obj.optLong("lastExecuted", 0);

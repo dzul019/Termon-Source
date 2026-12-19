@@ -17,12 +17,21 @@ public class ClipboardManager {
     }
 
     public void init(Context context) {
-        this.appContext = context.getApplicationContext();
+        if (context != null) {
+            this.appContext = context.getApplicationContext();
+        }
+    }
+
+    private Context resolveContext() {
+        if (appContext != null) return appContext;
+        return com.ilmi.termon.App.getAppContext();
     }
 
     public void copyText(String text) {
         if (text == null || text.isEmpty()) return;
-        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) appContext.getSystemService(Context.CLIPBOARD_SERVICE);
+        Context ctx = resolveContext();
+        if (ctx == null) return;
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) return;
         ClipData clip = ClipData.newPlainText("Termon", text);
         clipboard.setPrimaryClip(clip);
@@ -30,7 +39,9 @@ public class ClipboardManager {
     }
 
     public String pasteText() {
-        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) appContext.getSystemService(Context.CLIPBOARD_SERVICE);
+        Context ctx = resolveContext();
+        if (ctx == null) return "";
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) return "";
         ClipData clip = clipboard.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) return "";
@@ -39,14 +50,18 @@ public class ClipboardManager {
     }
 
     public boolean hasClipboardText() {
-        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) appContext.getSystemService(Context.CLIPBOARD_SERVICE);
+        Context ctx = resolveContext();
+        if (ctx == null) return false;
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) return false;
         ClipData clip = clipboard.getPrimaryClip();
         return clip != null && clip.getItemCount() > 0;
     }
 
     public void clearClipboard() {
-        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) appContext.getSystemService(Context.CLIPBOARD_SERVICE);
+        Context ctx = resolveContext();
+        if (ctx == null) return;
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) return;
         ClipData clip = ClipData.newPlainText("", "");
         clipboard.setPrimaryClip(clip);
@@ -55,7 +70,9 @@ public class ClipboardManager {
 
     public void copyUri(String uri) {
         if (uri == null || uri.isEmpty()) return;
-        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) appContext.getSystemService(Context.CLIPBOARD_SERVICE);
+        Context ctx = resolveContext();
+        if (ctx == null) return;
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) return;
         ClipData clip = ClipData.newRawUri("Termon", android.net.Uri.parse(uri));
         clipboard.setPrimaryClip(clip);
@@ -63,7 +80,9 @@ public class ClipboardManager {
     }
 
     public String getClipboardType() {
-        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) appContext.getSystemService(Context.CLIPBOARD_SERVICE);
+        Context ctx = resolveContext();
+        if (ctx == null) return "none";
+        android.content.ClipboardManager clipboard = (android.content.ClipboardManager) ctx.getSystemService(Context.CLIPBOARD_SERVICE);
         if (clipboard == null) return "none";
         ClipData clip = clipboard.getPrimaryClip();
         if (clip == null || clip.getItemCount() == 0) return "none";

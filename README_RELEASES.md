@@ -51,7 +51,7 @@ Termon menyatukan kontrol performa perangkat, ruang bermain game, alat audit kea
 
 ## Cara Instalasi
 
-1. Buka halaman **Releases** di sisi kanan repositori ini dan unduh file `Termon-v1.0.0-release.apk` terbaru.
+1. Buka halaman **Releases** di sisi kanan repositori ini dan unduh file `Termon-v1.0.2-release.apk` terbaru.
 2. Instal APK di perangkat Android 8.0+ (`arm64-v8a` / `armeabi-v7a`).
 3. Jalankan Termon langsung di mode **Non-Root**, atau hubungkan **Shizuku** / berikan akses **Root** untuk membuka fitur tingkat lanjut.
 4. Untuk memakai Asisten AI, buka **Pengaturan AI** dan masukkan API key dari provider pilihanmu.
@@ -72,5 +72,5 @@ Termon tersedia gratis dan terbuka di bawah lisensi MIT. Jika kamu ingin membant
 Karena Termon menyediakan fitur **AI Kontrol Layar** (Accessibility Service) dan **Baca/Balas Notifikasi** (Notification Listener) untuk pengguna non-root, Google Play Protect di Indonesia dapat memblokir instalasi APK langsung dari browser/file manager (Enhanced Fraud Protection). Termon 100% open-source dan dapat diaudit langsung di [termon-android](https://github.com/dzul019/termon-android).
 
 Untuk memasang APK:
-1. Matikan sementara **Play Protect** di Google Play Store (*Profil > Play Protect > Setelan > Pindai aplikasi dengan Play Protect*), install `Termon-v1.0.0-release.apk`, lalu aktifkan kembali Play Protect setelah selesai; **atau**
-2. Install langsung lewat **ADB** (`adb install Termon-v1.0.0-release.apk`) / **Shizuku** (misalnya via Install with Options).
+1. Matikan sementara **Play Protect** di Google Play Store (*Profil > Play Protect > Setelan > Pindai aplikasi dengan Play Protect*), install `Termon-v1.0.2-release.apk`, lalu aktifkan kembali Play Protect setelah selesai; **atau**
+2. Install langsung lewat **ADB** (`adb install Termon-v1.0.2-release.apk`) / **Shizuku** (misalnya via Install with Options).

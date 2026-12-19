@@ -6,7 +6,7 @@
 -keep public class * extends android.content.BroadcastReceiver
 -keep public class * extends android.service.quicksettings.TileService
 -keep public class * extends android.appwidget.AppWidgetProvider
--keep public class * extends androidx.fragment.app.Fragment
+-keep public class * extends androidx.fragment.app.Fragment { public <init>(); }
 -keep public class * extends android.view.View {
     public <init>(android.content.Context);
     public <init>(android.content.Context, android.util.AttributeSet);
@@ -19,7 +19,6 @@
 
 -keep class com.ilmi.termon.NativeBridge { *; }
 -keep class com.ilmi.termon.ui.widget.** { *; }
--keep class org.json.** { *; }
 
 -assumenosideeffects class android.util.Log {
     public static int v(...);
@@ -33,3 +32,10 @@
 -keep class com.ilmi.termon.core.ShellUserService { *; }
 -keep class com.ilmi.termon.core.IShellUserService** { *; }
 -keep class com.ilmi.termon.monitor.IPopupUserService** { *; }
+-keep class com.ilmi.termon.BuildConfig {
+    public static final java.lang.String EXPECTED_SIG_HASH;
+}
+-keep class moe.shizuku.** { *; }
+-keep interface rikka.shizuku.** { *; }
+-keep interface moe.shizuku.** { *; }
+-keep class * implements android.os.IInterface { *; }

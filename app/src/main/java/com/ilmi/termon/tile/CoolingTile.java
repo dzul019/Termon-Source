@@ -1,7 +1,11 @@
 package com.ilmi.termon.tile;
 
+import android.content.Context;
+
 import android.graphics.drawable.Icon;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 import android.widget.Toast;
@@ -12,6 +16,7 @@ import com.ilmi.termon.core.GovernorEngine;
 import com.ilmi.termon.core.NetworkManager;
 import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.core.ShizukuBridge;
+import com.ilmi.termon.utils.Lang;
 
 public class CoolingTile extends TileService {
 
@@ -27,11 +32,11 @@ public class CoolingTile extends TileService {
         tile.setIcon(Icon.createWithResource(this, R.drawable.ic_tile_cooling));
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             if (!active) {
-                tile.setSubtitle("Nonaktif");
-            } else if (hasKernelOrShellPrivilege()) {
-                tile.setSubtitle("Hemat Aktif");
+                tile.setSubtitle(Lang.t(this, "Off", "Nonaktif"));
+            } else if (RootHandler.isRooted()) {
+                tile.setSubtitle(Lang.t(this, "Cooling Active", "Cooling Aktif"));
             } else {
-                tile.setSubtitle("Hemat (Non-Root)");
+                tile.setSubtitle(Lang.t(this, "Cooling (Non-Root)", "Hemat (Non-Root)"));
             }
         }
         tile.updateTile();
@@ -40,35 +45,34 @@ public class CoolingTile extends TileService {
     @Override
     public void onTileAdded() {
         super.onTileAdded();
-        refreshTile(ProfileState.getMode(this) == ProfileState.MODE_COOL);
+        refreshTile(!ProfileState.isSmartModeEnabled(this) && ProfileState.getMode(this) == ProfileState.MODE_COOL);
     }
 
     @Override
     public void onStartListening() {
         super.onStartListening();
-        refreshTile(ProfileState.getMode(this) == ProfileState.MODE_COOL);
+        refreshTile(!ProfileState.isSmartModeEnabled(this) && ProfileState.getMode(this) == ProfileState.MODE_COOL);
     }
 
     @Override
     public void onClick() {
-        final boolean enable = ProfileState.getMode(this) != ProfileState.MODE_COOL;
-        final boolean rooted = RootHandler.isRooted();
-        final boolean privileged = rooted || ShizukuBridge.isReady();
-        ProfileState.setMode(this, enable ? ProfileState.MODE_COOL : ProfileState.MODE_BALANCED);
-        if (enable) {
-            ProfileState.setGamingBoostEnabled(this, false);
-            ProfileState.setTcpBbrEnabled(this, false);
-        }
-        refreshTile(enable);
-        String msg;
-        if (enable) {
-            msg = privileged ? "Cooling Mode: Aktif (Hemat)" : "Cooling Mode: Hemat (Non-Root, profil lokal saja)";
-        } else {
-            msg = "Cooling Mode: Seimbang";
-        }
-        Toast.makeText(getApplicationContext(), msg, Toast.LENGTH_SHORT).show();
+        final Context app = getApplicationContext();
+        final boolean enable = ProfileState.isSmartModeEnabled(app) || ProfileState.getMode(app) != ProfileState.MODE_COOL;
+        final Handler main = new Handler(Looper.getMainLooper());
         new Thread(() -> {
-            if (rooted) {
+            if (!RootHandler.isRooted()) {
+                RootHandler.init(app);
+            }
+            final boolean privileged = RootHandler.isRooted();
+            if (enable) {
+                ProfileState.setSmartModeEnabled(app, false);
+            }
+            ProfileState.setMode(app, enable ? ProfileState.MODE_COOL : ProfileState.MODE_BALANCED);
+            if (enable) {
+                ProfileState.setGamingBoostEnabled(app, false);
+                ProfileState.setTcpBbrEnabled(app, false);
+            }
+            if (privileged) {
                 try {
                     if (enable) {
                         GovernorEngine.cool();
@@ -80,7 +84,19 @@ public class CoolingTile extends TileService {
                     }
                 } catch (Throwable ignored) {}
             }
-            ProfileState.syncAllSurfacesExcept(getApplicationContext(), CoolingTile.class);
+            final String msg;
+            if (enable) {
+                msg = privileged
+                    ? Lang.t(app, "Cooling Mode: Active", "Cooling Mode: Aktif (Hemat)")
+                    : Lang.t(app, "Cooling Mode: Local profile only (Non-Root)", "Cooling Mode: Hemat (Non-Root, profil lokal saja)");
+            } else {
+                msg = Lang.t(app, "Cooling Mode: Balanced", "Cooling Mode: Balanced");
+            }
+            main.post(() -> {
+                refreshTile(enable);
+                Toast.makeText(app, msg, Toast.LENGTH_SHORT).show();
+            });
+            ProfileState.syncAllSurfacesExcept(app, CoolingTile.class);
         }).start();
     }
 }

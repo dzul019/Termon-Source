@@ -14,6 +14,7 @@ import com.ilmi.termon.config.ProfileState;
 import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.core.ShizukuBridge;
 import com.ilmi.termon.monitor.FloatingMonitorService;
+import com.ilmi.termon.utils.Lang;
 
 public class GamingTile extends TileService {
     private static final String SIDEBAR_PREFS = "termon_sidebar_prefs";
@@ -40,7 +41,7 @@ public class GamingTile extends TileService {
         tile.setState(active ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         tile.setLabel("Termon Game");
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            tile.setSubtitle(active ? "Aktif" : "Mati");
+            tile.setSubtitle(active ? Lang.t(this, "Active", "Aktif") : Lang.t(this, "Off", "Mati"));
         }
         tile.updateTile();
     }
@@ -62,7 +63,7 @@ public class GamingTile extends TileService {
     public void onClick() {
         super.onClick();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {
-            Toast.makeText(this, "Aktifkan izin Tampil di Atas Aplikasi Lain di Termon terlebih dahulu", Toast.LENGTH_LONG).show();
+            Toast.makeText(this, Lang.t(this, "Enable Display over other apps permission in Termon first", "Aktifkan izin Tampil di Atas Aplikasi Lain di Termon terlebih dahulu"), Toast.LENGTH_LONG).show();
             applyTileVisual(false);
             return;
         }
@@ -94,9 +95,10 @@ public class GamingTile extends TileService {
 
         if (!started && next) {
             if (RootHandler.isRooted() || ShizukuBridge.isReady()) {
+                final String hudExtra = ProfileState.isMonitorOverlayEnabled(this) ? " --ez show_hud true" : " --ez show_hud false";
                 final String cmd = "am start-foreground-service -n " + getPackageName()
-                    + "/.monitor.FloatingMonitorService --ez show_sidebar true 2>/dev/null || "
-                    + "am startservice -n " + getPackageName() + "/.monitor.FloatingMonitorService --ez show_sidebar true 2>/dev/null; true";
+                    + "/.monitor.FloatingMonitorService --ez show_sidebar true" + hudExtra + " 2>/dev/null || "
+                    + "am startservice -n " + getPackageName() + "/.monitor.FloatingMonitorService --ez show_sidebar true" + hudExtra + " 2>/dev/null; true";
                 new Thread(() -> {
                     if (RootHandler.isRooted()) RootHandler.executeCommand(cmd);
                     else ShizukuBridge.exec(cmd);

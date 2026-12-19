@@ -10,8 +10,10 @@ import android.os.Looper;
 import android.widget.RemoteViews;
 import com.ilmi.termon.R;
 import com.ilmi.termon.config.ProfileState;
+import com.ilmi.termon.core.RootHandler;
 import com.ilmi.termon.core.ThermalMap;
 import com.ilmi.termon.ui.DashboardActivity;
+import com.ilmi.termon.utils.Lang;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -73,25 +75,35 @@ public class ThermaldWidget extends AppWidgetProvider {
         String status;
         int statusColor;
         if (temp <= 0) {
-            status = "Sensor terkunci";
+            status = Lang.t(context, "Sensor locked", "Sensor terkunci");
             statusColor = 0xFFA1A1AA;
         } else if (temp < lim) {
-            status = "Stabil";
+            status = Lang.t(context, "Stable", "Stabil");
             statusColor = 0xFF4CC38A;
         } else if (temp < lim + 15) {
-            status = "Hangat";
+            status = Lang.t(context, "Warm", "Hangat");
             statusColor = 0xFFF59E0B;
         } else {
-            status = "Panas";
+            status = Lang.t(context, "Hot", "Panas");
             statusColor = 0xFFE5484D;
         }
         views.setTextViewText(R.id.widget_status, status);
         views.setTextColor(R.id.widget_status, statusColor);
 
+        boolean smart = ProfileState.isSmartModeEnabled(context);
         int mode = ProfileState.getMode(context);
-        views.setTextViewText(R.id.widget_gpu, "Mode: " + ProfileState.getModeLabel(mode));
+        boolean coolingActive = !smart && mode == ProfileState.MODE_COOL;
+        String modeLabel;
+        if (smart) {
+            modeLabel = "Mode: Smart";
+        } else if (coolingActive && !RootHandler.isRooted()) {
+            modeLabel = Lang.t(context, "Mode: Cooling (Basic)", "Mode: Cooling (Dasar)");
+        } else {
+            modeLabel = "Mode: " + ProfileState.getModeLabel(mode);
+        }
+        views.setTextViewText(R.id.widget_gpu, modeLabel);
         views.setTextViewText(R.id.widget_bypass, ProfileState.isBypassEnabled(context) ? "Bypass ON" : "Bypass");
-        views.setTextViewText(R.id.widget_cooling, mode == ProfileState.MODE_COOL ? "Cooling ON" : "Cooling");
+        views.setTextViewText(R.id.widget_cooling, coolingActive ? "Cooling ON" : "Cooling");
 
         Intent launchIntent = new Intent(context, DashboardActivity.class);
         PendingIntent launchPi = PendingIntent.getActivity(

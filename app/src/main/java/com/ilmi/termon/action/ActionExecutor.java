@@ -3,6 +3,7 @@ package com.ilmi.termon.action;
 import com.ilmi.termon.Logger;
 import com.ilmi.termon.NativeBridge;
 import com.ilmi.termon.core.RootHandler;
+import com.ilmi.termon.core.ShizukuBridge;
 import com.ilmi.termon.model.Action;
 import com.ilmi.termon.agent.SafetyGuard;
 import com.ilmi.termon.agent.RateLimiter;
@@ -11,11 +12,70 @@ public class ActionExecutor {
 
     private static ActionExecutor instance;
 
-    public static ActionExecutor getInstance() {
+    public static synchronized ActionExecutor getInstance() {
         if (instance == null) {
             instance = new ActionExecutor();
         }
         return instance;
+    }
+
+    private static boolean runPrivilegedInput(String cmd) {
+        if (RootHandler.isRooted()) {
+            RootHandler.executeCommand(cmd);
+            return true;
+        }
+        if (ShizukuBridge.isReady()) {
+            ShizukuBridge.exec(cmd);
+            return true;
+        }
+        return false;
+    }
+
+    private static String sanitizeAndQuoteText(String text) {
+        if (text == null) return null;
+        StringBuilder clean = new StringBuilder(text.length());
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c >= 32 && c != 127) {
+                clean.append(c);
+            }
+        }
+        if (clean.length() == 0) return null;
+        return "'" + clean.toString().replace("'", "'\\''") + "'";
+    }
+
+    public static void injectTap(int x, int y) {
+        if (x < 0 || y < 0) return;
+        String cmd = "input tap " + x + " " + y;
+        if (!runPrivilegedInput(cmd)) {
+            NativeBridge.tapScreen(x, y);
+        }
+    }
+
+    public static void injectSwipe(int x1, int y1, int x2, int y2, int duration) {
+        if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) return;
+        int safeDur = duration > 0 ? Math.min(duration, 10000) : 300;
+        String cmd = "input swipe " + x1 + " " + y1 + " " + x2 + " " + y2 + " " + safeDur;
+        if (!runPrivilegedInput(cmd)) {
+            NativeBridge.swipeScreen(x1, y1, x2, y2, safeDur);
+        }
+    }
+
+    public static void injectKey(int keycode) {
+        if (keycode < 0) return;
+        String cmd = "input keyevent " + keycode;
+        if (!runPrivilegedInput(cmd)) {
+            NativeBridge.pressKey(keycode);
+        }
+    }
+
+    public static void injectText(String text) {
+        String quoted = sanitizeAndQuoteText(text);
+        if (quoted == null) return;
+        String cmd = "input text " + quoted;
+        if (!runPrivilegedInput(cmd)) {
+            NativeBridge.typeText(text);
+        }
     }
 
     public String execute(Action action) {
@@ -88,7 +148,7 @@ public class ActionExecutor {
         int x = action.getX();
         int y = action.getY();
         if (x < 0 || y < 0) return "Invalid tap coordinates";
-        NativeBridge.sysmanInjectTap(x, y);
+        injectTap(x, y);
         return "Tapped at " + x + "," + y;
     }
 
@@ -99,21 +159,21 @@ public class ActionExecutor {
         int y2 = action.getY2();
         int duration = action.getDuration();
         if (x1 < 0 || y1 < 0 || x2 < 0 || y2 < 0) return "Invalid swipe coordinates";
-        NativeBridge.sysmanInjectSwipe(x1, y1, x2, y2, duration);
+        injectSwipe(x1, y1, x2, y2, duration);
         return "Swiped from " + x1 + "," + y1 + " to " + x2 + "," + y2;
     }
 
     private String executeKey(Action action) {
         int keycode = action.getKeycode();
         if (keycode < 0) return "Invalid keycode";
-        NativeBridge.sysmanInjectKey(keycode);
+        injectKey(keycode);
         return "Key pressed: " + keycode;
     }
 
     private String executeText(Action action) {
         String text = action.getText();
-        if (text.isEmpty()) return "No text to type";
-        NativeBridge.sysmanInjectText(text);
+        if (text == null || text.isEmpty()) return "No text to type";
+        injectText(text);
         return "Typed: " + text;
     }
 
@@ -174,12 +234,12 @@ public class ActionExecutor {
     }
 
     private String executeBack(Action action) {
-        NativeBridge.sysmanInjectKey(4);
+        injectKey(4);
         return "Back pressed";
     }
 
     private String executeHome(Action action) {
-        NativeBridge.sysmanInjectKey(3);
+        injectKey(3);
         return "Home pressed";
     }
 }

@@ -1,5 +1,12 @@
-
 .rencana/
 .aide/
+local.properties
+.gradle/
+build/
+app/build/
+app/.cxx/
 *.zip
 *.apk
+*.p12
+*.jks
+*.keystore
